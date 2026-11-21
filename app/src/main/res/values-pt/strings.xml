@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LinkUp</string>
+
+    <string name="nav_explore">Explorar</string>
+    <string name="nav_files">Arquivos</string>
+    <string name="nav_home">Início</string>
+    <string name="nav_tools">Ferramentas</string>
+    <string name="nav_settings">Configurações</string>
+    <string name="action_search">Buscar</string>
+    <string name="action_premium">Premium</string>
+
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_save">Salvar</string>
+    <string name="action_delete">Excluir</string>
+    <string name="action_confirm">Confirmar</string>
+    <string name="action_reset">Redefinir</string>
+    <string name="action_back">Voltar</string>
+    <string name="action_ok">OK</string>
+    <string name="action_grant">Conceder</string>
+    <string name="action_refresh">Atualizar</string>
+
+    <string name="settings_title">Configurações</string>
+    <string name="settings_subtitle">Gerencie sua conta, privacidade e preferências.</string>
+    <string name="settings_row_account">Conta</string>
+    <string name="settings_row_account_desc">Perfil, usuário, e-mail, segurança</string>
+    <string name="settings_row_privacy">Privacidade e Segurança</string>
+    <string name="settings_row_privacy_desc">Biometria, PIN, criptografia, modo furtivo</string>
+    <string name="settings_row_notifications">Notificações</string>
+    <string name="settings_row_notifications_desc">Notificações push, sons, alertas</string>
+    <string name="settings_row_appearance">Aparência</string>
+    <string name="settings_row_appearance_desc">Modo claro/escuro, cores, efeitos</string>
+    <string name="settings_row_data_storage">Dados e Armazenamento</string>
+    <string name="settings_row_data_storage_desc">Armazenamento, gerenciador, cache</string>
+    <string name="settings_row_language">Idioma</string>
+    <string name="settings_row_language_desc">Idioma do app, região, formato de hora</string>
+    <string name="settings_row_help">Ajuda e Suporte</string>
+    <string name="settings_row_help_desc">FAQ, diagnóstico, suporte</string>
+    <string name="settings_row_about">Sobre</string>
+    <string name="settings_logout">Sair</string>
+    <string name="settings_logout_confirm">Tem certeza que deseja sair da sua conta LinkUp?</string>
+
+    <string name="subpage_privacy_title">Privacidade e Segurança</string>
+    <string name="subpage_notifications_title">Notificações</string>
+    <string name="subpage_appearance_title">Aparência</string>
+    <string name="subpage_data_storage_title">Dados e Armazenamento</string>
+    <string name="subpage_language_title">Idioma e Região</string>
+    <string name="subpage_help_title">Ajuda e Suporte</string>
+    <string name="subpage_about_title">Sobre o LinkUp</string>
+    <string name="subpage_account_title">Conta e Perfil</string>
+
+    <string name="lang_select_header">Selecionar idioma do aplicativo</string>
+    <string name="lang_time_date_header">Formato de data e hora</string>
+    <string name="lang_24_hour">Formato 24 horas</string>
+    <string name="lang_date_pattern">Padrão de data</string>
+
+    <string name="appearance_theme_selection">Seleção de tema</string>
+    <string name="appearance_accent_highlights">Cores de destaque</string>
+    <string name="appearance_visual_effects">Efeitos visuais e vidro fosco</string>
+
+    <string name="notif_allow_push">Permitir notificações</string>
+    <string name="notif_triggers">Gatilhos de notificação</string>
+    <string name="notif_sound_vibration">Som e vibração</string>
+    <string name="notif_send_test">Enviar notificação de teste</string>
+    <string name="notif_test_title">Alerta LinkUp</string>
+    <string name="notif_test_body">As notificações estão ativas e prontas.</string>
+
+    <string name="files_folder_empty">Esta pasta está vazia</string>
+    <string name="files_new_folder">Nova pasta</string>
+    <string name="files_new_file">Novo arquivo de texto</string>
+    <string name="files_paste_here">Colar aqui</string>
+    <string name="files_delete_confirm_title">Confirmar exclusão</string>
+    <string name="tools_title">Ferramentas</string>
+    <string name="home_recent_files">Arquivos recentes</string>
+    <string name="home_device_storage">Armazenamento do dispositivo</string>
+</resources>

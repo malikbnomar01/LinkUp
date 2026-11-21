@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LinkUp</string>
+
+    <string name="nav_explore">探索</string>
+    <string name="nav_files">文件</string>
+    <string name="nav_home">首页</string>
+    <string name="nav_tools">工具</string>
+    <string name="nav_settings">设置</string>
+    <string name="action_search">搜索</string>
+    <string name="action_premium">高级版</string>
+
+    <string name="action_cancel">取消</string>
+    <string name="action_save">保存</string>
+    <string name="action_delete">删除</string>
+    <string name="action_confirm">确认</string>
+    <string name="action_reset">重置</string>
+    <string name="action_back">返回</string>
+    <string name="action_ok">确定</string>
+    <string name="action_grant">授予</string>
+    <string name="action_refresh">刷新</string>
+
+    <string name="settings_title">设置</string>
+    <string name="settings_subtitle">管理您的账户、隐私和应用偏好设置。</string>
+    <string name="settings_row_account">账户</string>
+    <string name="settings_row_account_desc">个人资料、用户名、邮箱、安全</string>
+    <string name="settings_row_privacy">隐私与安全</string>
+    <string name="settings_row_privacy_desc">生物识别、PIN码、加密、隐身模式</string>
+    <string name="settings_row_notifications">通知</string>
+    <string name="settings_row_notifications_desc">推送通知、提示音、存储警告</string>
+    <string name="settings_row_appearance">外观</string>
+    <string name="settings_row_appearance_desc">浅色/深色模式、强调色、视觉效果</string>
+    <string name="settings_row_data_storage">数据与存储</string>
+    <string name="settings_row_data_storage_desc">存储概览、文件管理、缓存、行为</string>
+    <string name="settings_row_language">语言</string>
+    <string name="settings_row_language_desc">应用语言、地区、时间格式</string>
+    <string name="settings_row_help">帮助与支持</string>
+    <string name="settings_row_help_desc">常见问题、系统诊断、联系支持</string>
+    <string name="settings_row_about">关于</string>
+    <string name="settings_logout">退出登录</string>
+    <string name="settings_logout_confirm">确定要退出您的 LinkUp 账户吗？</string>
+
+    <string name="subpage_privacy_title">隐私与安全</string>
+    <string name="subpage_notifications_title">通知</string>
+    <string name="subpage_appearance_title">外观</string>
+    <string name="subpage_data_storage_title">数据与存储</string>
+    <string name="subpage_language_title">语言与地区</string>
+    <string name="subpage_help_title">帮助与支持</string>
+    <string name="subpage_about_title">关于 LinkUp</string>
+    <string name="subpage_account_title">账户与资料</string>
+
+    <string name="lang_select_header">选择应用语言</string>
+    <string name="lang_time_date_header">时间与日期格式</string>
+    <string name="lang_24_hour">24小时制时间</string>
+    <string name="lang_date_pattern">日期格式</string>
+
+    <string name="appearance_theme_selection">主题选择</string>
+    <string name="appearance_accent_highlights">强调色亮点</string>
+    <string name="appearance_visual_effects">视觉与磨砂玻璃效果</string>
+
+    <string name="notif_allow_push">允许推送通知</string>
+    <string name="notif_triggers">通知触发器</string>
+    <string name="notif_sound_vibration">声音与振动</string>
+    <string name="notif_send_test">发送测试通知</string>
+    <string name="notif_test_title">LinkUp 提醒</string>
+    <string name="notif_test_body">通知功能已启用并准备就绪。</string>
+
+    <string name="files_folder_empty">此文件夹为空</string>
+    <string name="files_new_folder">新建文件夹</string>
+    <string name="files_new_file">新建文本文件</string>
+    <string name="files_paste_here">粘贴到此处</string>
+    <string name="files_delete_confirm_title">删除确认</string>
+    <string name="tools_title">工具</string>
+    <string name="home_recent_files">最近文件</string>
+    <string name="home_device_storage">设备存储</string>
+</resources>

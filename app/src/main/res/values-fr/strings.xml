@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LinkUp</string>
+
+    <string name="nav_explore">Explorer</string>
+    <string name="nav_files">Fichiers</string>
+    <string name="nav_home">Accueil</string>
+    <string name="nav_tools">Outils</string>
+    <string name="nav_settings">Paramètres</string>
+    <string name="action_search">Rechercher</string>
+    <string name="action_premium">Premium</string>
+
+    <string name="action_cancel">Annuler</string>
+    <string name="action_save">Enregistrer</string>
+    <string name="action_delete">Supprimer</string>
+    <string name="action_confirm">Confirmer</string>
+    <string name="action_reset">Réinitialiser</string>
+    <string name="action_back">Retour</string>
+    <string name="action_ok">OK</string>
+    <string name="action_grant">Autoriser</string>
+    <string name="action_refresh">Actualiser</string>
+
+    <string name="settings_title">Paramètres</string>
+    <string name="settings_subtitle">Gérez votre compte, confidentialité et préférences.</string>
+    <string name="settings_row_account">Compte</string>
+    <string name="settings_row_account_desc">Profil, nom, e-mail, sécurité</string>
+    <string name="settings_row_privacy">Confidentialité et Sécurité</string>
+    <string name="settings_row_privacy_desc">Biométrie, code PIN, chiffrement</string>
+    <string name="settings_row_notifications">Notifications</string>
+    <string name="settings_row_notifications_desc">Notifications push, sons, alertes</string>
+    <string name="settings_row_appearance">Apparence</string>
+    <string name="settings_row_appearance_desc">Mode clair/sombre, couleur d’accent, effets</string>
+    <string name="settings_row_data_storage">Données et Stockage</string>
+    <string name="settings_row_data_storage_desc">Stockage, gestionnaire de fichiers, cache</string>
+    <string name="settings_row_language">Langue</string>
+    <string name="settings_row_language_desc">Langue, région, format horaire</string>
+    <string name="settings_row_help">Aide et Support</string>
+    <string name="settings_row_help_desc">FAQ, diagnostic système, support</string>
+    <string name="settings_row_about">À propos</string>
+    <string name="settings_logout">Déconnexion</string>
+    <string name="settings_logout_confirm">Voulez-vous vraiment vous déconnecter de LinkUp ?</string>
+
+    <string name="subpage_privacy_title">Confidentialité et Sécurité</string>
+    <string name="subpage_notifications_title">Notifications</string>
+    <string name="subpage_appearance_title">Apparence</string>
+    <string name="subpage_data_storage_title">Données et Stockage</string>
+    <string name="subpage_language_title">Langue et Région</string>
+    <string name="subpage_help_title">Aide et Support</string>
+    <string name="subpage_about_title">À propos de LinkUp</string>
+    <string name="subpage_account_title">Compte et Profil</string>
+
+    <string name="lang_select_header">Choisir la langue de l’application</string>
+    <string name="lang_time_date_header">Format de date et d’heure</string>
+    <string name="lang_24_hour">Format 24 heures</string>
+    <string name="lang_date_pattern">Format de date</string>
+
+    <string name="appearance_theme_selection">Choix du thème</string>
+    <string name="appearance_accent_highlights">Couleurs d’accentuation</string>
+    <string name="appearance_visual_effects">Effets visuels et verre dépoli</string>
+
+    <string name="notif_allow_push">Autoriser les notifications push</string>
+    <string name="notif_triggers">Déclencheurs de notification</string>
+    <string name="notif_sound_vibration">Son et vibration</string>
+    <string name="notif_send_test">Envoyer une notification test</string>
+    <string name="notif_test_title">Alerte LinkUp</string>
+    <string name="notif_test_body">Les notifications sont actives et prêtes.</string>
+
+    <string name="files_folder_empty">Ce dossier est vide</string>
+    <string name="files_new_folder">Nouveau dossier</string>
+    <string name="files_new_file">Nouveau fichier texte</string>
+    <string name="files_paste_here">Coller ici</string>
+    <string name="files_delete_confirm_title">Confirmation de suppression</string>
+    <string name="tools_title">Outils</string>
+    <string name="home_recent_files">Fichiers récents</string>
+    <string name="home_device_storage">Stockage de l’appareil</string>
+</resources>

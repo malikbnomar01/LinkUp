@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LinkUp</string>
+
+    <string name="nav_explore">استكشاف</string>
+    <string name="nav_files">الملفات</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_tools">الأدوات</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="action_search">بحث</string>
+    <string name="action_premium">بريميوم</string>
+
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_save">حفظ</string>
+    <string name="action_delete">حذف</string>
+    <string name="action_confirm">تأكيد</string>
+    <string name="action_reset">إعادة تعيين</string>
+    <string name="action_back">رجوع</string>
+    <string name="action_ok">موافق</string>
+    <string name="action_grant">منح</string>
+    <string name="action_refresh">تحديث</string>
+
+    <string name="settings_title">الإعدادات</string>
+    <string name="settings_subtitle">إدارة الحساب والخصوصية وتفضيلات التطبيق.</string>
+    <string name="settings_row_account">الحساب</string>
+    <string name="settings_row_account_desc">الملف الشخصي، البريد الإلكتروني، الأمان</string>
+    <string name="settings_row_privacy">الخصوصية والأمان</string>
+    <string name="settings_row_privacy_desc">البصمة، رمز PIN، التشفير، التخفي</string>
+    <string name="settings_row_notifications">الإشعارات</string>
+    <string name="settings_row_notifications_desc">التنبيهات، الأصوات، تحذيرات المساحة</string>
+    <string name="settings_row_appearance">المظهر</string>
+    <string name="settings_row_appearance_desc">الوضع الفاتح/الداكن، الألوان، المؤثرات</string>
+    <string name="settings_row_data_storage">البيانات والتخزين</string>
+    <string name="settings_row_data_storage_desc">التخزين، مدير الملفات، الذاكرة المؤقتة</string>
+    <string name="settings_row_language">اللغة</string>
+    <string name="settings_row_language_desc">لغة التطبيق، المنطقة، تنسيق الوقت</string>
+    <string name="settings_row_help">المساعدة والدعم</string>
+    <string name="settings_row_help_desc">الأسئلة الشائعة، التشخيص، التواصل</string>
+    <string name="settings_row_about">حول التطبيق</string>
+    <string name="settings_logout">تسجيل الخروج</string>
+    <string name="settings_logout_confirm">هل أنت متأكد أنك تريد تسجيل الخروج من LinkUp؟</string>
+
+    <string name="subpage_privacy_title">الخصوصية والأمان</string>
+    <string name="subpage_notifications_title">الإشعارات</string>
+    <string name="subpage_appearance_title">المظهر</string>
+    <string name="subpage_data_storage_title">البيانات والتخزين</string>
+    <string name="subpage_language_title">اللغة والمنطقة</string>
+    <string name="subpage_help_title">المساعدة والدعم</string>
+    <string name="subpage_about_title">حول LinkUp</string>
+    <string name="subpage_account_title">الحساب والملف الشخصي</string>
+
+    <string name="lang_select_header">اختر لغة التطبيق</string>
+    <string name="lang_time_date_header">تنسيق الوقت والتاريخ</string>
+    <string name="lang_24_hour">تنسيق 24 ساعة</string>
+    <string name="lang_date_pattern">نمط التاريخ</string>
+
+    <string name="appearance_theme_selection">اختيار السمة</string>
+    <string name="appearance_accent_highlights">ألوان التمييز</string>
+    <string name="appearance_visual_effects">المؤثرات البصرية والزجاجية</string>
+
+    <string name="notif_allow_push">السماح بالإشعارات</string>
+    <string name="notif_triggers">مشغلات الإشعارات</string>
+    <string name="notif_sound_vibration">الصوت والاهتزاز</string>
+    <string name="notif_send_test">إرسال إشعار تجريبي</string>
+    <string name="notif_test_title">تنبيه LinkUp</string>
+    <string name="notif_test_body">الإشعارات مفعلة وجاهزة لأحداث الملفات.</string>
+
+    <string name="files_folder_empty">هذا المجلد فارغ</string>
+    <string name="files_new_folder">مجلد جديد</string>
+    <string name="files_new_file">ملف نصي جديد</string>
+    <string name="files_paste_here">لصق هنا</string>
+    <string name="files_delete_confirm_title">تأكيد الحذف</string>
+    <string name="tools_title">الأدوات</string>
+    <string name="home_recent_files">الملفات الأخيرة</string>
+    <string name="home_device_storage">تخزين الجهاز</string>
+</resources>

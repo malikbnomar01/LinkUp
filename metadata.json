@@ -1,0 +1,6 @@
+{
+  "name": "LinkUp",
+  "description": "Modern, secure Android file manager and digital organization hub with storage analysis, media viewers, note keeping, and private vault.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

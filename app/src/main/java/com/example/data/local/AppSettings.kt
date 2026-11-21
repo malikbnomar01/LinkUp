@@ -1,0 +1,86 @@
+package com.example.data.local
+
+import com.example.ui.theme.AppThemeMode
+import com.example.ui.viewmodel.FileSortBy
+import com.example.ui.viewmodel.ViewMode
+
+data class AppSettings(
+    // Appearance
+    val themeMode: AppThemeMode = AppThemeMode.BLACK,
+    val accentColorArgb: Long = 0xFF00A8FFL,
+    val frostedGlassEnabled: Boolean = true,
+    val animatedWavesEnabled: Boolean = true,
+    val fontScale: Float = 1.0f,
+
+    // Language & Region
+    val languageTag: String = "en",
+    val is24HourTime: Boolean = true,
+    val dateFormatPattern: String = "YYYY-MM-DD",
+
+    // File Manager
+    val defaultOpenLocation: String = "",
+    val viewMode: ViewMode = ViewMode.LIST,
+    val sortBy: FileSortBy = FileSortBy.NAME,
+    val sortAscending: Boolean = true,
+    val folderFirstSorting: Boolean = true,
+    val showHiddenFiles: Boolean = false,
+    val showFileExtensions: Boolean = true,
+    val displayFileSizes: Boolean = true,
+    val confirmBeforeDelete: Boolean = true,
+
+    // Storage & Data
+    val autoScanOnStartup: Boolean = true,
+    val backgroundScanEnabled: Boolean = true,
+    val defaultDownloadPath: String = "/storage/emulated/0/Download/LinkUp",
+    val wifiOnlyTransfers: Boolean = true,
+    val compressBeforeShare: Boolean = true,
+    val searchHistory: List<String> = emptyList(),
+
+    // Privacy & Security
+    val privateVaultEnabled: Boolean = true,
+    val biometricsEnabled: Boolean = false,
+    val appLockEnabled: Boolean = false,
+    val autoLockTimeoutMs: Long = 60_000L,
+    val stealthPrivacyMode: Boolean = false,
+    val incognitoBrowsing: Boolean = false,
+    val twoFactorEnabled: Boolean = true,
+
+    // Notifications
+    val notificationsEnabled: Boolean = true,
+    val notifyFileTransfers: Boolean = true,
+    val notifyLowStorage: Boolean = true,
+    val notifySecurityAlerts: Boolean = true,
+    val notifyJunkSuggestions: Boolean = false,
+    val notificationSoundEnabled: Boolean = true,
+    val notificationVibrateEnabled: Boolean = true,
+
+    // Application Behavior
+    val defaultHomeTab: Int = 2,
+    val trackRecentFiles: Boolean = true,
+    val openTextFilesInApp: Boolean = true,
+    val hapticFeedbackEnabled: Boolean = true,
+    val animationsEnabled: Boolean = true
+) {
+    companion object {
+        val SUPPORTED_ACCENTS: List<Pair<Long, String>> = listOf(
+            0xFF00A8FFL to "Electric Blue",
+            0xFF00E5FFL to "Cyber Cyan",
+            0xFF8B5CF6L to "Neon Purple",
+            0xFF10B981L to "Emerald Green",
+            0xFFF59E0BL to "Solar Amber"
+        )
+
+        val SUPPORTED_LANGUAGES: List<Triple<String, String, String>> = listOf(
+            Triple("en", "English (United States)", "English"),
+            Triple("es", "Español (España)", "Spanish"),
+            Triple("fr", "Français (France)", "French"),
+            Triple("de", "Deutsch (Deutschland)", "German"),
+            Triple("ja", "日本語 (日本)", "Japanese"),
+            Triple("zh", "中文 (简体)", "Simplified Chinese"),
+            Triple("ar", "العربية", "Arabic"),
+            Triple("pt", "Português (Brasil)", "Portuguese"),
+            Triple("it", "Italiano (Italia)", "Italian"),
+            Triple("ru", "Русский (Россия)", "Russian")
+        )
+    }
+}

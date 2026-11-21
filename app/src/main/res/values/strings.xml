@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LinkUp</string>
+
+    <!-- Navigation & Top Bar -->
+    <string name="nav_explore">Explore</string>
+    <string name="nav_files">Files</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_tools">Tools</string>
+    <string name="nav_settings">Settings</string>
+    <string name="action_search">Search</string>
+    <string name="action_premium">Premium</string>
+
+    <!-- Common Actions & Dialogs -->
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_reset">Reset</string>
+    <string name="action_back">Back</string>
+    <string name="action_ok">OK</string>
+    <string name="action_grant">Grant</string>
+    <string name="action_refresh">Refresh</string>
+
+    <!-- Settings Main Hub -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_subtitle">Manage your account, privacy and app preferences.</string>
+    <string name="settings_row_account">Account</string>
+    <string name="settings_row_account_desc">Profile, username, email, security</string>
+    <string name="settings_row_privacy">Privacy &amp; Security</string>
+    <string name="settings_row_privacy_desc">Biometrics, PIN, encryption, stealth</string>
+    <string name="settings_row_notifications">Notifications</string>
+    <string name="settings_row_notifications_desc">Push notifications, sounds, storage alerts</string>
+    <string name="settings_row_appearance">Appearance</string>
+    <string name="settings_row_appearance_desc">Light / Dark mode, accent colors, effects</string>
+    <string name="settings_row_data_storage">Data &amp; Storage</string>
+    <string name="settings_row_data_storage_desc">Storage overview, file manager, cache, behavior</string>
+    <string name="settings_row_language">Language</string>
+    <string name="settings_row_language_desc">App language, region, time format</string>
+    <string name="settings_row_help">Help &amp; Support</string>
+    <string name="settings_row_help_desc">FAQ, system diagnostics, contact support</string>
+    <string name="settings_row_about">About</string>
+    <string name="settings_logout">Log Out</string>
+    <string name="settings_logout_confirm">Are you sure you want to log out of your LinkUp account?</string>
+
+    <!-- Settings Subpage Titles -->
+    <string name="subpage_privacy_title">Privacy &amp; Security</string>
+    <string name="subpage_notifications_title">Notifications</string>
+    <string name="subpage_appearance_title">Appearance</string>
+    <string name="subpage_data_storage_title">Data &amp; Storage</string>
+    <string name="subpage_language_title">Language &amp; Region</string>
+    <string name="subpage_help_title">Help &amp; Support</string>
+    <string name="subpage_about_title">About LinkUp</string>
+    <string name="subpage_account_title">Account &amp; Profile</string>
+
+    <!-- Language & Region Strings -->
+    <string name="lang_select_header">Select Application Language</string>
+    <string name="lang_time_date_header">Time &amp; Date Formatting</string>
+    <string name="lang_24_hour">24-Hour Time Format</string>
+    <string name="lang_date_pattern">Date Pattern</string>
+
+    <!-- Appearance Strings -->
+    <string name="appearance_theme_selection">Theme Selection</string>
+    <string name="appearance_accent_highlights">Accent Color Highlights</string>
+    <string name="appearance_visual_effects">Visual &amp; Glassmorphic Effects</string>
+
+    <!-- Notifications Strings -->
+    <string name="notif_allow_push">Allow Push Notifications</string>
+    <string name="notif_triggers">Notification Triggers</string>
+    <string name="notif_sound_vibration">Sound &amp; Vibration</string>
+    <string name="notif_send_test">Send Test Notification</string>
+    <string name="notif_test_title">LinkUp Alert</string>
+    <string name="notif_test_body">Notifications are active and ready for file events.</string>
+
+    <!-- Files & Home Screens -->
+    <string name="files_folder_empty">This folder is empty</string>
+    <string name="files_new_folder">New Folder</string>
+    <string name="files_new_file">New Text File</string>
+    <string name="files_paste_here">Paste Here</string>
+    <string name="files_delete_confirm_title">Delete Confirmation</string>
+    <string name="tools_title">Tools</string>
+    <string name="home_recent_files">Recent Files</string>
+    <string name="home_device_storage">Device Storage</string>
+
+    <!-- Music Home Screen Widget -->
+    <string name="music_widget_name">LinkUp Music</string>
+    <string name="music_widget_description">Control music playback and see the current song right from your home screen.</string>
+    <string name="music_widget_status_playing">NOW PLAYING</string>
+    <string name="music_widget_status_paused">PAUSED</string>
+    <string name="music_widget_status_idle">LINKUP MUSIC</string>
+    <string name="music_widget_default_title">Ready to Play</string>
+    <string name="music_widget_default_artist">Tap Play or open LinkUp Music</string>
+    <string name="music_widget_artwork_desc">Album artwork</string>
+    <string name="music_widget_prev_desc">Previous track</string>
+    <string name="music_widget_play_pause_desc">Play or pause</string>
+    <string name="music_widget_next_desc">Next track</string>
+    <string name="music_notif_channel_name">Music Playback</string>
+    <string name="music_notif_channel_desc">Playback controls for active music sessions</string>
+</resources>

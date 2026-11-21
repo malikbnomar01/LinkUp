@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LinkUp</string>
+
+    <string name="nav_explore">探索</string>
+    <string name="nav_files">ファイル</string>
+    <string name="nav_home">ホーム</string>
+    <string name="nav_tools">ツール</string>
+    <string name="nav_settings">設定</string>
+    <string name="action_search">検索</string>
+    <string name="action_premium">プレミアム</string>
+
+    <string name="action_cancel">キャンセル</string>
+    <string name="action_save">保存</string>
+    <string name="action_delete">削除</string>
+    <string name="action_confirm">確認</string>
+    <string name="action_reset">リセット</string>
+    <string name="action_back">戻る</string>
+    <string name="action_ok">OK</string>
+    <string name="action_grant">許可</string>
+    <string name="action_refresh">更新</string>
+
+    <string name="settings_title">設定</string>
+    <string name="settings_subtitle">アカウント、プライバシー、アプリ設定を管理します。</string>
+    <string name="settings_row_account">アカウント</string>
+    <string name="settings_row_account_desc">プロフィール、メール、セキュリティ</string>
+    <string name="settings_row_privacy">プライバシーとセキュリティ</string>
+    <string name="settings_row_privacy_desc">生体認証、PIN、暗号化</string>
+    <string name="settings_row_notifications">通知</string>
+    <string name="settings_row_notifications_desc">プッシュ通知、サウンド、容量警告</string>
+    <string name="settings_row_appearance">外観</string>
+    <string name="settings_row_appearance_desc">ライト/ダークテーマ、アクセント色</string>
+    <string name="settings_row_data_storage">データとストレージ</string>
+    <string name="settings_row_data_storage_desc">容量概要、ファイル管理、キャッシュ</string>
+    <string name="settings_row_language">言語</string>
+    <string name="settings_row_language_desc">表示言語、地域、時刻形式</string>
+    <string name="settings_row_help">ヘルプとサポート</string>
+    <string name="settings_row_help_desc">FAQ、システム診断、お問い合わせ</string>
+    <string name="settings_row_about">アプリ情報</string>
+    <string name="settings_logout">ログアウト</string>
+    <string name="settings_logout_confirm">LinkUpアカウントからログアウトしますか？</string>
+
+    <string name="subpage_privacy_title">プライバシーとセキュリティ</string>
+    <string name="subpage_notifications_title">通知</string>
+    <string name="subpage_appearance_title">外観</string>
+    <string name="subpage_data_storage_title">データとストレージ</string>
+    <string name="subpage_language_title">言語と地域</string>
+    <string name="subpage_help_title">ヘルプとサポート</string>
+    <string name="subpage_about_title">LinkUpについて</string>
+    <string name="subpage_account_title">アカウントとプロフィール</string>
+
+    <string name="lang_select_header">アプリの言語を選択</string>
+    <string name="lang_time_date_header">日付と時刻の形式</string>
+    <string name="lang_24_hour">24時間表示</string>
+    <string name="lang_date_pattern">日付の形式</string>
+
+    <string name="appearance_theme_selection">テーマ選択</string>
+    <string name="appearance_accent_highlights">アクセントカラー</string>
+    <string name="appearance_visual_effects">ビジュアルとガラス効果</string>
+
+    <string name="notif_allow_push">プッシュ通知を許可</string>
+    <string name="notif_triggers">通知トリガー</string>
+    <string name="notif_sound_vibration">サウンドとバイブレーション</string>
+    <string name="notif_send_test">テスト通知を送信</string>
+    <string name="notif_test_title">LinkUp 通知</string>
+    <string name="notif_test_body">通知機能は有効です。</string>
+
+    <string name="files_folder_empty">このフォルダは空です</string>
+    <string name="files_new_folder">新しいフォルダ</string>
+    <string name="files_new_file">新しいテキストファイル</string>
+    <string name="files_paste_here">ここに貼り付け</string>
+    <string name="files_delete_confirm_title">削除の確認</string>
+    <string name="tools_title">ツール</string>
+    <string name="home_recent_files">最近のファイル</string>
+    <string name="home_device_storage">デバイスストレージ</string>
+</resources>

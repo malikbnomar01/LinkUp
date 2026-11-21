@@ -1,0 +1,1824 @@
+package com.example
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.fragment.app.FragmentActivity
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import com.example.data.model.FileCategory
+import com.example.data.model.FileItem
+import com.example.data.model.NoteItem
+import com.example.data.model.SecureVaultItem
+import com.example.data.model.StorageSource
+import com.example.ui.components.BackgroundAtmosphere
+import com.example.ui.components.FileActionSheet
+import com.example.ui.components.LinkUpBottomNav
+import com.example.ui.components.LinkUpTopBar
+import com.example.ui.modals.*
+import com.example.ui.screens.ExploreScreen
+import com.example.ui.screens.FileListScreen
+import com.example.ui.screens.FilesScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.ToolsScreen
+import com.example.ui.screens.account.AccountProfilePage
+import com.example.ui.screens.toolpages.*
+import com.example.ui.screens.premium.*
+import com.example.ui.screens.premium.tools.*
+import com.example.ui.screens.quickaccess.*
+import com.example.ui.screens.search.SearchPage
+import com.example.ui.screens.share.LinkUpSharePage
+import com.example.ui.screens.vault.LinkUpVaultContainer
+import com.example.ui.theme.LinkUpTheme
+import com.example.ui.viewmodel.LinkUpViewModel
+import com.example.ui.screens.auth.AuthContainerPage
+import com.example.ui.screens.auth.AuthScreenMode
+import com.example.ui.screens.intro.IntroWalkthroughScreen
+import com.example.ui.screens.music.FullScreenMusicPlayer
+import com.example.ui.screens.music.MusicMainScreen
+import com.example.ui.screens.music.MusicMiniPlayer
+import com.example.util.BiometricAuthHelper
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import kotlinx.coroutines.launch
+import java.io.File
+
+class MainActivity : FragmentActivity() {
+
+    private val viewModel: LinkUpViewModel by viewModels()
+    private val widgetOpenMusicCounter = mutableStateOf(0)
+    private var widgetOpenFullPlayer = mutableStateOf(false)
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        handleWidgetLaunchIntent(intent)
+
+        setContent {
+            val appSettings by viewModel.appSettings.collectAsState()
+
+            LinkUpTheme(themeMode = appSettings.themeMode, appSettings = appSettings) {
+                MainAppContent(
+                    viewModel = viewModel,
+                    widgetOpenMusicCounter = widgetOpenMusicCounter.value,
+                    widgetOpenFullPlayer = widgetOpenFullPlayer.value
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWidgetLaunchIntent(intent)
+    }
+
+    private fun handleWidgetLaunchIntent(launchIntent: Intent?) {
+        if (launchIntent?.getBooleanExtra(com.example.widget.MusicWidgetUpdater.EXTRA_OPEN_MUSIC_PLAYER, false) == true) {
+            widgetOpenFullPlayer.value = launchIntent.getBooleanExtra(
+                com.example.widget.MusicWidgetUpdater.EXTRA_OPEN_FULL_PLAYER,
+                false
+            )
+            widgetOpenMusicCounter.value++
+            launchIntent.removeExtra(com.example.widget.MusicWidgetUpdater.EXTRA_OPEN_MUSIC_PLAYER)
+            launchIntent.removeExtra(com.example.widget.MusicWidgetUpdater.EXTRA_OPEN_FULL_PLAYER)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainAppContent(
+    viewModel: LinkUpViewModel,
+    widgetOpenMusicCounter: Int = 0,
+    widgetOpenFullPlayer: Boolean = false
+) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val selectedTab by viewModel.selectedTab.collectAsState()
+    val themeMode by viewModel.themeMode.collectAsState()
+    val storageDevices by viewModel.storageDevices.collectAsState()
+    val filesInCurrentDir by viewModel.filesInCurrentDir.collectAsState()
+    val currentPath by viewModel.currentPath.collectAsState()
+    val currentSource by viewModel.currentSource.collectAsState()
+    val viewMode by viewModel.viewMode.collectAsState()
+    val sortBy by viewModel.sortBy.collectAsState()
+    val sortAscending by viewModel.sortAscending.collectAsState()
+    val selectedCategory by viewModel.selectedCategory.collectAsState()
+    val selectedFiles by viewModel.selectedFiles.collectAsState()
+    val recentFiles by viewModel.recentFiles.collectAsState()
+    val allNotes by viewModel.allNotes.collectAsState()
+    val notifications by viewModel.notifications.collectAsState()
+    val externalAccounts by viewModel.externalAccounts.collectAsState()
+    val isPlayingAudio by viewModel.isPlayingAudio.collectAsState()
+    val musicState by viewModel.musicState.collectAsState()
+    val snackbarMessage by viewModel.snackbarMessage.collectAsState()
+    val indexedFiles by viewModel.indexedFiles.collectAsState()
+    val scanState by viewModel.scanState.collectAsState()
+    val dashboardStats by viewModel.dashboardStats.collectAsState()
+    val showHiddenFiles by viewModel.showHiddenFiles.collectAsState()
+    val permissionStatus by viewModel.permissionStatus.collectAsState()
+    val appSettings by viewModel.appSettings.collectAsState()
+    val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsState()
+    val permissionAudit by viewModel.permissionAudit.collectAsState()
+
+    val allIndexedOrLoadedFiles = remember(indexedFiles, filesInCurrentDir, recentFiles) {
+        (indexedFiles + filesInCurrentDir + recentFiles).distinctBy { it.path }
+    }
+
+    // Modals
+    val isSearchOpen by viewModel.isSearchOpen.collectAsState()
+    val isNotificationCenterOpen by viewModel.isNotificationCenterOpen.collectAsState()
+    val isProfileOpen by viewModel.isProfileOpen.collectAsState()
+    val isPremiumOpen by viewModel.isPremiumOpen.collectAsState()
+    val isVaultDialogOpen by viewModel.isVaultDialogOpen.collectAsState()
+    val activeTextEditorFile by viewModel.activeTextEditorFile.collectAsState()
+    val isStorageAnalyzerOpen by viewModel.isStorageAnalyzerOpen.collectAsState()
+    var isNearbyDevicesOpen by remember { mutableStateOf(false) }
+    var activeToolId by remember { mutableStateOf<String?>(null) }
+    var initialSearchQuery by remember { mutableStateOf("") }
+
+    val currentUser by viewModel.currentUser.collectAsState()
+    val isIntroCompleted by viewModel.isIntroCompleted.collectAsState()
+    var initialAuthMode by remember { mutableStateOf(AuthScreenMode.LOGIN) }
+
+    // File Action Bottom Sheet
+    var sheetFileItem by remember { mutableStateOf<FileItem?>(null) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    // Snackbar listener
+    LaunchedEffect(snackbarMessage) {
+        snackbarMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearSnackbar()
+        }
+    }
+
+    LaunchedEffect(widgetOpenMusicCounter) {
+        if (widgetOpenMusicCounter > 0) {
+            activeToolId = "music_player"
+            if (widgetOpenFullPlayer && viewModel.musicController.state.value.currentTrack != null) {
+                viewModel.musicController.openFullPlayer()
+            }
+        }
+    }
+
+    var showStoragePermissionDialog by remember { mutableStateOf(false) }
+
+    // Storage permission launcher and lifecycle reload
+    val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshStorage()
+    }
+
+    val requestStorageAccess: () -> Unit = {
+        if (com.example.util.StoragePermissionHelper.needsAllFilesAccess()) {
+            showStoragePermissionDialog = true
+        } else {
+            val neededPermissions = com.example.util.StoragePermissionHelper.getMissingRuntimePermissions(context)
+            if (neededPermissions.isNotEmpty()) {
+                permissionLauncher.launch(neededPermissions)
+            } else {
+                viewModel.refreshStorage()
+            }
+        }
+    }
+
+    var isAppLocked by remember { mutableStateOf(appSettings.appLockEnabled && viewModel.vaultManager.isPinSet()) }
+    val latestSettings by rememberUpdatedState(appSettings)
+
+    // Enforce Stealth Mode (FLAG_SECURE blocks screenshots and hides recents thumbnail)
+    LaunchedEffect(appSettings.stealthPrivacyMode) {
+        val activity = BiometricAuthHelper.findFragmentActivity(context)
+            ?: (context as? Activity)
+            ?: return@LaunchedEffect
+        if (appSettings.stealthPrivacyMode) {
+            activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    val openFileItem: (FileItem) -> Unit = { file ->
+        if (file.isDirectory) {
+            viewModel.loadDirectory(file.path)
+            viewModel.selectTab(1)
+        } else if (file.category == FileCategory.AUDIO ||
+            file.extension.lowercase() in listOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus")
+        ) {
+            viewModel.playAudio(file)
+            viewModel.musicController.openFullPlayer()
+        } else if (appSettings.openTextFilesInApp &&
+            file.extension.lowercase() in listOf("txt", "json", "xml", "md", "csv", "log", "kt", "java", "html", "css", "js", "ini", "yaml", "yml", "properties")
+        ) {
+            viewModel.openTextEditor(file)
+            activeToolId = "text_editor"
+        } else {
+            val uri = viewModel.getFileUri(file)
+            var openedWithIntent = false
+            if (uri != null) {
+                val mime = file.mimeType.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+                    ?: when (file.category) {
+                        FileCategory.IMAGES -> "image/*"
+                        FileCategory.VIDEOS -> "video/*"
+                        FileCategory.AUDIO -> "audio/*"
+                        FileCategory.PDF -> "application/pdf"
+                        FileCategory.APK -> "application/vnd.android.package-archive"
+                        FileCategory.DOCUMENTS -> if (file.extension.equals("pdf", true)) "application/pdf" else "*/*"
+                        else -> "*/*"
+                    }
+                try {
+                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, mime)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(viewIntent, "Open ${file.name}"))
+                    openedWithIntent = true
+                } catch (_: Exception) {}
+            }
+            if (!openedWithIntent) {
+                when (file.category) {
+                    FileCategory.IMAGES -> activeToolId = "gallery"
+                    FileCategory.VIDEOS -> activeToolId = "video_player"
+                    FileCategory.AUDIO -> activeToolId = "music_player"
+                    FileCategory.PDF -> activeToolId = "pdf_reader"
+                    FileCategory.DOCUMENTS -> {
+                        if (file.extension.equals("pdf", true)) activeToolId = "pdf_reader"
+                        else sheetFileItem = file
+                    }
+                    FileCategory.ARCHIVES -> activeToolId = "extract_archive"
+                    else -> sheetFileItem = file
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshStorage()
+    }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshStorage()
+                viewModel.musicController.refreshAudioConnectionStatus()
+                if (latestSettings.appLockEnabled &&
+                    viewModel.vaultManager.isPinSet() &&
+                    viewModel.vaultManager.shouldAutoLock()
+                ) {
+                    isAppLocked = true
+                }
+            } else if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                viewModel.musicController.onAppBackgrounded()
+                val curMusic = viewModel.musicController.state.value
+                if (curMusic.isPlaying && curMusic.settings.backgroundPlaybackEnabled) {
+                    com.example.music.MusicPlaybackService.startOrUpdate(context)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Predictive Back Handling
+    BackHandler {
+        if (musicState.isFullPlayerOpen) {
+            viewModel.musicController.closeFullPlayer()
+        } else if (activeToolId != null) {
+            activeToolId = null
+        } else if (viewModel.isMultiSelectMode) {
+            viewModel.clearSelection()
+        } else if (selectedTab == 1 && viewModel.navigateUp()) {
+            // Handled back navigation in folder tree
+        } else if (selectedTab != 2) {
+            viewModel.selectTab(2) // Return to Home
+        }
+    }
+
+    val baseHaptic = LocalHapticFeedback.current
+    val effectiveHaptic = remember(baseHaptic, appSettings.hapticFeedbackEnabled) {
+        if (appSettings.hapticFeedbackEnabled) {
+            baseHaptic
+        } else {
+            object : HapticFeedback {
+                override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) = Unit
+            }
+        }
+    }
+
+    CompositionLocalProvider(LocalHapticFeedback provides effectiveHaptic) {
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = {
+            LinkUpTopBar(
+                onThemeToggleClick = { viewModel.toggleTheme() },
+                onSearchClick = {
+                    initialSearchQuery = ""
+                    activeToolId = "search_page"
+                },
+                onPremiumClick = { activeToolId = "subscription_page" },
+                onProfileClick = { activeToolId = "account_profile" },
+                unreadNotifications = viewModel.unreadNotificationCount,
+                onNotificationsClick = { viewModel.openNotificationCenter() }
+            )
+        },
+        bottomBar = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (musicState.currentTrack != null &&
+                    !musicState.isFullPlayerOpen &&
+                    activeToolId != "video_player"
+                ) {
+                    MusicMiniPlayer(
+                        state = musicState,
+                        onOpenFullPlayer = { viewModel.musicController.openFullPlayer() },
+                        onTogglePlayPause = { viewModel.musicController.togglePlayPause() },
+                        onSkipNext = { viewModel.musicController.skipNext() }
+                    )
+                }
+                LinkUpBottomNav(
+                    selectedTab = selectedTab,
+                    onTabSelected = { tab ->
+                        activeToolId = null
+                        viewModel.selectTab(tab)
+                    }
+                )
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            BackgroundAtmosphere()
+
+            if (activeToolId != null) {
+                // Separate Page for Each Tool with CONSERVING BOTH NAVIGATION BARS
+                when (activeToolId) {
+                    "linkup_share" -> LinkUpSharePage(
+                        allAvailableFiles = allIndexedOrLoadedFiles,
+                        onBackToTools = { activeToolId = null }
+                    )
+                    "share_anything" -> ShareAnythingPage(
+                        allFiles = allIndexedOrLoadedFiles,
+                        onBack = { activeToolId = null },
+                        onOpenNearbyShare = { activeToolId = "nearby_devices" },
+                        onOpenProtectedShare = { activeToolId = "remote_sharing" },
+                        onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                    )
+                    "nearby_devices" -> NearbyDevicesPage(
+                        allFiles = allIndexedOrLoadedFiles,
+                        onBack = { activeToolId = null },
+                        onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                    )
+                    "video_player" -> {
+                        val videos = allIndexedOrLoadedFiles.filter { it.category == FileCategory.VIDEOS }
+                        VideoPlayerPage(
+                            videoFile = videos.firstOrNull(),
+                            allVideos = videos,
+                            onInspectVideo = { file -> viewModel.inspectVideoOp(file) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "music_player", "quick_music" -> {
+                        MusicMainScreen(
+                            state = musicState,
+                            resolvePlaylistTracks = { pl -> viewModel.resolvePlaylistTracks(pl) },
+                            onBack = { activeToolId = null },
+                            onPlayTrack = { track, queue -> viewModel.playMusicTrack(track, queue) },
+                            onPlayAll = { tracks, shuffle -> viewModel.musicController.playAll(tracks, shuffle) },
+                            onPlayNext = { track -> viewModel.musicController.playNextInQueue(track) },
+                            onAddToQueue = { track -> viewModel.musicController.addToQueue(track) },
+                            onToggleFavorite = { track -> viewModel.musicController.toggleFavorite(track.path) },
+                            onCreatePlaylist = { name, paths -> viewModel.musicController.createPlaylist(name, paths) },
+                            onRenamePlaylist = { id, newName -> viewModel.musicController.renamePlaylist(id, newName) },
+                            onDeletePlaylist = { id -> viewModel.musicController.deletePlaylist(id) },
+                            onAddTrackToPlaylist = { pid, path -> viewModel.musicController.addTrackToPlaylist(pid, path) },
+                            onRemoveTrackFromPlaylist = { pid, path -> viewModel.musicController.removeTrackFromPlaylist(pid, path) },
+                            onMoveTrackInPlaylist = { pid, from, to -> viewModel.musicController.moveTrackInPlaylist(pid, from, to) },
+                            onClearRecentlyPlayed = { viewModel.musicController.clearRecentlyPlayed() },
+                            onUpdateSettings = { transform -> viewModel.musicController.updateSettings(transform) },
+                            onSetSleepTimer = { mins -> viewModel.musicController.startSleepTimer(mins) },
+                            onCancelSleepTimer = { viewModel.musicController.cancelSleepTimer() },
+                            onRefreshConnections = { viewModel.musicController.refreshAudioConnectionStatus() },
+                            onClearMusicCache = { viewModel.musicController.clearMusicCache() },
+                            onCheckUpdates = { viewModel.musicController.checkForUpdates() },
+                            onOpenFullPlayer = { viewModel.musicController.openFullPlayer() },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "gallery" -> {
+                        val images = allIndexedOrLoadedFiles.filter { it.category == FileCategory.IMAGES }
+                        GalleryPage(
+                            allImages = images,
+                            onBack = { activeToolId = null },
+                            onDelete = { viewModel.deleteFile(it) },
+                            onShare = { file ->
+                                com.example.util.ShareHelper.shareFiles(context, listOf(file))
+                            }
+                        )
+                    }
+                    "video_lecture" -> {
+                        val videos = allIndexedOrLoadedFiles.filter { it.category == FileCategory.VIDEOS }
+                        VideoLecturePage(
+                            videoFile = videos.firstOrNull(),
+                            allVideos = videos,
+                            onExportNotes = { name, content -> viewModel.exportTextReportOp(name, content, false) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "pdf_reader" -> {
+                        val pdfs = allIndexedOrLoadedFiles.filter {
+                            !it.isDirectory && (it.extension.equals("pdf", true) || it.category == FileCategory.PDF)
+                        }
+                        PdfReaderPage(
+                            pdfFile = pdfs.firstOrNull(),
+                            allPdfs = pdfs,
+                            onInspectPdf = { file -> viewModel.inspectPdfOp(file) },
+                            onRenderPage = { file, pageIdx, widthPx -> viewModel.renderPdfPageOp(file, pageIdx, widthPx) },
+                            onExtractText = { file, pageOneBased -> viewModel.extractPdfTextOp(file, pageOneBased) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "pdf_tools" -> {
+                        val pdfs = allIndexedOrLoadedFiles.filter {
+                            !it.isDirectory && (it.extension.equals("pdf", true) || it.category == FileCategory.PDF)
+                        }
+                        PdfToolsPage(
+                            allPdfs = pdfs,
+                            onMerge = { list, name -> viewModel.mergePdfsOp(list, name) },
+                            onSplit = { file, name, range -> viewModel.splitPdfOp(file, name, range) },
+                            onCompress = { file -> viewModel.compressPdfOp(file) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "compress_zip" -> {
+                        ZipCompressPage(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onCompress = { list, name, pw -> viewModel.compressToZipOp(list, name, pw) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "extract_archive" -> {
+                        val archives = allIndexedOrLoadedFiles.filter {
+                            !it.isDirectory && (it.category == FileCategory.ARCHIVES || it.extension.equals("zip", true))
+                        }
+                        ZipExtractPage(
+                            archives = archives,
+                            onInspectZip = { file, pw -> viewModel.inspectZipOp(file, pw) },
+                            onExtract = { file, pw -> viewModel.extractZipOp(file, pw) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "file_converter" -> {
+                        PremiumConverterScreen(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onConvertFile = { file, fmt, subdir -> viewModel.convertFileOp(file, fmt, subdir) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "image_editor" -> {
+                        val images = allIndexedOrLoadedFiles.filter { it.category == FileCategory.IMAGES }
+                        ImageEditorPage(
+                            allImages = images,
+                            onSaveImage = { file, config, name -> viewModel.processImageOp(file, config, name) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "text_editor" -> {
+                        TextEditorPage(
+                            fileItem = activeTextEditorFile,
+                            initialContent = activeTextEditorFile?.let {
+                                File(it.path).takeIf { f -> f.exists() && f.canRead() }?.readText()
+                            } ?: "",
+                            onSave = { existing, name, content -> viewModel.saveTextDocumentOp(existing, name, content) },
+                            onBack = {
+                                viewModel.closeTextEditor()
+                                activeToolId = null
+                            },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "storage_analyzer" -> {
+                        StorageAnalyzerPage(
+                            breakdown = viewModel.getCategoryStorageBreakdown(),
+                            storageDevice = storageDevices.firstOrNull { it.source == StorageSource.LOCAL },
+                            dashboardStats = dashboardStats,
+                            scanState = scanState,
+                            onRescan = { viewModel.manualRescan() },
+                            onCleanCache = { viewModel.cleanJunkCache() },
+                            onBack = {
+                                viewModel.closeStorageAnalyzer()
+                                activeToolId = null
+                            }
+                        )
+                    }
+                    "large_files" -> {
+                        CleanerUtilityPage(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onDeleteFiles = { filesToDelete ->
+                                filesToDelete.forEach { viewModel.deleteFile(it) }
+                                viewModel.showSnackbar("Deleted ${filesToDelete.size} large files")
+                            },
+                            onBack = { activeToolId = null },
+                            initialMode = CleanerMode.LARGE_FILES,
+                            onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
+                            onOpenFile = openFileItem
+                        )
+                    }
+                    "clean_duplicates" -> {
+                        CleanerUtilityPage(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onDeleteFiles = { filesToDelete ->
+                                filesToDelete.forEach { viewModel.deleteFile(it) }
+                                viewModel.showSnackbar("Deleted ${filesToDelete.size} duplicate entries")
+                            },
+                            onBack = { activeToolId = null },
+                            initialMode = CleanerMode.DUPLICATE_ENTRIES,
+                            onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
+                            onOpenFile = openFileItem
+                        )
+                    }
+                    "storage_cleaner" -> {
+                        CleanerUtilityPage(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onDeleteFiles = { filesToDelete ->
+                                filesToDelete.forEach { viewModel.deleteFile(it) }
+                                viewModel.showSnackbar("Cleaned ${filesToDelete.size} files to free up space")
+                            },
+                            onBack = { activeToolId = null },
+                            onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
+                            onOpenFile = openFileItem
+                        )
+                    }
+                    "all_tools" -> {
+                        AllToolsHubPage(
+                            onCleanDuplicates = { activeToolId = "clean_duplicates" },
+                            onCleanEmptyFolders = { viewModel.cleanEmptyFolders() },
+                            onBatchRename = { activeToolId = "batch_file_studio" },
+                            onCalculateChecksum = { activeToolId = "file_integrity" },
+                            onBack = { activeToolId = null }
+                        )
+                    }
+                    "private_vault" -> {
+                        if (!appSettings.privateVaultEnabled) {
+                            LaunchedEffect(Unit) {
+                                viewModel.showSnackbar("Private Vault is disabled in Privacy & Security settings")
+                                activeToolId = null
+                            }
+                        } else {
+                            LinkUpVaultContainer(
+                                availableFiles = allIndexedOrLoadedFiles,
+                                vaultManager = viewModel.vaultManager,
+                                vaultRepository = viewModel.secureVaultRepository,
+                                onBackToTools = {
+                                    viewModel.closeVaultDialog()
+                                    activeToolId = null
+                                },
+                                onOpenPremiumPaywall = { viewModel.openPremium() },
+                                onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                            )
+                        }
+                    }
+                    "app_lock" -> {
+                        AppLockPage(
+                            isAppLockEnabled = appSettings.appLockEnabled,
+                            isBiometricsEnabled = appSettings.biometricsEnabled,
+                            onSaveSettings = { lock, bio, pin ->
+                                viewModel.setAppLockEnabled(lock)
+                                viewModel.setBiometricsEnabled(bio)
+                                viewModel.vaultManager.setPin(pin)
+                                viewModel.showSnackbar("Security preferences updated")
+                            },
+                            onBack = { activeToolId = null }
+                        )
+                    }
+                    "secure_transfer" -> {
+                        SecureTransferPage(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onCreateEncryptedArchive = { list, name, pw -> viewModel.compressToZipOp(list, name, pw) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "hidden_files" -> {
+                        HiddenFilesPage(
+                            hiddenFiles = indexedFiles.filter { it.isHidden },
+                            showHidden = showHiddenFiles,
+                            onToggleShowHidden = { viewModel.toggleShowHiddenFiles(it) },
+                            onFileClick = openFileItem,
+                            onBack = { activeToolId = null }
+                        )
+                    }
+                    "advanced_transfer" -> {
+                        AdvancedTransferPage(
+                            onOpenNearbyDiscovery = { activeToolId = "nearby_devices" },
+                            onOpenProtectedShare = { activeToolId = "secure_transfer" },
+                            onOpenSystemShare = { activeToolId = "share_anything" },
+                            onOpenWifiTransfer = { activeToolId = "premium_wifi_transfer" },
+                            onBack = { activeToolId = null }
+                        )
+                    }
+                    "batch_operations" -> {
+                        BatchOperationsPage(
+                            onOpenBatchStudio = { activeToolId = "batch_file_studio" },
+                            onOpenZipCompress = { activeToolId = "compress_zip" },
+                            onOpenDuplicateCleaner = { activeToolId = "clean_duplicates" },
+                            onCleanEmptyFolders = { viewModel.cleanEmptyFolders() },
+                            onBack = { activeToolId = null }
+                        )
+                    }
+                    "premium" -> {
+                        PremiumDashboardPage(
+                            onOpenTool = { toolId -> activeToolId = toolId },
+                            onManageSubscription = { viewModel.openPremium() },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // 1. Advanced File Converter
+                    "premium_converter" -> {
+                        PremiumConverterScreen(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onConvertFile = { file, fmt, subdir -> viewModel.convertFileOp(file, fmt, subdir) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // 2. Premium Wi-Fi Transfer
+                    "premium_wifi_transfer" -> {
+                        PremiumWifiTransferScreen(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // 3. Remote Sharing
+                    "remote_sharing" -> {
+                        RemoteSharingScreen(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onCreateProtectedBundle = { list, name, pw -> viewModel.compressToZipOp(list, name, pw) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // 4. Batch File Studio
+                    "batch_file_studio" -> {
+                        BatchFileStudioScreen(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onBatchRename = { items, find, repl, pre, suf, seq ->
+                                viewModel.batchRenameDetailedOp(items, find, repl, pre, suf, seq)
+                            },
+                            onBatchMoveOrCopy = { items, folder, move ->
+                                viewModel.batchCopyOrMoveOp(items, folder, move)
+                            },
+                            onBatchOrganize = { items ->
+                                viewModel.batchOrganizeByCategoryOp(items)
+                            },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // 5. PDF Professional Toolkit
+                    "pdf_professional" -> {
+                        PdfProfessionalScreen(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onInspectPdf = { file -> viewModel.inspectPdfOp(file) },
+                            onMergePdfs = { list, name -> viewModel.mergePdfsOp(list, name) },
+                            onSplitPdf = { file, name, range -> viewModel.splitPdfOp(file, name, range) },
+                            onCompressPdf = { file, quality, maxDim, out -> viewModel.compressPdfOp(file, quality, maxDim, out) },
+                            onRotatePdf = { file, degrees, range, out -> viewModel.rotatePdfOp(file, degrees, range, out) },
+                            onWatermarkPdf = { file, text, out -> viewModel.watermarkPdfOp(file, text, out) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // 6. Image Studio
+                    "image_studio" -> {
+                        val images = allIndexedOrLoadedFiles.filter { it.category == FileCategory.IMAGES }
+                        ImageStudioScreen(
+                            allFiles = images,
+                            onInspectImage = { file -> viewModel.inspectImageOp(file) },
+                            onSaveImage = { file, config, out -> viewModel.processImageOp(file, config, out) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // 7. Audio & Video Studio
+                    "audio_video_studio" -> {
+                        val media = allIndexedOrLoadedFiles.filter {
+                            it.category == FileCategory.VIDEOS || it.category == FileCategory.AUDIO
+                        }
+                        AudioVideoStudioScreen(
+                            allFiles = media,
+                            onInspectVideo = { file -> viewModel.inspectVideoOp(file) },
+                            onInspectAudio = { file -> viewModel.inspectAudioOp(file) },
+                            onExtractAudio = { file -> viewModel.extractAudioFromVideoOp(file) },
+                            onTrimVideo = { file, startMs, endMs -> viewModel.trimVideoOp(file, startMs, endMs) },
+                            onExtractThumbnail = { file, tsMs -> viewModel.extractVideoThumbnailOp(file, tsMs) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // 8. Advanced Storage Analyzer
+                    "advanced_storage_analyzer" -> {
+                        AdvancedStorageAnalyzerScreen(
+                            devices = storageDevices,
+                            allFiles = allIndexedOrLoadedFiles,
+                            categorySizes = viewModel.getCategoryStorageBreakdown(),
+                            onRescan = { viewModel.manualRescan() },
+                            onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
+                            onDeleteFiles = { filesToDelete ->
+                                filesToDelete.forEach { viewModel.deleteFile(it) }
+                                viewModel.showSnackbar("Cleaned ${filesToDelete.size} items")
+                            },
+                            onOpenFile = openFileItem,
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // 9. Private Vault Plus
+                    "private_vault_plus" -> {
+                        LinkUpVaultContainer(
+                            availableFiles = allIndexedOrLoadedFiles,
+                            vaultManager = viewModel.vaultManager,
+                            vaultRepository = viewModel.secureVaultRepository,
+                            onBackToTools = { activeToolId = null },
+                            onOpenPremiumPaywall = { viewModel.openPremium() },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // 10. Cloud Backup & Sync
+                    "cloud_backup_sync" -> {
+                        CloudBackupSyncScreen(
+                            storageRootPath = viewModel.fileRepository.getRootPath(),
+                            externalAccounts = externalAccounts,
+                            onCreateBackupArchive = { paths, name, pw -> viewModel.createLocalBackupZipOp(paths, name, pw) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // 11. Advanced Archive Manager
+                    "advanced_archive_manager" -> {
+                        AdvancedArchiveManagerScreen(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onCompress = { list, name, pw, level -> viewModel.compressToZipOp(list, name, pw, level) },
+                            onExtract = { file, pw -> viewModel.extractZipOp(file, pw) },
+                            onInspectZip = { file, pw -> viewModel.inspectZipOp(file, pw) },
+                            onVerifyZip = { file, pw -> viewModel.verifyArchiveOp(file, pw) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // 12. AI File Assistant
+                    "ai_file_assistant" -> {
+                        AiFileAssistantScreen(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onAskAi = { query, attached -> viewModel.runLocalAiAssistantOp(query, attached) },
+                            onApplyOrganization = { files -> viewModel.batchOrganizeByCategoryOp(files) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // 12.5. Scan & Convert (Premium Tool)
+                    "scan_convert", "scan_pictures" -> {
+                        ScanConvertScreen(
+                            allFiles = allIndexedOrLoadedFiles,
+                            isPremiumActive = viewModel.vaultManager.isPremiumActive(),
+                            onOpenPremiumPaywall = { activeToolId = "subscription_page" },
+                            onImagesToPdf = { imgs, outName -> viewModel.imagesToPdfOp(imgs, outName) },
+                            onTextToPdf = { title, body, outName -> viewModel.textToPdfOp(title, body, outName) },
+                            onExtractPdfText = { file, pageOneBased -> viewModel.extractPdfTextOp(file, pageOneBased) },
+                            onExportText = { name, content -> viewModel.exportTextReportOp(name, content, false) },
+                            onProcessImage = { file, config, outName -> viewModel.processImageOp(file, config, outName) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // 13. Block Note (Premium Tool)
+                    "block_note", "digital_notes", "notes" -> {
+                        DigitalNotesScreen(
+                            noteRepository = viewModel.noteRepository,
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // Account & Profile Page
+                    "account_profile", "user_profile" -> {
+                        AccountProfilePage(
+                            vaultManager = viewModel.vaultManager,
+                            storageDevices = storageDevices,
+                            categoryBreakdown = viewModel.getCategoryStorageBreakdown(),
+                            onCleanCache = { viewModel.cleanJunkCache() },
+                            onOpenStorageAnalyzer = { activeToolId = "storage_analyzer" },
+                            onOpenPremium = { activeToolId = "subscription_page" },
+                            authManager = viewModel.authManager,
+                            onOpenLogin = {
+                                initialAuthMode = AuthScreenMode.LOGIN
+                                activeToolId = "auth_page"
+                            },
+                            onOpenSignUp = {
+                                initialAuthMode = AuthScreenMode.SIGN_UP
+                                activeToolId = "auth_page"
+                            },
+                            onLogout = {
+                                initialAuthMode = AuthScreenMode.LOGIN
+                                activeToolId = "auth_page"
+                            },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                            twoFactorEnabled = appSettings.twoFactorEnabled,
+                            onToggleTwoFactor = { viewModel.setTwoFactorEnabled(it) },
+                            connectedExternalCount = externalAccounts.size
+                        )
+                    }
+                    // Dedicated Login Page
+                    "login", "login_page", "signin" -> {
+                        AuthContainerPage(
+                            authManager = viewModel.authManager,
+                            initialMode = AuthScreenMode.LOGIN,
+                            onAuthSuccess = { activeToolId = "account_profile" },
+                            onCloseOrBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // Dedicated Sign Up Page
+                    "signup", "signup_page", "register" -> {
+                        AuthContainerPage(
+                            authManager = viewModel.authManager,
+                            initialMode = AuthScreenMode.SIGN_UP,
+                            onAuthSuccess = { activeToolId = "account_profile" },
+                            onCloseOrBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // Dedicated Reset Password Page
+                    "reset_password", "reset_password_page", "forgot_password" -> {
+                        AuthContainerPage(
+                            authManager = viewModel.authManager,
+                            initialMode = AuthScreenMode.RESET_PASSWORD,
+                            onAuthSuccess = { activeToolId = "account_profile" },
+                            onCloseOrBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // Combined Auth Container Page
+                    "auth_page" -> {
+                        AuthContainerPage(
+                            authManager = viewModel.authManager,
+                            initialMode = initialAuthMode,
+                            onAuthSuccess = { activeToolId = "account_profile" },
+                            onCloseOrBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // Dedicated Intro / Walkthrough Pages
+                    "intro_pages", "intro", "walkthrough", "onboarding" -> {
+                        IntroWalkthroughScreen(
+                            onCompleteIntro = {
+                                viewModel.authManager.setIntroCompleted(true)
+                                activeToolId = null
+                            },
+                            onNavigateToAuth = {
+                                viewModel.authManager.setIntroCompleted(true)
+                                initialAuthMode = AuthScreenMode.LOGIN
+                                activeToolId = "auth_page"
+                            }
+                        )
+                    }
+                    // LinkUp Pro Subscription Single Page
+                    "subscription_page", "premium_subscription", "pro_subscription", "subscription", "premium_paywall" -> {
+                        LinkUpSubscriptionPage(
+                            vaultManager = viewModel.vaultManager,
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    // Legacy & Alias mappings
+                    "ai_assistant" -> {
+                        AiFileAssistantScreen(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onAskAi = { query, attached -> viewModel.runLocalAiAssistantOp(query, attached) },
+                            onApplyOrganization = { files -> viewModel.batchOrganizeByCategoryOp(files) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "smart_cleanup", "storage_intelligence" -> {
+                        AdvancedStorageAnalyzerScreen(
+                            devices = storageDevices,
+                            allFiles = allIndexedOrLoadedFiles,
+                            categorySizes = viewModel.getCategoryStorageBreakdown(),
+                            onRescan = { viewModel.manualRescan() },
+                            onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
+                            onDeleteFiles = { filesToDelete ->
+                                filesToDelete.forEach { viewModel.deleteFile(it) }
+                                viewModel.showSnackbar("Cleaned ${filesToDelete.size} items")
+                            },
+                            onOpenFile = openFileItem,
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "private_vault_pro" -> {
+                        val securedItems by viewModel.securedVaultItems.collectAsState()
+                        PrivateVaultPlusScreen(
+                            vaultManager = viewModel.vaultManager,
+                            securedItems = securedItems,
+                            allFiles = allIndexedOrLoadedFiles,
+                            onSaveNote = { title, content, cat -> viewModel.saveSecuredNote(title, content, cat) },
+                            onEncryptFile = { file -> viewModel.moveToVault(file) },
+                            onDelete = { item -> viewModel.deleteSecuredItem(item) },
+                            onRestore = { item -> viewModel.restoreSecuredItem(item) },
+                            onDecryptNote = { item -> viewModel.decryptSecuredNote(item) },
+                            onExportEncryptedBackup = { pw -> viewModel.exportEncryptedVaultBackupOp(pw) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "cloud_transfer" -> {
+                        CloudBackupSyncScreen(
+                            storageRootPath = viewModel.fileRepository.getRootPath(),
+                            externalAccounts = externalAccounts,
+                            onCreateBackupArchive = { paths, name, pw -> viewModel.createLocalBackupZipOp(paths, name, pw) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "document_studio" -> {
+                        PdfProfessionalScreen(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onInspectPdf = { file -> viewModel.inspectPdfOp(file) },
+                            onMergePdfs = { list, name -> viewModel.mergePdfsOp(list, name) },
+                            onSplitPdf = { file, name, range -> viewModel.splitPdfOp(file, name, range) },
+                            onCompressPdf = { file, quality, maxDim, out -> viewModel.compressPdfOp(file, quality, maxDim, out) },
+                            onRotatePdf = { file, degrees, range, out -> viewModel.rotatePdfOp(file, degrees, range, out) },
+                            onWatermarkPdf = { file, text, out -> viewModel.watermarkPdfOp(file, text, out) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "smart_photo_studio" -> {
+                        val images = allIndexedOrLoadedFiles.filter { it.category == FileCategory.IMAGES }
+                        ImageStudioScreen(
+                            allFiles = images,
+                            onInspectImage = { file -> viewModel.inspectImageOp(file) },
+                            onSaveImage = { file, config, out -> viewModel.processImageOp(file, config, out) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "archive_master" -> {
+                        AdvancedArchiveManagerScreen(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onCompress = { list, name, pw, level -> viewModel.compressToZipOp(list, name, pw, level) },
+                            onExtract = { file, pw -> viewModel.extractZipOp(file, pw) },
+                            onInspectZip = { file, pw -> viewModel.inspectZipOp(file, pw) },
+                            onVerifyZip = { file, pw -> viewModel.verifyArchiveOp(file, pw) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "media_converter" -> {
+                        PremiumConverterScreen(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onConvertFile = { file, fmt, subdir -> viewModel.convertFileOp(file, fmt, subdir) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "secure_sharing" -> {
+                        RemoteSharingScreen(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onCreateProtectedBundle = { list, name, pw -> viewModel.compressToZipOp(list, name, pw) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "file_history" -> {
+                        val trashList by viewModel.trashItems.collectAsState()
+                        FileHistoryRecoveryPage(
+                            trashItems = trashList,
+                            allFiles = allIndexedOrLoadedFiles,
+                            onRestoreItem = { item -> viewModel.restoreTrashItem(item) },
+                            onPermanentDeleteItem = { item -> viewModel.permanentlyDeleteTrashItem(item) },
+                            onEmptyTrash = { viewModel.emptyTrash() },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "file_integrity" -> {
+                        FileIntegritySecurityPage(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onInspectSecurity = { file -> viewModel.inspectDeveloperFileOp(file) },
+                            onExportReport = { name, content, asPdf -> viewModel.exportTextReportOp(name, content, asPdf) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "network_storage" -> {
+                        NetworkStorageProPage(
+                            storageDevices = storageDevices,
+                            onOpenPath = { path ->
+                                viewModel.loadDirectory(path)
+                                activeToolId = null
+                                viewModel.selectTab(1)
+                            },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "automation_center" -> {
+                        AutomationCenterPage(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onOrganizeDownloads = { files -> viewModel.batchOrganizeByCategoryOp(files) },
+                            onCleanEmptyFolders = { viewModel.cleanEmptyFolders() },
+                            onCleanJunkCache = { viewModel.cleanJunkCache() },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "search_page", "global_search_page", "advanced_search" -> {
+                        SearchPage(
+                            allFiles = allIndexedOrLoadedFiles,
+                            externalAccounts = externalAccounts,
+                            initialQuery = initialSearchQuery,
+                            onFileClick = { file ->
+                                openFileItem(file)
+                            },
+                            onFolderClick = { folder ->
+                                viewModel.loadDirectory(folder.path)
+                                activeToolId = null
+                                viewModel.selectTab(1)
+                            },
+                            onDownloadCloudFile = { file ->
+                                viewModel.showSnackbar("Downloaded ${file.name} to local storage")
+                            },
+                            onShareCloudFile = { file ->
+                                viewModel.showSnackbar("Shared cloud link for ${file.name}")
+                            },
+                            onBack = { activeToolId = null },
+                            searchHistory = appSettings.searchHistory,
+                            incognitoMode = appSettings.incognitoBrowsing,
+                            onSubmitSearch = { query -> viewModel.addSearchHistoryQuery(query) },
+                            onClearHistory = { viewModel.clearSearchHistory() }
+                        )
+                    }
+                    "file_comparison" -> {
+                        FileComparisonPage(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onCompareFiles = { a, b -> viewModel.compareFilesOp(a, b) },
+                            onExportReport = { name, content, asPdf -> viewModel.exportTextReportOp(name, content, asPdf) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "dual_pane_explorer" -> {
+                        DualPaneExplorerPage(
+                            onTransferBetweenPanes = { file, targetDir, move ->
+                                viewModel.batchCopyOrMoveOp(listOf(file), targetDir, move)
+                            },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "developer_tools" -> {
+                        DeveloperToolsPage(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onInspectDeveloperFile = { file -> viewModel.inspectDeveloperFileOp(file) },
+                            onExportReport = { name, content, asPdf -> viewModel.exportTextReportOp(name, content, asPdf) },
+                            onBack = { activeToolId = null },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        )
+                    }
+                    "quick_downloads" -> {
+                        QuickAccessDownloadsPage(
+                            allFiles = viewModel.getDownloadFiles(),
+                            onClearCache = { viewModel.clearDownloadsCache() },
+                            onCreateSampleDownload = { name -> viewModel.createSampleDownloadFile(name) },
+                            onOpenFile = { file -> openFileItem(file) },
+                            onBrowseFiles = {
+                                viewModel.setFilterCategory(FileCategory.DOWNLOADS)
+                                activeToolId = null
+                                viewModel.selectTab(1)
+                            },
+                            onBack = { activeToolId = null }
+                        )
+                    }
+                    "quick_photos" -> {
+                        QuickAccessPhotosPage(
+                            allImages = viewModel.getCategoryFiles(FileCategory.IMAGES),
+                            onOpenImageEditor = { activeToolId = "image_editor" },
+                            onCompressPhotos = { activeToolId = "image_studio" },
+                            onDeletePhoto = { viewModel.deleteFile(it) },
+                            onBrowseFiles = {
+                                viewModel.setFilterCategory(FileCategory.IMAGES)
+                                activeToolId = null
+                                viewModel.selectTab(1)
+                            },
+                            onBack = { activeToolId = null },
+                            onOpenFile = { file -> openFileItem(file) }
+                        )
+                    }
+                    "quick_videos" -> {
+                        QuickAccessVideosPage(
+                            allVideos = viewModel.getCategoryFiles(FileCategory.VIDEOS),
+                            onOpenVideoPlayer = { activeToolId = "video_player" },
+                            onCompressVideo = { activeToolId = "audio_video_studio" },
+                            onExtractAudio = { activeToolId = "audio_video_studio" },
+                            onBrowseFiles = {
+                                viewModel.setFilterCategory(FileCategory.VIDEOS)
+                                activeToolId = null
+                                viewModel.selectTab(1)
+                            },
+                            onBack = { activeToolId = null },
+                            onOpenFile = { file -> openFileItem(file) }
+                        )
+                    }
+                    "quick_documents" -> {
+                        val combinedDocs = (viewModel.getCategoryFiles(FileCategory.DOCUMENTS) +
+                            viewModel.getCategoryFiles(FileCategory.PDF)).distinctBy { it.path }
+                        QuickAccessDocumentsPage(
+                            allDocs = combinedDocs,
+                            onOpenPdfTools = { activeToolId = "pdf_tools" },
+                            onOpenTextEditor = { activeToolId = "text_editor" },
+                            onConvertDocument = { activeToolId = "file_converter" },
+                            onOpenFile = { file -> openFileItem(file) },
+                            onBack = { activeToolId = null }
+                        )
+                    }
+                    "quick_trash" -> {
+                        val trashList by viewModel.trashItems.collectAsState()
+                        QuickAccessTrashPage(
+                            trashItems = trashList,
+                            onRestoreItem = { viewModel.restoreTrashItem(it) },
+                            onPermanentDeleteItem = { viewModel.permanentlyDeleteTrashItem(it) },
+                            onEmptyTrash = { viewModel.emptyTrash() },
+                            onRestoreAll = { viewModel.restoreAllTrash() },
+                            onBack = { activeToolId = null }
+                        )
+                    }
+                    "quick_favorite" -> {
+                        QuickAccessFavoritesPage(
+                            allFiles = allIndexedOrLoadedFiles,
+                            onToggleFavorite = { viewModel.toggleFavorite(it) },
+                            onOpenFile = { file -> openFileItem(file) },
+                            onBack = { activeToolId = null }
+                        )
+                    }
+                    "quick_cloud_storage" -> {
+                        val externalAccounts by viewModel.externalAccounts.collectAsState()
+                        QuickAccessCloudStoragePage(
+                            externalAccounts = externalAccounts,
+                            onAddStorage = { name, provider, emailOrHost, mountPath ->
+                                viewModel.addExternalStorage(name, provider, emailOrHost, mountPath)
+                            },
+                            onRemoveStorage = { viewModel.removeExternalStorage(it) },
+                            onSyncStorage = { viewModel.syncExternalStorage(it) },
+                            onUploadFile = { accId, file -> viewModel.uploadFileToExternalStorage(accId, file) },
+                            onDeleteCloudFile = { accId, file -> viewModel.deleteFileFromExternalStorage(accId, file) },
+                            localFilesToUpload = allIndexedOrLoadedFiles,
+                            onBack = { activeToolId = null }
+                        )
+                    }
+                    else -> {
+                        activeToolId = null
+                    }
+                }
+            } else {
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "screen_transition"
+                ) { tab ->
+                    when (tab) {
+                        0 -> ExploreScreen(
+                            storageDevice = storageDevices.firstOrNull { it.source == StorageSource.LOCAL },
+                            recentFiles = recentFiles,
+                            notes = allNotes,
+                            isPlayingAudio = isPlayingAudio,
+                            onFreeUpSpace = { activeToolId = "storage_cleaner" },
+                            onFindDuplicates = { activeToolId = "clean_duplicates" },
+                            onOrganizeDownloads = {
+                                viewModel.selectTab(1)
+                                viewModel.setFilterCategory(FileCategory.DOWNLOADS)
+                                viewModel.showSnackbar("Displaying categorized downloads")
+                            },
+                            onProtectFiles = { activeToolId = "private_vault" },
+                            onCategoryClick = { cat ->
+                                viewModel.selectTab(1)
+                                viewModel.setFilterCategory(cat)
+                            },
+                            onToggleAudio = { viewModel.toggleAudioPlayback() },
+                            onOpenNote = { note ->
+                                activeToolId = "text_editor"
+                            },
+                            onNewNote = {
+                                viewModel.addNote("Quick Note ${System.currentTimeMillis() % 1000}", "Created from Explore tab")
+                            },
+                            onToggleNoteDone = { note -> viewModel.toggleNoteDone(note) },
+                            onFileClick = { file -> openFileItem(file) },
+                            onOpenStorageDashboard = { activeToolId = "storage_analyzer" },
+                            onOpenTool = { toolId -> activeToolId = toolId },
+                            onOpenPremium = { activeToolId = "subscription_page" },
+                            vaultManager = viewModel.vaultManager,
+                            musicUiState = musicState,
+                            onMusicPrevious = { viewModel.musicController.skipPrevious() },
+                            onMusicNext = { viewModel.musicController.skipNext() }
+                        )
+
+                        1 -> FilesScreen(
+                            currentSource = currentSource,
+                            currentPath = currentPath,
+                            files = filesInCurrentDir,
+                            viewMode = viewMode,
+                            sortBy = sortBy,
+                            sortAscending = sortAscending,
+                            selectedCategory = selectedCategory,
+                            selectedFiles = selectedFiles,
+                            isMultiSelectMode = viewModel.isMultiSelectMode,
+                            hasClipboard = viewModel.hasClipboardContent,
+                            onSourceChange = { source -> viewModel.setSource(source) },
+                            onNavigateTo = { path -> viewModel.loadDirectory(path) },
+                            onNavigateUp = { viewModel.navigateUp() },
+                            onToggleViewMode = {
+                                viewModel.setViewMode(
+                                    if (viewMode == com.example.ui.viewmodel.ViewMode.LIST) com.example.ui.viewmodel.ViewMode.GRID
+                                    else com.example.ui.viewmodel.ViewMode.LIST
+                                )
+                            },
+                            onSortChange = { sort -> viewModel.setSortBy(sort) },
+                            onCategoryChange = { cat -> viewModel.setFilterCategory(cat) },
+                            onFileClick = { file -> openFileItem(file) },
+                            onFileLongClick = { file -> viewModel.toggleFileSelection(file.id) },
+                            onFileFavoriteToggle = { file -> viewModel.toggleFavorite(file) },
+                            onFileMoreClick = { file -> sheetFileItem = file },
+                            onSelectAll = { viewModel.selectAll() },
+                            onClearSelection = { viewModel.clearSelection() },
+                            onDeleteSelected = { viewModel.deleteSelectedFiles() },
+                            onCopySelected = { viewModel.copySelected() },
+                            onCutSelected = { viewModel.cutSelected() },
+                            onPasteClipboard = { viewModel.pasteClipboard() },
+                            onCompressSelected = { viewModel.compressSelected() },
+                            onCreateFolder = { name -> viewModel.createFolder(name) },
+                            onCreateTextFile = { name, content -> viewModel.createNewTextFile(name, content) },
+                            hasStoragePermission = viewModel.hasStoragePermission(),
+                            onRequestStoragePermission = requestStorageAccess,
+                            onRefresh = { viewModel.refreshStorage() },
+                            scanState = scanState,
+                            showHiddenFiles = showHiddenFiles,
+                            onToggleHiddenFiles = { viewModel.toggleShowHiddenFiles() },
+                            indexedFiles = indexedFiles,
+                            onRescan = { viewModel.manualRescan() },
+                            folderFirstSorting = appSettings.folderFirstSorting,
+                            confirmBeforeDelete = appSettings.confirmBeforeDelete
+                        )
+
+                        2 -> HomeScreen(
+                            devices = storageDevices,
+                            recentFiles = recentFiles,
+                            hasStoragePermission = viewModel.hasStoragePermission(),
+                            onRequestStoragePermission = requestStorageAccess,
+                            scanState = scanState,
+                            dashboardStats = dashboardStats,
+                            onRescan = { viewModel.manualRescan() },
+                            onStorageClick = { dev ->
+                                viewModel.setSource(dev.source)
+                                viewModel.selectTab(1)
+                            },
+                            onQuickAccessClick = { toolId ->
+                                activeToolId = toolId
+                            },
+                            onFileClick = { file -> openFileItem(file) },
+                            onFileFavoriteToggle = { file -> viewModel.toggleFavorite(file) },
+                            onFileMoreClick = { file -> sheetFileItem = file },
+                            onOpenStorageAnalyzer = { activeToolId = "storage_analyzer" },
+                            onOpenLargeFiles = { activeToolId = "large_files" },
+                            onOpenVault = { activeToolId = "private_vault" },
+                            onOpenConverter = { activeToolId = "file_converter" },
+                            onOpenWifiTransfer = { activeToolId = "nearby_devices" },
+                            onOpenAiAssistant = { activeToolId = "ai_file_assistant" },
+                            onSeeAllTools = { viewModel.selectTab(3) }
+                        )
+
+                        3 -> ToolsScreen(
+                            onToolClick = { toolId ->
+                                activeToolId = toolId
+                            },
+                            isPremiumActive = viewModel.vaultManager.isPremiumActive(),
+                            onOpenPremiumPaywall = { activeToolId = "subscription_page" },
+                            isPrivateVaultEnabled = appSettings.privateVaultEnabled
+                        )
+
+                        4 -> SettingsScreen(
+                            currentTheme = themeMode,
+                            isBiometricsEnabled = appSettings.biometricsEnabled,
+                            isAppLockEnabled = appSettings.appLockEnabled,
+                            onThemeChange = { mode -> viewModel.setThemeMode(mode) },
+                            onToggleBiometrics = { enabled ->
+                                viewModel.setBiometricsEnabled(enabled)
+                                viewModel.showSnackbar(if (enabled) "Biometrics enabled" else "Biometrics disabled")
+                            },
+                            onToggleAppLock = { enabled ->
+                                viewModel.setAppLockEnabled(enabled)
+                                viewModel.showSnackbar(if (enabled) "App Lock enabled" else "App Lock disabled")
+                            },
+                            onOpenVaultPinChange = { activeToolId = "private_vault" },
+                            onCleanCache = { viewModel.cleanJunkCache() },
+                            onOpenPremium = { activeToolId = "subscription_page" },
+                            onOpenAccountProfile = { activeToolId = "account_profile" },
+                            onOpenNotifications = { viewModel.openNotificationCenter() },
+                            onOpenStorageAnalyzer = { activeToolId = "storage_analyzer" },
+                            onOpenCleaner = { activeToolId = "clean_duplicates" },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                            vaultManager = viewModel.vaultManager,
+                            storageDevices = storageDevices,
+                            authManager = viewModel.authManager,
+                            onOpenLogin = {
+                                initialAuthMode = AuthScreenMode.LOGIN
+                                activeToolId = "auth_page"
+                            },
+                            onOpenSignUp = {
+                                initialAuthMode = AuthScreenMode.SIGN_UP
+                                activeToolId = "auth_page"
+                            },
+                            onLogout = {
+                                initialAuthMode = AuthScreenMode.LOGIN
+                                activeToolId = "auth_page"
+                            },
+                            onOpenIntro = {
+                                activeToolId = "intro_pages"
+                            },
+                            appSettings = appSettings,
+                            cacheSizeBytes = cacheSizeBytes,
+                            permissionAudit = permissionAudit,
+                            dashboardStats = dashboardStats,
+                            scanState = scanState,
+                            categoryBreakdown = viewModel.getCategoryStorageBreakdown(),
+                            externalAccountsCount = externalAccounts.size,
+                            isPinSet = viewModel.vaultManager.isPinSet(),
+                            onAccentColorChange = { argb -> viewModel.setAccentColor(argb) },
+                            onToggleFrostedGlass = { enabled -> viewModel.setFrostedGlassEnabled(enabled) },
+                            onToggleAnimatedWaves = { enabled -> viewModel.setAnimatedWavesEnabled(enabled) },
+                            onFontScaleChange = { scale -> viewModel.setFontScale(scale) },
+                            onToggleAnimations = { enabled -> viewModel.setAnimationsEnabled(enabled) },
+                            onLanguageChange = { tag -> viewModel.setLanguageTag(tag) },
+                            onToggle24HourTime = { enabled -> viewModel.set24HourTime(enabled) },
+                            onDateFormatChange = { pattern -> viewModel.setDateFormatPattern(pattern) },
+                            onDefaultOpenLocationChange = { path -> viewModel.setDefaultOpenLocation(path) },
+                            onViewModeChange = { mode -> viewModel.setViewMode(mode) },
+                            onSortChange = { sort, asc ->
+                                viewModel.setSort(sort, asc)
+                            },
+                            onToggleFolderFirst = { enabled -> viewModel.setFolderFirstSorting(enabled) },
+                            onToggleShowHidden = { enabled -> viewModel.toggleShowHiddenFiles(enabled) },
+                            onToggleShowExtensions = { enabled -> viewModel.setShowFileExtensions(enabled) },
+                            onToggleDisplaySizes = { enabled -> viewModel.setDisplayFileSizes(enabled) },
+                            onToggleConfirmDelete = { enabled -> viewModel.setConfirmBeforeDelete(enabled) },
+                            onToggleAutoScanStartup = { enabled -> viewModel.setAutoScanOnStartup(enabled) },
+                            onToggleBackgroundScan = { enabled -> viewModel.setBackgroundScanEnabled(enabled) },
+                            onManualRescan = { viewModel.manualRescan() },
+                            onDefaultDownloadPathChange = { path -> viewModel.setDefaultDownloadPath(path) },
+                            onToggleWifiOnlyTransfers = { enabled -> viewModel.setWifiOnlyTransfers(enabled) },
+                            onToggleCompressBeforeShare = { enabled -> viewModel.setCompressBeforeShare(enabled) },
+                            onDefaultHomeTabChange = { tab -> viewModel.setDefaultHomeTab(tab) },
+                            onToggleTrackRecentFiles = { enabled -> viewModel.setTrackRecentFiles(enabled) },
+                            onToggleOpenTextInApp = { enabled -> viewModel.setOpenTextFilesInApp(enabled) },
+                            onToggleHapticFeedback = { enabled -> viewModel.setHapticFeedbackEnabled(enabled) },
+                            onClearSearchHistory = { viewModel.clearSearchHistory() },
+                            onResetOnboarding = { viewModel.resetOnboardingWalkthrough() },
+                            onResetAllPreferences = { viewModel.resetAllPreferences() },
+                            onCleanCacheAndMeasure = { viewModel.cleanJunkCacheAndReturnFreed() },
+                            onTogglePrivateVaultEnabled = { enabled -> viewModel.setPrivateVaultEnabled(enabled) },
+                            onToggleStealthMode = { enabled -> viewModel.setStealthPrivacyMode(enabled) },
+                            onToggleIncognitoBrowsing = { enabled -> viewModel.setIncognitoBrowsing(enabled) },
+                            onAutoLockTimeoutChange = { ms -> viewModel.setAutoLockTimeoutMs(ms) },
+                            onChangePin = { cur, newPin -> viewModel.changeMasterPin(cur, newPin) },
+                            onRequestStoragePermission = requestStorageAccess,
+                            onToggleTwoFactor = { enabled -> viewModel.setTwoFactorEnabled(enabled) },
+                            onToggleNotificationsMaster = { enabled -> viewModel.setNotificationsEnabled(enabled) },
+                            onToggleNotifyTransfers = { enabled -> viewModel.setNotifyFileTransfers(enabled) },
+                            onToggleNotifyLowStorage = { enabled -> viewModel.setNotifyLowStorage(enabled) },
+                            onToggleNotifySecurity = { enabled -> viewModel.setNotifySecurityAlerts(enabled) },
+                            onToggleNotifyJunk = { enabled -> viewModel.setNotifyJunkSuggestions(enabled) },
+                            onToggleNotifySound = { enabled -> viewModel.setNotificationSoundEnabled(enabled) },
+                            onToggleNotifyVibrate = { enabled -> viewModel.setNotificationVibrateEnabled(enabled) },
+                            onSendTestNotification = { viewModel.sendTestNotification() },
+                            onPermissionUpdated = { viewModel.refreshPermissionAudit() },
+                            onRunDiagnostics = { viewModel.runDiagnosticsReport() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // File Action Sheet
+    if (sheetFileItem != null) {
+        FileActionSheet(
+            fileItem = sheetFileItem,
+            sheetState = sheetState,
+            onDismiss = { sheetFileItem = null },
+            onOpen = { file -> openFileItem(file) },
+            onShare = { file ->
+                val uri = viewModel.getFileUri(file)
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    if (uri != null) {
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        val mime = file.mimeType.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+                            ?: when (file.category) {
+                                FileCategory.IMAGES -> "image/*"
+                                FileCategory.VIDEOS -> "video/*"
+                                FileCategory.AUDIO -> "audio/*"
+                                FileCategory.PDF -> "application/pdf"
+                                FileCategory.APK -> "application/vnd.android.package-archive"
+                                FileCategory.DOCUMENTS -> if (file.extension.equals("pdf", true)) "application/pdf" else "*/*"
+                                else -> "*/*"
+                            }
+                        type = mime
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    } else {
+                        putExtra(Intent.EXTRA_TEXT, "File: ${file.name} (${file.formattedSize})")
+                        type = "text/plain"
+                    }
+                }
+                context.startActivity(Intent.createChooser(sendIntent, "Share ${file.name}"))
+            },
+            onCopy = { file ->
+                viewModel.copyFileToClipboard(file)
+                activeToolId = null
+                viewModel.selectTab(1)
+            },
+            onCut = { file ->
+                viewModel.cutFileToClipboard(file)
+                activeToolId = null
+                viewModel.selectTab(1)
+            },
+            onRename = { file, newName -> viewModel.renameFile(file, newName) },
+            onDelete = { file -> viewModel.deleteFile(file) },
+            onFavoriteToggle = { file -> viewModel.toggleFavorite(file) },
+            onMoveToVault = { file -> viewModel.moveToVault(file) },
+            onExtract = { file -> viewModel.extractArchive(file) },
+            confirmBeforeDelete = appSettings.confirmBeforeDelete
+        )
+    }
+
+    // Search Page Trigger: Opens full search page whenever search is requested
+    LaunchedEffect(isSearchOpen) {
+        if (isSearchOpen) {
+            viewModel.closeSearch()
+            initialSearchQuery = ""
+            activeToolId = "search_page"
+        }
+    }
+
+    // Notification Center Modal
+    if (isNotificationCenterOpen) {
+        NotificationCenterModal(
+            notifications = notifications,
+            onDismiss = { viewModel.closeNotificationCenter() }
+        )
+    }
+
+    // User Profile Page (Same page as topbar avatar & settings)
+    if (isProfileOpen) {
+        AccountProfilePage(
+            vaultManager = viewModel.vaultManager,
+            storageDevices = storageDevices,
+            categoryBreakdown = viewModel.getCategoryStorageBreakdown(),
+            onCleanCache = { viewModel.cleanJunkCache() },
+            onOpenStorageAnalyzer = {
+                viewModel.closeProfile()
+                activeToolId = "storage_analyzer"
+            },
+            onOpenPremium = {
+                viewModel.closeProfile()
+                activeToolId = "subscription_page"
+            },
+            authManager = viewModel.authManager,
+            onOpenLogin = {
+                viewModel.closeProfile()
+                initialAuthMode = AuthScreenMode.LOGIN
+                activeToolId = "auth_page"
+            },
+            onOpenSignUp = {
+                viewModel.closeProfile()
+                initialAuthMode = AuthScreenMode.SIGN_UP
+                activeToolId = "auth_page"
+            },
+            onLogout = {
+                viewModel.closeProfile()
+                initialAuthMode = AuthScreenMode.LOGIN
+                activeToolId = "auth_page"
+            },
+            onBack = { viewModel.closeProfile() },
+            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+            twoFactorEnabled = appSettings.twoFactorEnabled,
+            onToggleTwoFactor = { viewModel.setTwoFactorEnabled(it) },
+            connectedExternalCount = externalAccounts.size
+        )
+    }
+
+    // Subscription Page Trigger: Opens full single page whenever premium is requested
+    LaunchedEffect(isPremiumOpen) {
+        if (isPremiumOpen) {
+            viewModel.closePremium()
+            activeToolId = "subscription_page"
+        }
+    }
+
+    if (showStoragePermissionDialog) {
+        AlertDialog(
+            onDismissRequest = { showStoragePermissionDialog = false },
+            title = {
+                Text(
+                    text = "Storage Access (${permissionStatus.mode.label})",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "LinkUp needs file storage access to scan directories recursively, manage all file types, view hidden dotfiles, and read SD card/USB storage.\n\nChoose 'All Files Access' to grant full filesystem permission in Android Settings, or 'Media / App Settings' for scoped media permissions.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showStoragePermissionDialog = false
+                        try {
+                            val intent = com.example.util.StoragePermissionHelper.createAllFilesAccessIntent(context)
+                            context.startActivity(intent)
+                        } catch (_: Exception) {
+                            try {
+                                context.startActivity(com.example.util.StoragePermissionHelper.createAppDetailsSettingsIntent(context))
+                            } catch (_: Exception) {
+                                permissionLauncher.launch(com.example.util.StoragePermissionHelper.getRequiredRuntimePermissions())
+                            }
+                        }
+                    }
+                ) {
+                    Text("All Files Access")
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { showStoragePermissionDialog = false }) {
+                        Text("Cancel")
+                    }
+                    TextButton(
+                        onClick = {
+                            showStoragePermissionDialog = false
+                            val missing = com.example.util.StoragePermissionHelper.getMissingRuntimePermissions(context)
+                            if (missing.isNotEmpty()) {
+                                permissionLauncher.launch(missing)
+                            } else {
+                                try {
+                                    context.startActivity(com.example.util.StoragePermissionHelper.createAppDetailsSettingsIntent(context))
+                                } catch (_: Exception) {
+                                    permissionLauncher.launch(com.example.util.StoragePermissionHelper.getRequiredMediaPermissions())
+                                }
+                            }
+                        }
+                    ) {
+                        Text("Media Access")
+                    }
+                }
+            }
+        )
+    }
+
+    AnimatedVisibility(
+        visible = musicState.isFullPlayerOpen && musicState.currentTrack != null,
+        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+    ) {
+        FullScreenMusicPlayer(
+            state = musicState,
+            onCollapse = { viewModel.musicController.closeFullPlayer() },
+            onTogglePlayPause = { viewModel.musicController.togglePlayPause() },
+            onSkipPrevious = { viewModel.musicController.skipPrevious() },
+            onSkipNext = { viewModel.musicController.skipNext() },
+            onSeekTo = { ms -> viewModel.musicController.seekTo(ms) },
+            onToggleShuffle = { viewModel.musicController.toggleShuffle() },
+            onCycleRepeat = { viewModel.musicController.cycleRepeatMode() },
+            onToggleFavorite = { track -> viewModel.musicController.toggleFavorite(track.path) },
+            onJumpToQueueIndex = { idx -> viewModel.musicController.jumpToQueueIndex(idx) },
+            onRemoveFromQueue = { idx -> viewModel.musicController.removeFromQueue(idx) },
+            onMoveQueueItem = { from, to -> viewModel.musicController.moveQueueItem(from, to) },
+            onClearQueue = { viewModel.musicController.clearQueue() },
+            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+        )
+    }
+
+    if (isAppLocked) {
+        AppLockGateOverlay(
+            biometricsEnabled = appSettings.biometricsEnabled,
+            accentColor = Color(appSettings.accentColorArgb),
+            onVerifyPin = { pin -> viewModel.verifyAppLockPin(pin) },
+            onBiometricUnlock = {
+                BiometricAuthHelper.authenticate(
+                    context = context,
+                    title = "Unlock LinkUp",
+                    subtitle = "Confirm biometrics to continue",
+                    onSuccess = {
+                        viewModel.vaultManager.recordUnlock()
+                        isAppLocked = false
+                    },
+                    onError = { err ->
+                        viewModel.showSnackbar(err)
+                    }
+                )
+            },
+            onUnlocked = {
+                viewModel.vaultManager.recordUnlock()
+                isAppLocked = false
+            }
+        )
+    }
+    }
+}
+
+@Composable
+private fun AppLockGateOverlay(
+    biometricsEnabled: Boolean,
+    accentColor: Color,
+    onVerifyPin: (String) -> Boolean,
+    onBiometricUnlock: () -> Unit,
+    onUnlocked: () -> Unit
+) {
+    var pinInput by remember { mutableStateOf("") }
+    var pinError by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = true) {
+        // Block back press while locked
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(accentColor.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.Lock, contentDescription = null, tint = accentColor, modifier = Modifier.size(32.dp))
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text("LinkUp Locked", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Enter your Master PIN to access your files",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            OutlinedTextField(
+                value = pinInput,
+                onValueChange = {
+                    pinInput = it.filter { ch -> ch.isDigit() }
+                    pinError = null
+                },
+                label = { Text("Master PIN") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (pinError != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(pinError ?: "", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Button(
+                onClick = {
+                    if (onVerifyPin(pinInput)) {
+                        onUnlocked()
+                    } else {
+                        pinError = "Incorrect PIN. Try again."
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+            ) {
+                Text("Unlock", fontWeight = FontWeight.Bold)
+            }
+
+            if (biometricsEnabled) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onBiometricUnlock,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Use Biometrics", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
