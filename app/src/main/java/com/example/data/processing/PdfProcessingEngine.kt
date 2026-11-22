@@ -65,9 +65,6 @@ class PdfProcessingEngine(context: Context) {
         }
     }
 
-    init {
-        ensureInitialized(appContext)
-    }
 
     suspend fun inspectPdf(file: File): ToolResult<PdfDocumentInfo> = withContext(Dispatchers.IO) {
         if (!file.exists() || !file.isFile) {

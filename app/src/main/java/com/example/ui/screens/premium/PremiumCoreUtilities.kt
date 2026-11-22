@@ -469,9 +469,9 @@ fun SmartCleanupProPage(
     if (showConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showConfirmDialog = false },
-            title = { Text("Confirm Deletion", fontWeight = FontWeight.Bold) },
+            title = { Text("Move to Trash?", fontWeight = FontWeight.Bold) },
             text = {
-                Text("Delete ${selectedFiles.size} selected item(s) freeing ${StorageDevice.formatBytes(totalRecoverableBytes)}?")
+                Text("Move ${selectedFiles.size} selected item(s) (${StorageDevice.formatBytes(totalRecoverableBytes)}) to Trash? You can restore them from Trash anytime.")
             },
             confirmButton = {
                 Button(
@@ -480,11 +480,10 @@ fun SmartCleanupProPage(
                         onDeleteFiles(toDel)
                         selectedFiles.clear()
                         showConfirmDialog = false
-                        onShowMessage("Deleted ${toDel.size} item(s)")
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
                 ) {
-                    Text("Delete", color = Color.White)
+                    Text("Move to Trash", color = Color.White)
                 }
             },
             dismissButton = {

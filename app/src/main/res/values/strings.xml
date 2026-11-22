@@ -82,6 +82,18 @@
     <string name="home_recent_files">Recent Files</string>
     <string name="home_device_storage">Device Storage</string>
 
+    <!-- Trash & Recycle Bin -->
+    <string name="trash_title">Trash</string>
+    <string name="trash_empty_title">Trash is empty</string>
+    <string name="trash_empty_message">Deleted files and folders will appear here.</string>
+    <string name="trash_restore">Restore</string>
+    <string name="trash_delete_permanently">Delete permanently</string>
+    <string name="trash_details">Details</string>
+    <string name="trash_empty_action">Empty Trash</string>
+    <string name="trash_select_all">Select All</string>
+    <string name="trash_restore_selected">Restore selected</string>
+    <string name="trash_delete_selected">Delete permanently</string>
+
     <!-- Music Home Screen Widget -->
     <string name="music_widget_name">LinkUp Music</string>
     <string name="music_widget_description">Control music playback and see the current song right from your home screen.</string>

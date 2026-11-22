@@ -32,18 +32,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.ui.theme.DarkCyan
 import com.example.ui.theme.DarkPrimaryBackground
@@ -63,17 +66,28 @@ fun LinkUpTopBar(
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
-    val primaryAccent = LocalAppPreferences.current.accentColor
-    val cyanAccent = if (isDark) DarkCyan else LightCyan
+    val prefs = LocalAppPreferences.current
+    val context = LocalContext.current
+    val primaryAccent = prefs.accentColor
+    val lightAlpha = if (prefs.frostedGlassEnabled) 0.45f else 0.94f
+    val darkAlpha = if (prefs.frostedGlassEnabled) 0.82f else 0.96f
 
     Surface(
-        color = if (isDark) MaterialTheme.colorScheme.surface.copy(alpha = 0.85f) else Color(0xFFFFFFFF).copy(alpha = 0.30f),
+        color = if (isDark) {
+            MaterialTheme.colorScheme.surface.copy(alpha = darkAlpha)
+        } else {
+            MaterialTheme.colorScheme.surface.copy(alpha = lightAlpha)
+        },
         tonalElevation = 2.dp,
         modifier = modifier
             .fillMaxWidth()
             .border(
                 width = 1.dp,
-                color = if (isDark) MaterialTheme.colorScheme.outline.copy(alpha = 0.2f) else Color(0xFFFFFFFF).copy(alpha = 0.85f)
+                color = if (isDark) {
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                } else {
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
+                }
             )
     ) {
         Row(
@@ -83,7 +97,7 @@ fun LinkUpTopBar(
                 .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: LinkUp ribbon emblem + "LinkUp" wordmark from the reference design
+            // Left: LinkUp ribbon emblem + "LinkUp" wordmark
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -96,13 +110,22 @@ fun LinkUpTopBar(
                         .clip(CircleShape)
                         .background(
                             Brush.linearGradient(
-                                listOf(Color(0xFF00D4FF), Color(0xFF3B82F6), Color(0xFF8B5CF6))
+                                listOf(
+                                    primaryAccent,
+                                    MaterialTheme.colorScheme.secondary,
+                                    MaterialTheme.colorScheme.tertiary
+                                )
                             )
                         )
                         .padding(1.5.dp)
                 ) {
                     AsyncImage(
-                        model = R.drawable.ic_linkup_ribbon,
+                        model = remember {
+                            ImageRequest.Builder(context)
+                                .data(R.drawable.ic_linkup_ribbon)
+                                .size(128)
+                                .build()
+                        },
                         contentDescription = "LinkUp Ribbon Emblem",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -128,10 +151,8 @@ fun LinkUpTopBar(
             if (!isDark) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = Color(0xFFF1F5F9),
-                    border = CardDefaults.outlinedCardBorder().copy(
-                        brush = Brush.linearGradient(listOf(Color(0xFFE2E8F0), Color(0xFFCBD5E1)))
-                    ),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (prefs.frostedGlassEnabled) 0.75f else 1f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
                         .clickable(onClick = onSearchClick)
@@ -144,7 +165,7 @@ fun LinkUpTopBar(
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = "Search",
-                            tint = Color(0xFF0284C7),
+                            tint = primaryAccent,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -152,7 +173,7 @@ fun LinkUpTopBar(
                             text = stringResource(R.string.action_search),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
-                            color = Color(0xFF64748B)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -167,14 +188,14 @@ fun LinkUpTopBar(
                         modifier = Modifier
                             .size(32.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF0B1B32))
-                            .border(1.dp, Color(0xFF1E3A8A), CircleShape),
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .border(1.dp, primaryAccent.copy(alpha = 0.45f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = "Search",
-                            tint = Color(0xFF94A3B8),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(17.dp)
                         )
                     }
@@ -183,15 +204,15 @@ fun LinkUpTopBar(
 
             Spacer(modifier = Modifier.width(6.dp))
 
-            // Action 2: Glowing Premium Pill matching mockup
+            // Action 2: Theme-accented Premium Pill
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = if (isDark) Color(0xFF0284C7).copy(alpha = 0.85f) else Color(0xFFEFF6FF),
+                color = if (isDark) primaryAccent.copy(alpha = 0.85f) else primaryAccent.copy(alpha = 0.12f),
                 modifier = Modifier
                     .clip(RoundedCornerShape(20.dp))
                     .border(
                         1.dp,
-                        if (isDark) Color(0xFF38BDF8) else Color(0xFFBFDBFE),
+                        if (isDark) primaryAccent else primaryAccent.copy(alpha = 0.35f),
                         RoundedCornerShape(20.dp)
                     )
                     .clickable(onClick = onPremiumClick)
@@ -204,7 +225,7 @@ fun LinkUpTopBar(
                     Icon(
                         imageVector = Icons.Default.Diamond,
                         contentDescription = "Premium",
-                        tint = if (isDark) Color.White else Color(0xFF0284C7),
+                        tint = if (isDark) MaterialTheme.colorScheme.onPrimary else primaryAccent,
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
@@ -212,7 +233,7 @@ fun LinkUpTopBar(
                         text = stringResource(R.string.action_premium),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isDark) Color.White else primaryAccent
+                        color = if (isDark) MaterialTheme.colorScheme.onPrimary else primaryAccent
                     )
                 }
             }
@@ -232,14 +253,24 @@ fun LinkUpTopBar(
                         .clip(CircleShape)
                         .background(
                             if (isDark) {
-                                Brush.linearGradient(listOf(Color(0xFF1E3A8A), Color(0xFF0F264A)))
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.surfaceVariant,
+                                        primaryAccent.copy(alpha = 0.25f)
+                                    )
+                                )
                             } else {
-                                Brush.linearGradient(listOf(Color(0xFFDBEAFE), Color(0xFFEFF6FF)))
+                                Brush.linearGradient(
+                                    listOf(
+                                        primaryAccent.copy(alpha = 0.16f),
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    )
+                                )
                             }
                         )
                         .border(
                             width = 1.dp,
-                            color = if (isDark) Color(0xFF60A5FA).copy(alpha = 0.6f) else Color(0xFF93C5FD),
+                            color = primaryAccent.copy(alpha = 0.55f),
                             shape = CircleShape
                         ),
                     contentAlignment = Alignment.Center
@@ -260,7 +291,7 @@ fun LinkUpTopBar(
                             Icon(
                                 imageVector = Icons.Default.DarkMode,
                                 contentDescription = "Switch to Dark Theme",
-                                tint = Color(0xFF1D4ED8),
+                                tint = primaryAccent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -270,14 +301,14 @@ fun LinkUpTopBar(
 
             Spacer(modifier = Modifier.width(4.dp))
 
-            // Action 4: Avatar Profile matching screenshot
+            // Action 4: Avatar Profile
             Box(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
                     .border(
                         width = 1.5.dp,
-                        color = Color(0xFF0284C7),
+                        color = primaryAccent,
                         shape = CircleShape
                     )
                     .clickable(onClick = onProfileClick)
@@ -285,7 +316,12 @@ fun LinkUpTopBar(
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
-                    model = R.drawable.img_pic_mountain,
+                    model = remember {
+                        ImageRequest.Builder(context)
+                            .data(R.drawable.img_pic_mountain)
+                            .size(128)
+                            .build()
+                    },
                     contentDescription = "User Avatar",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier

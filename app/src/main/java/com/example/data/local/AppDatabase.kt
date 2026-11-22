@@ -16,9 +16,10 @@ import com.example.data.model.SecureVaultItem
         NoteTag::class,
         SecureVaultItem::class,
         TransferRecordEntity::class,
-        IndexedFileEntity::class
+        IndexedFileEntity::class,
+        TrashItemEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -26,6 +27,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun secureVaultDao(): SecureVaultDao
     abstract fun transferRecordDao(): TransferRecordDao
     abstract fun indexedFileDao(): IndexedFileDao
+    abstract fun trashDao(): TrashDao
 
     companion object {
         @Volatile

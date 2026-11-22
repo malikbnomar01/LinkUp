@@ -205,7 +205,7 @@ fun MusicAllSongsTab(
                 ) {
                     Text(
                         text = tab.label,
-                        color = if (selected) Color.White else MusicPalette.TextSecondary,
+                        color = if (selected) MusicPalette.OnAccent else MusicPalette.TextSecondary,
                         fontSize = 12.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1
@@ -441,12 +441,12 @@ fun MusicAllSongsTab(
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = MusicPalette.RedAccent,
-                                            contentColor = Color.White
+                                            contentColor = MusicPalette.OnAccent
                                         ),
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(36.dp)
+                                            .height(38.dp)
                                     ) {
                                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -454,11 +454,16 @@ fun MusicAllSongsTab(
                                     }
                                     OutlinedButton(
                                         onClick = { onPlayAll(displayedTracks, true) },
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, MusicPalette.BorderSubtle),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = MusicPalette.SurfaceDark,
+                                            contentColor = MusicPalette.TextPrimary
+                                        ),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(36.dp)
+                                            .height(38.dp)
                                     ) {
                                         Icon(Icons.Default.Shuffle, contentDescription = null, tint = MusicPalette.RedAccent, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -527,7 +532,7 @@ fun MusicAllSongsTab(
                                     }
                                     IconButton(
                                         onClick = { onPlayAll(artist.tracks, false) },
-                                        modifier = Modifier.size(44.dp)
+                                        modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(Icons.Default.PlayArrow, contentDescription = "Play ${artist.name}", tint = MusicPalette.RedAccent, modifier = Modifier.size(22.dp))
                                     }
@@ -582,7 +587,7 @@ fun MusicAllSongsTab(
                                                 .clickable { onPlayAll(album.tracks, false) },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(Icons.Default.PlayArrow, contentDescription = "Play Album", tint = Color.White, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Default.PlayArrow, contentDescription = "Play Album", tint = MusicPalette.OnAccent, modifier = Modifier.size(16.dp))
                                         }
                                     }
                                     Spacer(modifier = Modifier.height(6.dp))
@@ -665,7 +670,7 @@ fun MusicAllSongsTab(
                                     }
                                     IconButton(
                                         onClick = { onPlayAll(folder.tracks, false) },
-                                        modifier = Modifier.size(44.dp)
+                                        modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(Icons.Default.PlayArrow, contentDescription = "Play Folder", tint = MusicPalette.RedAccent, modifier = Modifier.size(22.dp))
                                     }
@@ -739,12 +744,12 @@ private fun AllSongsDetailView(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MusicPalette.RedAccent,
-                    contentColor = Color.White
+                    contentColor = MusicPalette.OnAccent
                 ),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .height(38.dp)
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
@@ -752,11 +757,16 @@ private fun AllSongsDetailView(
             }
             OutlinedButton(
                 onClick = { onPlayAll(tracks, true) },
+                border = androidx.compose.foundation.BorderStroke(1.dp, MusicPalette.BorderSubtle),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MusicPalette.SurfaceDark,
+                    contentColor = MusicPalette.TextPrimary
+                ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .height(38.dp)
             ) {
                 Icon(Icons.Default.Shuffle, contentDescription = null, tint = MusicPalette.RedAccent, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
@@ -805,7 +815,7 @@ private fun MusicFilterChip(
     ) {
         Text(
             text = label,
-            color = if (selected) Color.White else MusicPalette.TextSecondary,
+            color = if (selected) MusicPalette.OnAccent else MusicPalette.TextSecondary,
             fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
         )

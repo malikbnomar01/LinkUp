@@ -355,9 +355,9 @@ fun AdvancedStorageAnalyzerScreen(
     if (showDeleteConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
-            title = { Text("Confirm Deletion", fontWeight = FontWeight.Bold) },
+            title = { Text("Move to Trash?", fontWeight = FontWeight.Bold) },
             text = {
-                Text("Delete ${filesToDelete.size} verified duplicate file(s)?")
+                Text("Move ${filesToDelete.size} verified duplicate file(s) to Trash?")
             },
             confirmButton = {
                 Button(
@@ -374,7 +374,7 @@ fun AdvancedStorageAnalyzerScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
                 ) {
-                    Text("Delete Permanently")
+                    Text("Move to Trash")
                 }
             },
             dismissButton = {

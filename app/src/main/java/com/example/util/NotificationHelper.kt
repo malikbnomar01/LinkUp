@@ -111,7 +111,7 @@ object NotificationHelper {
         if (hasNotificationPermission(context)) {
             try {
                 val builder = NotificationCompat.Builder(localizedContext, channelId)
-                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setSmallIcon(R.drawable.ic_widget_music_note)
                     .setContentTitle(title)
                     .setContentText(message)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(message))

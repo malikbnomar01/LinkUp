@@ -106,7 +106,7 @@ fun MusicSettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("music_settings_screen"),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -375,7 +375,7 @@ fun MusicSettingsScreen(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MusicPalette.RedAccent,
-                        contentColor = Color.White
+                        contentColor = MusicPalette.OnAccent
                     ),
                     modifier = Modifier.height(36.dp)
                 ) {
@@ -505,7 +505,7 @@ fun MusicSettingsScreen(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MusicPalette.RedAccent,
-                        contentColor = Color.White
+                        contentColor = MusicPalette.OnAccent
                     ),
                     modifier = Modifier.height(36.dp)
                 ) {
@@ -681,7 +681,7 @@ private fun FilterToggleRow(
 
 @Composable
 private fun musicSwitchColors() = SwitchDefaults.colors(
-    checkedThumbColor = Color.White,
+    checkedThumbColor = MusicPalette.OnAccent,
     checkedTrackColor = MusicPalette.RedAccent,
     uncheckedThumbColor = MusicPalette.TextSecondary,
     uncheckedTrackColor = MusicPalette.SurfaceElevated,

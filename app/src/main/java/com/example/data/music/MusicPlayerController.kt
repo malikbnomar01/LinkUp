@@ -41,9 +41,7 @@ class MusicPlayerController(
     private val _state = MutableStateFlow(
         MusicUiState(
             playlists = store.getPlaylists(),
-            settings = store.loadSettings(),
-            musicCacheSizeBytes = store.calculateMusicCacheBytes(),
-            bluetoothStatus = store.queryBluetoothAndAudioStatus()
+            settings = store.loadSettings()
         )
     )
     val state: StateFlow<MusicUiState> = _state.asStateFlow()
@@ -99,6 +97,14 @@ class MusicPlayerController(
     init {
         registerReceivers()
         restorePlaybackSnapshotIfIdle()
+        scope.launch(Dispatchers.IO) {
+            val cacheBytes = store.calculateMusicCacheBytes()
+            val btStatus = store.queryBluetoothAndAudioStatus()
+            _state.value = _state.value.copy(
+                musicCacheSizeBytes = cacheBytes,
+                bluetoothStatus = btStatus
+            )
+        }
     }
 
     private fun restorePlaybackSnapshotIfIdle() {

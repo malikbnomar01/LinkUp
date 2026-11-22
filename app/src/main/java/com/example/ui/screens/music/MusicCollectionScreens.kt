@@ -127,7 +127,7 @@ fun MusicPlaylistsTab(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MusicPalette.RedAccent,
-                        contentColor = Color.White
+                        contentColor = MusicPalette.OnAccent
                     ),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
@@ -197,7 +197,7 @@ fun MusicPlaylistsTab(
                             Box {
                                 IconButton(
                                     onClick = { menuOpen = true },
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(Icons.Default.MoreVert, contentDescription = "Playlist Options", tint = MusicPalette.TextSecondary, modifier = Modifier.size(20.dp))
                                 }
@@ -279,7 +279,7 @@ fun MusicPlaylistsTab(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MusicPalette.RedAccent,
-                        contentColor = Color.White
+                        contentColor = MusicPalette.OnAccent
                     ),
                     modifier = Modifier.height(36.dp)
                 ) {
@@ -350,12 +350,12 @@ private fun PlaylistDetailScreen(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MusicPalette.RedAccent,
-                    contentColor = Color.White
+                    contentColor = MusicPalette.OnAccent
                 ),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .height(38.dp)
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
@@ -364,11 +364,16 @@ private fun PlaylistDetailScreen(
             OutlinedButton(
                 onClick = { onPlayAll(true) },
                 enabled = tracks.isNotEmpty(),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MusicPalette.BorderSubtle),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MusicPalette.SurfaceDark,
+                    contentColor = MusicPalette.TextPrimary
+                ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .height(38.dp)
             ) {
                 Icon(Icons.Default.Shuffle, contentDescription = null, tint = MusicPalette.RedAccent, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
@@ -406,6 +411,7 @@ private fun PlaylistDetailScreen(
                             track = track,
                             isCurrentTrack = track.path == currentTrackPath,
                             isPlaying = isPlaying && track.path == currentTrackPath,
+                            showCardContainer = false,
                             onClick = { onPlayTrack(track) },
                             onMoreClick = { onMoreTrackClick(track) }
                         )
@@ -534,7 +540,7 @@ private fun PlaylistNameDialog(
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MusicPalette.RedAccent,
-                    contentColor = Color.White
+                    contentColor = MusicPalette.OnAccent
                 ),
                 modifier = Modifier.height(36.dp)
             ) {
@@ -595,12 +601,12 @@ fun MusicFavoritesTab(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MusicPalette.RedAccent,
-                    contentColor = Color.White
+                    contentColor = MusicPalette.OnAccent
                 ),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .height(38.dp)
                     .testTag("music_favorites_play_all")
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -610,11 +616,16 @@ fun MusicFavoritesTab(
             OutlinedButton(
                 onClick = { onPlayAll(favorites, true) },
                 enabled = favorites.isNotEmpty(),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MusicPalette.BorderSubtle),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MusicPalette.SurfaceDark,
+                    contentColor = MusicPalette.TextPrimary
+                ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .height(38.dp)
                     .testTag("music_favorites_shuffle")
             ) {
                 Icon(Icons.Default.Shuffle, contentDescription = null, tint = MusicPalette.RedAccent, modifier = Modifier.size(16.dp))
@@ -741,7 +752,7 @@ fun MusicRecentlyPlayedTab(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MusicPalette.RedAccent,
-                        contentColor = Color.White
+                        contentColor = MusicPalette.OnAccent
                     ),
                     modifier = Modifier.height(36.dp)
                 ) {

@@ -204,20 +204,13 @@ fun FileActionSheet(
             SheetActionItem(
                 label = "Move to Trash",
                 icon = Icons.Default.DeleteOutline,
-                iconTint = Color(0xFFF59E0B),
-                onClick = { onDismiss(); onMoveToTrash(fileItem) }
-            )
-
-            SheetActionItem(
-                label = "Delete Permanently",
-                icon = Icons.Default.Delete,
                 iconTint = MaterialTheme.colorScheme.error,
                 onClick = {
                     if (confirmBeforeDelete) {
                         showDeleteConfirmDialog = true
                     } else {
                         onDismiss()
-                        onDelete(fileItem)
+                        onMoveToTrash(fileItem)
                     }
                 }
             )
@@ -301,23 +294,23 @@ fun FileActionSheet(
         )
     }
 
-    // Delete Confirmation Dialog
+    // Move to Trash Confirmation Dialog
     if (showDeleteConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
-            title = { Text("Delete Confirmation", fontWeight = FontWeight.Bold) },
+            title = { Text("Move to Trash?", fontWeight = FontWeight.Bold) },
             text = {
-                Text("Are you sure you want to permanently delete \"${fileItem.name}\"?")
+                Text("\"${fileItem.name}\" will be moved to Trash. You can restore it or permanently delete it later from Trash.")
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showDeleteConfirmDialog = false
                         onDismiss()
-                        onDelete(fileItem)
+                        onMoveToTrash(fileItem)
                     }
                 ) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                    Text("Move to Trash", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

@@ -53,7 +53,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -68,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -80,8 +80,6 @@ import androidx.compose.ui.unit.sp
 import com.example.data.music.MusicRepeatMode
 import com.example.data.music.MusicTrack
 import com.example.data.music.MusicUiState
-import com.example.ui.components.BackgroundAtmosphere
-import com.example.util.LocalAppPreferences
 import com.example.util.ShareActionResult
 import com.example.util.ShareHelper
 
@@ -95,19 +93,15 @@ fun MusicMiniPlayer(
 ) {
     val track = state.currentTrack ?: return
 
-    val prefs = LocalAppPreferences.current
-    val miniBarColor = if (MusicPalette.isDark) {
-        MaterialTheme.colorScheme.surface.copy(alpha = if (prefs.frostedGlassEnabled) 0.92f else 0.98f)
-    } else {
-        Color(0xFFFFFFFF).copy(alpha = if (prefs.frostedGlassEnabled) 0.72f else 0.96f)
-    }
+    val prefs = com.example.util.LocalAppPreferences.current
+    val surfaceAlpha = if (prefs.frostedGlassEnabled) 0.90f else 0.98f
 
     Surface(
-        color = miniBarColor,
-        tonalElevation = 10.dp,
+        color = MusicPalette.SurfaceDark.copy(alpha = surfaceAlpha),
+        tonalElevation = 8.dp,
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, MusicPalette.BorderSubtle)
+            .border(1.dp, MusicPalette.BorderSubtle.copy(alpha = 0.55f))
             .clickable(onClick = onOpenFullPlayer)
             .testTag("music_mini_player")
     ) {
@@ -123,7 +117,7 @@ fun MusicMiniPlayer(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MusicArtworkImage(
@@ -131,10 +125,11 @@ fun MusicMiniPlayer(
                     contentDescription = track.title,
                     size = 44.dp,
                     cornerRadius = 10.dp,
-                    isPlayingPulse = state.isPlaying && state.settings.playbackAnimationsEnabled
+                    isPlayingPulse = state.isPlaying && state.settings.playbackAnimationsEnabled,
+                    useMinimalIconFallback = true
                 )
 
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -157,7 +152,7 @@ fun MusicMiniPlayer(
                 IconButton(
                     onClick = onTogglePlayPause,
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(48.dp)
                         .testTag("mini_player_play_pause")
                 ) {
                     Icon(
@@ -171,7 +166,7 @@ fun MusicMiniPlayer(
                 IconButton(
                     onClick = onSkipNext,
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(48.dp)
                         .testTag("mini_player_next")
                 ) {
                     Icon(
@@ -228,9 +223,19 @@ fun FullScreenMusicPlayer(
             .fillMaxSize()
             .testTag("full_screen_music_player")
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            BackgroundAtmosphere()
-
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            MusicPalette.RedAccent.copy(alpha = 0.18f),
+                            MusicPalette.Background,
+                            MusicPalette.Background
+                        )
+                    )
+                )
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -265,7 +270,7 @@ fun FullScreenMusicPlayer(
                             color = MusicPalette.RedAccent,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp
+                            letterSpacing = 0.9.sp
                         )
                         Text(
                             text = state.bluetoothStatus.activeOutputLabel,
@@ -274,322 +279,325 @@ fun FullScreenMusicPlayer(
                         )
                     }
 
-                if (lyricsSupported && hasLyrics) {
-                    IconButton(
-                        onClick = { showLyrics = !showLyrics },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("full_player_lyrics_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lyrics,
-                            contentDescription = "Lyrics",
-                            tint = if (showLyrics) MusicPalette.RedAccent else MusicPalette.TextPrimary
+                    if (lyricsSupported && hasLyrics) {
+                        IconButton(
+                            onClick = { showLyrics = !showLyrics },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("full_player_lyrics_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lyrics,
+                                contentDescription = "Lyrics",
+                                tint = if (showLyrics) MusicPalette.RedAccent else MusicPalette.TextPrimary
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = {
+                                when (val res = ShareHelper.shareFiles(context, listOf(track.toFileItem()))) {
+                                    is ShareActionResult.Launched -> onShowMessage(res.message)
+                                    is ShareActionResult.Failure -> onShowMessage(res.error)
+                                }
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share Track",
+                                tint = MusicPalette.TextPrimary
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Artwork or Lyrics Stage
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val artSize = min(maxWidth, maxHeight) * 0.88f
+
+                    AnimatedContent(
+                        targetState = showLyrics && lyricsSupported && hasLyrics,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "player_stage"
+                    ) { displayingLyrics ->
+                        if (displayingLyrics) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(MusicPalette.SurfaceDark)
+                                    .border(1.dp, MusicPalette.BorderSubtle, RoundedCornerShape(20.dp))
+                                    .padding(16.dp)
+                            ) {
+                                Text(
+                                    text = track.lyricsText.orEmpty(),
+                                    color = MusicPalette.TextPrimary,
+                                    fontSize = 15.sp,
+                                    lineHeight = 24.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                )
+                            }
+                        } else {
+                            MusicArtworkImage(
+                                artworkPath = track.artworkCachePath,
+                                contentDescription = "${track.title} Cover Art",
+                                size = artSize,
+                                cornerRadius = 24.dp,
+                                isPlayingPulse = state.isPlaying && state.settings.playbackAnimationsEnabled
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Song Title, Artist & Favorite Heart
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title,
+                            color = MusicPalette.TextPrimary,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("full_player_title")
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = buildString {
+                                append(track.artist)
+                                if (track.album.isNotBlank() && track.album != "Unknown Album") {
+                                    append(" • ")
+                                    append(track.album)
+                                }
+                            },
+                            color = MusicPalette.TextSecondary,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                } else {
+
                     IconButton(
-                        onClick = {
+                        onClick = { onToggleFavorite(track) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("full_player_favorite_button")
+                    ) {
+                        Icon(
+                            imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (track.isFavorite) "Remove Favorite" else "Add Favorite",
+                            tint = if (track.isFavorite) MusicPalette.RedAccent else MusicPalette.TextSecondary,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Progress Slider + Time Indicators
+                Slider(
+                    value = state.progressFraction,
+                    onValueChange = { frac ->
+                        if (state.durationMs > 0L) {
+                            onSeekTo((frac * state.durationMs).toLong())
+                        }
+                    },
+                    enabled = state.durationMs > 0L,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MusicPalette.RedAccent,
+                        activeTrackColor = MusicPalette.RedAccent,
+                        inactiveTrackColor = MusicPalette.SurfaceElevated,
+                        disabledThumbColor = MusicPalette.TextMuted,
+                        disabledActiveTrackColor = MusicPalette.TextMuted,
+                        disabledInactiveTrackColor = MusicPalette.SurfaceElevated
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("full_player_progress_slider")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = formatMusicDuration(state.positionMs),
+                        color = MusicPalette.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        text = formatMusicDuration(state.durationMs),
+                        color = MusicPalette.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Primary Playback Controls
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onToggleShuffle,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("full_player_shuffle_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Shuffle,
+                            contentDescription = "Shuffle",
+                            tint = if (state.isShuffleEnabled) MusicPalette.RedAccent else MusicPalette.TextSecondary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onSkipPrevious,
+                        modifier = Modifier
+                            .size(52.dp)
+                            .testTag("full_player_previous_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipPrevious,
+                            contentDescription = "Previous",
+                            tint = MusicPalette.TextPrimary,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(70.dp)
+                            .clip(CircleShape)
+                            .background(MusicPalette.RedAccent)
+                            .clickable(onClick = onTogglePlayPause)
+                            .testTag("full_player_play_pause_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (state.isPlaying) "Pause" else "Play",
+                            tint = MusicPalette.OnAccent,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onSkipNext,
+                        modifier = Modifier
+                            .size(52.dp)
+                            .testTag("full_player_next_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipNext,
+                            contentDescription = "Next",
+                            tint = MusicPalette.TextPrimary,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onCycleRepeat,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("full_player_repeat_button")
+                    ) {
+                        Icon(
+                            imageVector = if (state.repeatMode == MusicRepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                            contentDescription = state.repeatMode.label,
+                            tint = if (state.repeatMode == MusicRepeatMode.OFF) MusicPalette.TextSecondary else MusicPalette.RedAccent,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Bottom Utility Strip: Queue, Sleep Timer indicator, Lyrics / Share
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MusicPalette.SurfaceDark)
+                        .border(1.dp, MusicPalette.BorderSubtle, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = { showQueueSheet = true },
+                        modifier = Modifier.testTag("full_player_queue_button")
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.QueueMusic,
+                            contentDescription = "Playback Queue",
+                            tint = MusicPalette.RedAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Queue (${state.queue.size})", color = MusicPalette.TextPrimary, fontSize = 12.sp)
+                    }
+
+                    state.sleepTimerRemainingSec?.let { rem ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Bedtime, contentDescription = "Sleep Timer", tint = MusicPalette.RedAccent, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "%d:%02d".format(rem / 60, rem % 60),
+                                color = MusicPalette.RedAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (lyricsSupported && hasLyrics) {
+                        TextButton(onClick = { showLyrics = !showLyrics }) {
+                            Icon(
+                                Icons.Default.Lyrics,
+                                contentDescription = "Toggle Lyrics",
+                                tint = if (showLyrics) MusicPalette.RedAccent else MusicPalette.TextSecondary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (showLyrics) "Art" else "Lyrics",
+                                color = MusicPalette.TextPrimary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    } else {
+                        TextButton(onClick = {
                             when (val res = ShareHelper.shareFiles(context, listOf(track.toFileItem()))) {
                                 is ShareActionResult.Launched -> onShowMessage(res.message)
                                 is ShareActionResult.Failure -> onShowMessage(res.error)
                             }
-                        },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = "Share Track",
-                            tint = MusicPalette.TextPrimary
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Artwork or Lyrics Stage
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                val artSize = min(maxWidth, maxHeight) * 0.9f
-
-                AnimatedContent(
-                    targetState = showLyrics && lyricsSupported && hasLyrics,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
-                    label = "player_stage"
-                ) { displayingLyrics ->
-                    if (displayingLyrics) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(MusicPalette.SurfaceDark)
-                                .border(1.dp, MusicPalette.BorderSubtle, RoundedCornerShape(20.dp))
-                                .padding(14.dp)
-                        ) {
-                            Text(
-                                text = track.lyricsText.orEmpty(),
-                                color = MusicPalette.TextPrimary,
-                                fontSize = 15.sp,
-                                lineHeight = 22.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                            )
+                        }) {
+                            Icon(Icons.Default.Share, contentDescription = "Share", tint = MusicPalette.TextSecondary, modifier = Modifier.size(17.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Share", color = MusicPalette.TextPrimary, fontSize = 12.sp)
                         }
-                    } else {
-                        MusicArtworkImage(
-                            artworkPath = track.artworkCachePath,
-                            contentDescription = "${track.title} Cover Art",
-                            size = artSize,
-                            cornerRadius = 24.dp,
-                            isPlayingPulse = state.isPlaying && state.settings.playbackAnimationsEnabled
-                        )
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Song Title, Artist & Favorite Heart
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        color = MusicPalette.TextPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("full_player_title")
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = buildString {
-                            append(track.artist)
-                            if (track.album.isNotBlank() && track.album != "Unknown Album") {
-                                append(" • ")
-                                append(track.album)
-                            }
-                        },
-                        color = MusicPalette.TextSecondary,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                IconButton(
-                    onClick = { onToggleFavorite(track) },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("full_player_favorite_button")
-                ) {
-                    Icon(
-                        imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = if (track.isFavorite) "Remove Favorite" else "Add Favorite",
-                        tint = if (track.isFavorite) MusicPalette.RedAccent else MusicPalette.TextSecondary,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Progress Slider + Time Indicators
-            Slider(
-                value = state.progressFraction,
-                onValueChange = { frac ->
-                    if (state.durationMs > 0L) {
-                        onSeekTo((frac * state.durationMs).toLong())
-                    }
-                },
-                enabled = state.durationMs > 0L,
-                colors = SliderDefaults.colors(
-                    thumbColor = MusicPalette.RedAccent,
-                    activeTrackColor = MusicPalette.RedAccent,
-                    inactiveTrackColor = MusicPalette.BorderSubtle
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("full_player_progress_slider")
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = formatMusicDuration(state.positionMs),
-                    color = MusicPalette.TextSecondary,
-                    fontSize = 12.sp
-                )
-                Text(
-                    text = formatMusicDuration(state.durationMs),
-                    color = MusicPalette.TextSecondary,
-                    fontSize = 12.sp
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Primary Playback Controls
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onToggleShuffle,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("full_player_shuffle_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Shuffle,
-                        contentDescription = "Shuffle",
-                        tint = if (state.isShuffleEnabled) MusicPalette.RedAccent else MusicPalette.TextSecondary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onSkipPrevious,
-                    modifier = Modifier
-                        .size(52.dp)
-                        .testTag("full_player_previous_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SkipPrevious,
-                        contentDescription = "Previous",
-                        tint = MusicPalette.TextPrimary,
-                        modifier = Modifier.size(34.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(70.dp)
-                        .clip(CircleShape)
-                        .background(MusicPalette.RedAccent)
-                        .clickable(onClick = onTogglePlayPause)
-                        .testTag("full_player_play_pause_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (state.isPlaying) "Pause" else "Play",
-                        tint = Color.White,
-                        modifier = Modifier.size(36.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onSkipNext,
-                    modifier = Modifier
-                        .size(52.dp)
-                        .testTag("full_player_next_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SkipNext,
-                        contentDescription = "Next",
-                        tint = MusicPalette.TextPrimary,
-                        modifier = Modifier.size(34.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onCycleRepeat,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("full_player_repeat_button")
-                ) {
-                    Icon(
-                        imageVector = if (state.repeatMode == MusicRepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                        contentDescription = state.repeatMode.label,
-                        tint = if (state.repeatMode == MusicRepeatMode.OFF) MusicPalette.TextSecondary else MusicPalette.RedAccent,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Secondary Action Strip: Queue, Lyrics Status (when available), Sleep Timer badge, Share
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MusicPalette.SurfaceDark)
-                    .border(1.dp, MusicPalette.BorderSubtle, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 10.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(
-                    onClick = { showQueueSheet = true },
-                    modifier = Modifier.testTag("full_player_queue_button")
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.QueueMusic,
-                        contentDescription = "Playback Queue",
-                        tint = MusicPalette.RedAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Queue (${state.queue.size})", color = MusicPalette.TextPrimary, fontSize = 12.sp)
-                }
-
-                state.sleepTimerRemainingSec?.let { rem ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Bedtime, contentDescription = "Sleep Timer", tint = MusicPalette.RedAccent, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "%d:%02d".format(rem / 60, rem % 60),
-                            color = MusicPalette.RedAccent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                if (lyricsSupported && hasLyrics) {
-                    TextButton(onClick = { showLyrics = !showLyrics }) {
-                        Icon(
-                            Icons.Default.Lyrics,
-                            contentDescription = "Toggle Lyrics",
-                            tint = if (showLyrics) MusicPalette.RedAccent else MusicPalette.TextSecondary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (showLyrics) "Art" else "Lyrics",
-                            color = MusicPalette.TextPrimary,
-                            fontSize = 12.sp
-                        )
-                    }
-                } else {
-                    TextButton(onClick = {
-                        when (val res = ShareHelper.shareFiles(context, listOf(track.toFileItem()))) {
-                            is ShareActionResult.Launched -> onShowMessage(res.message)
-                            is ShareActionResult.Failure -> onShowMessage(res.error)
-                        }
-                    }) {
-                        Icon(Icons.Default.Share, contentDescription = "Share", tint = MusicPalette.TextSecondary, modifier = Modifier.size(17.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Share", color = MusicPalette.TextPrimary, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
         }
     }
 
@@ -638,12 +646,12 @@ fun FullScreenMusicPlayer(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(if (isCurrent) MusicPalette.RedAccentSoft else MusicPalette.SurfaceElevated)
                                 .border(
                                     1.dp,
                                     if (isCurrent) MusicPalette.RedAccent else MusicPalette.BorderSubtle,
-                                    RoundedCornerShape(10.dp)
+                                    RoundedCornerShape(12.dp)
                                 )
                                 .clickable { onJumpToQueueIndex(idx) }
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -653,7 +661,8 @@ fun FullScreenMusicPlayer(
                                 artworkPath = qTrack.artworkCachePath,
                                 contentDescription = qTrack.title,
                                 size = 40.dp,
-                                cornerRadius = 8.dp
+                                cornerRadius = 8.dp,
+                                useMinimalIconFallback = true
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {

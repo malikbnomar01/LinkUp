@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -72,6 +73,7 @@ fun getFileIcon(item: FileItem): Pair<ImageVector, Color> {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FileItemRow(
     item: FileItem,
@@ -100,7 +102,10 @@ fun FileItemRow(
                 color = if (isSelected) primaryAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.15f),
                 shape = RoundedCornerShape(12.dp)
             )
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .testTag("file_item_${item.name}")
     ) {
         Row(

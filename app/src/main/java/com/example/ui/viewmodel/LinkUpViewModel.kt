@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -16,6 +17,7 @@ import com.example.data.local.NoteRepository
 import com.example.data.local.SecureVaultRepository
 import com.example.data.local.SettingsRepository
 import com.example.data.local.StorageScanWorker
+import com.example.data.local.TrashRepository
 import com.example.data.local.VaultManager
 import com.example.data.model.ExternalStorageAccount
 import com.example.data.model.FileCategory
@@ -28,6 +30,11 @@ import com.example.data.model.StorageDashboardStats
 import com.example.data.model.StorageDevice
 import com.example.data.model.StorageScanState
 import com.example.data.model.StorageSource
+import com.example.data.model.TrashItem
+import com.example.data.model.TrashMoveResult
+import com.example.data.model.TrashOpResult
+import com.example.data.model.TrashPendingConfirmation
+import com.example.data.model.TrashRestoreResult
 import com.example.data.music.MusicPlaybackHolder
 import com.example.data.music.MusicPlaylist
 import com.example.data.music.MusicPlayerController
@@ -86,10 +93,12 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     val musicController: MusicPlayerController = MusicPlaybackHolder.getController(application)
     val musicState: StateFlow<MusicUiState> = musicController.state
 
-    private val trashDir: File by lazy {
-        File(application.filesDir, ".linkup_trash").apply { if (!exists()) mkdirs() }
-    }
-    private val trashOriginPrefs = application.getSharedPreferences("linkup_trash_origins", android.content.Context.MODE_PRIVATE)
+    val trashRepository = TrashRepository(
+        context = application,
+        trashDao = database.trashDao(),
+        indexedFileDao = indexedFileDao,
+        fileRepository = repository
+    )
 
     val authManager = com.example.data.local.AuthManager(application)
     val currentUser = authManager.currentUser
@@ -247,9 +256,17 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     private val _externalAccounts = MutableStateFlow<List<ExternalStorageAccount>>(emptyList())
     val externalAccounts: StateFlow<List<ExternalStorageAccount>> = _externalAccounts.asStateFlow()
 
-    // Real recoverable trash directory items (.linkup_trash)
-    private val _trashItems = MutableStateFlow<List<FileItem>>(emptyList())
-    val trashItems: StateFlow<List<FileItem>> = _trashItems.asStateFlow()
+    // Persistent Trash items backed by Room database and .linkup_trash staging
+    val trashItems: StateFlow<List<TrashItem>> = trashRepository.observeTrashItems()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _pendingTrashMediaConfirm = MutableStateFlow<TrashPendingConfirmation?>(null)
+    val pendingTrashMediaConfirm: StateFlow<TrashPendingConfirmation?> = _pendingTrashMediaConfirm.asStateFlow()
+
+    private val pendingMediaConfirmQueue = ArrayDeque<TrashPendingConfirmation>()
+
+    private val _missingLocationRestoreQueue = MutableStateFlow<List<TrashItem>>(emptyList())
+    val missingLocationRestoreQueue: StateFlow<List<TrashItem>> = _missingLocationRestoreQueue.asStateFlow()
 
     private var activeScanJob: Job? = null
     private var mediaObserverDebounceJob: Job? = null
@@ -739,33 +756,93 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun deleteFile(item: FileItem) {
-        viewModelScope.launch {
-            val success = repository.deleteFile(item.path, item.contentUriString)
-            if (success) {
-                loadDirectory(_currentPath.value)
-                refreshRecentFiles()
-                showSnackbar("Deleted ${item.name}")
-            } else {
-                showSnackbar("Delete failed")
-            }
-        }
+        moveToTrash(item)
     }
 
     fun deleteSelectedFiles() {
+        moveSelectedToTrash()
+    }
+
+    fun moveSelectedToTrash() {
         val targetIds = _selectedFiles.value.toSet()
         val itemMap = (filesInCurrentDir.value + indexedFiles.value).associateBy { it.id }
+        val selectedItems = targetIds.mapNotNull { id ->
+            itemMap[id] ?: filesInCurrentDir.value.find { it.path == id } ?: indexedFiles.value.find { it.path == id }
+        }
+        clearSelection()
+        moveFilesToTrash(selectedItems)
+    }
+
+    fun moveFilesToTrash(items: List<FileItem>) {
+        if (items.isEmpty()) return
+        // Deduplicate & skip descendants when an ancestor folder is already included
+        val sortedByDepth = items.distinctBy { it.path }
+            .sortedBy { it.path.trimEnd('/').count { c -> c == '/' } }
+        val effectiveItems = mutableListOf<FileItem>()
+        val includedDirs = mutableListOf<String>()
+        for (item in sortedByDepth) {
+            val cleanPath = item.path.trimEnd('/')
+            if (includedDirs.any { dirPath -> cleanPath == dirPath || cleanPath.startsWith("$dirPath/") }) {
+                continue
+            }
+            effectiveItems.add(item)
+            if (item.isDirectory) {
+                includedDirs.add(cleanPath)
+            }
+        }
+
         viewModelScope.launch {
-            var deletedCount = 0
-            for (path in targetIds) {
-                val uriStr = itemMap[path]?.contentUriString
-                if (repository.deleteFile(path, uriStr)) {
-                    deletedCount++
+            var movedCount = 0
+            var alreadyInTrashCount = 0
+            val errors = mutableListOf<String>()
+            val newConfirmations = mutableListOf<TrashPendingConfirmation>()
+
+            for (item in effectiveItems) {
+                when (val res = trashRepository.moveToTrash(item)) {
+                    is TrashMoveResult.Moved -> movedCount++
+                    is TrashMoveResult.AlreadyInTrash -> alreadyInTrashCount++
+                    is TrashMoveResult.RequiresUserConfirmation -> {
+                        newConfirmations.add(
+                            TrashPendingConfirmation(
+                                stagedEntryId = res.stagedEntryId,
+                                itemName = res.itemName,
+                                intentSender = res.intentSender
+                            )
+                        )
+                    }
+                    is TrashMoveResult.Error -> errors.add(res.message)
                 }
             }
-            clearSelection()
+
+            if (newConfirmations.isNotEmpty()) {
+                newConfirmations.forEach { pendingMediaConfirmQueue.addLast(it) }
+                if (_pendingTrashMediaConfirm.value == null) {
+                    _pendingTrashMediaConfirm.value = pendingMediaConfirmQueue.removeFirstOrNull()
+                }
+            }
+
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
-            showSnackbar("Deleted $deletedCount items")
+
+            when {
+                movedCount > 0 && errors.isEmpty() -> {
+                    val msg = if (movedCount == 1 && effectiveItems.size == 1) {
+                        "Moved ${effectiveItems.first().name} to Trash"
+                    } else {
+                        "Moved $movedCount item(s) to Trash"
+                    }
+                    showSnackbar(msg)
+                }
+                movedCount > 0 && errors.isNotEmpty() -> {
+                    showSnackbar("Moved $movedCount item(s) to Trash. ${errors.first()}")
+                }
+                alreadyInTrashCount > 0 && errors.isEmpty() -> {
+                    showSnackbar("Item is already in Trash")
+                }
+                errors.isNotEmpty() -> {
+                    showSnackbar(errors.first())
+                }
+            }
         }
     }
 
@@ -1714,36 +1791,32 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
 
     fun refreshTrashItems() {
         viewModelScope.launch(Dispatchers.IO) {
-            val files = trashDir.listFiles()?.filter { it.isFile || it.isDirectory } ?: emptyList()
-            _trashItems.value = files.map { repository.mapToFileItem(it) }.sortedByDescending { it.modifiedTime }
+            trashRepository.reconcileAndMigrateLegacyTrash()
         }
     }
 
     fun moveToTrash(item: FileItem) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val src = File(item.path)
-            if (!src.exists()) {
-                showSnackbar("File not found: ${item.name}")
-                return@launch
-            }
-            val dest = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(trashDir, src.name)
-            val moved = src.renameTo(dest) || try {
-                if (src.isDirectory) src.copyRecursively(dest, overwrite = false) else src.copyTo(dest, overwrite = false)
-                if (src.isDirectory) src.deleteRecursively() else src.delete()
-                true
-            } catch (_: Exception) {
-                false
-            }
-            if (moved) {
-                trashOriginPrefs.edit().putString(dest.absolutePath, src.parentFile?.absolutePath ?: repository.getRootPath()).apply()
-                indexedFileDao.deleteByPath(item.path)
-                refreshTrashItems()
-                loadDirectory(_currentPath.value)
-                refreshRecentFiles()
-                showSnackbar("Moved ${item.name} to Trash")
+        moveFilesToTrash(listOf(item))
+    }
+
+    fun handleTrashMediaConfirmResult(approved: Boolean) {
+        val current = _pendingTrashMediaConfirm.value ?: return
+        viewModelScope.launch {
+            if (approved) {
+                when (val res = trashRepository.finalizePendingMoveToTrash(current.stagedEntryId)) {
+                    is TrashMoveResult.Moved -> {
+                        loadDirectory(_currentPath.value)
+                        refreshRecentFiles()
+                        showSnackbar("Moved ${res.item.name} to Trash")
+                    }
+                    is TrashMoveResult.Error -> showSnackbar(res.message)
+                    else -> {}
+                }
             } else {
-                showSnackbar("Could not move ${item.name} to Trash")
+                trashRepository.cancelPendingMoveToTrash(current.stagedEntryId)
+                showSnackbar("Permission denied — ${current.itemName} was not moved to Trash")
             }
+            _pendingTrashMediaConfirm.value = pendingMediaConfirmQueue.removeFirstOrNull()
         }
     }
 
@@ -1818,13 +1891,14 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             val dupes = repository.scanDuplicates()
             var removed = 0
             for (pair in dupes) {
-                if (repository.deleteFile(pair.second.path, pair.second.contentUriString)) {
-                    removed++
+                when (trashRepository.moveToTrash(pair.second)) {
+                    is TrashMoveResult.Moved -> removed++
+                    else -> {}
                 }
             }
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
-            showSnackbar("Removed $removed exact duplicate files")
+            showSnackbar("Moved $removed duplicate file(s) to Trash")
         }
     }
 
@@ -1933,65 +2007,160 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         showSnackbar("Deleted ${file.name} from cloud")
     }
 
-    // Quick Access Trash operations backed by .linkup_trash directory
-    fun restoreTrashItem(item: FileItem) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val trashFile = File(item.path)
-            val targetDirPath = trashOriginPrefs.getString(trashFile.absolutePath, repository.getRootPath())
-                ?: repository.getRootPath()
-            val ok = repository.moveFile(trashFile.absolutePath, targetDirPath)
-            if (ok) {
-                trashOriginPrefs.edit().remove(trashFile.absolutePath).apply()
-                refreshTrashItems()
+    // Persistent Trash operations (restore, missing-location recovery, batch, permanent delete, empty)
+    fun restoreTrashItem(item: TrashItem) {
+        restoreSelectedTrashItems(listOf(item))
+    }
+
+    fun restoreSelectedTrashItems(items: List<TrashItem>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            var restoredCount = 0
+            val missingLocation = mutableListOf<TrashItem>()
+            val errors = mutableListOf<String>()
+
+            for (item in items) {
+                when (val res = trashRepository.restoreToOriginalLocation(item)) {
+                    is TrashRestoreResult.Restored -> restoredCount++
+                    is TrashRestoreResult.MissingOriginalLocation -> missingLocation.add(res.item)
+                    is TrashRestoreResult.Error -> errors.add(res.message)
+                }
+            }
+
+            if (restoredCount > 0) {
                 loadDirectory(_currentPath.value)
                 refreshRecentFiles()
-                showSnackbar("Restored ${item.name}")
-            } else {
-                showSnackbar("Could not restore ${item.name}")
+            }
+
+            if (missingLocation.isNotEmpty()) {
+                _missingLocationRestoreQueue.value = missingLocation
+            }
+
+            when {
+                restoredCount > 0 && missingLocation.isEmpty() && errors.isEmpty() -> {
+                    val msg = if (restoredCount == 1) {
+                        "Restored ${items.first().name} to original location"
+                    } else {
+                        "Restored $restoredCount item(s)"
+                    }
+                    showSnackbar(msg)
+                }
+                restoredCount > 0 && errors.isNotEmpty() -> {
+                    showSnackbar("Restored $restoredCount item(s). ${errors.first()}")
+                }
+                errors.isNotEmpty() && missingLocation.isEmpty() -> {
+                    showSnackbar(errors.first())
+                }
             }
         }
     }
 
-    fun permanentlyDeleteTrashItem(item: FileItem) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val deleted = repository.deleteFile(item.path, item.contentUriString)
-            trashOriginPrefs.edit().remove(item.path).apply()
-            refreshTrashItems()
-            showSnackbar(if (deleted) "Permanently deleted ${item.name}" else "Delete failed")
+    fun restoreMissingLocationToDirectory(items: List<TrashItem>, targetDir: File) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            var restoredCount = 0
+            val errors = mutableListOf<String>()
+            for (item in items) {
+                when (val res = trashRepository.restoreToDirectory(item, targetDir)) {
+                    is TrashRestoreResult.Restored -> restoredCount++
+                    is TrashRestoreResult.Error -> errors.add(res.message)
+                    is TrashRestoreResult.MissingOriginalLocation -> errors.add(res.reason)
+                }
+            }
+            _missingLocationRestoreQueue.value = emptyList()
+            if (restoredCount > 0) {
+                loadDirectory(_currentPath.value)
+                refreshRecentFiles()
+            }
+            if (errors.isEmpty()) {
+                showSnackbar("Restored $restoredCount item(s) to ${targetDir.name}")
+            } else {
+                showSnackbar(errors.first())
+            }
+        }
+    }
+
+    fun restoreMissingLocationToSafeDefault(items: List<TrashItem>) {
+        val safeDir = trashRepository.getSafeDefaultRestoreDirectory()
+        restoreMissingLocationToDirectory(items, safeDir)
+    }
+
+    fun restoreMissingLocationToTreeUri(items: List<TrashItem>, treeUri: Uri) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            var restoredCount = 0
+            val errors = mutableListOf<String>()
+            for (item in items) {
+                when (val res = trashRepository.restoreToTreeUri(item, treeUri)) {
+                    is TrashRestoreResult.Restored -> restoredCount++
+                    is TrashRestoreResult.Error -> errors.add(res.message)
+                    is TrashRestoreResult.MissingOriginalLocation -> errors.add(res.reason)
+                }
+            }
+            _missingLocationRestoreQueue.value = emptyList()
+            if (restoredCount > 0) {
+                loadDirectory(_currentPath.value)
+                refreshRecentFiles()
+            }
+            if (errors.isEmpty()) {
+                showSnackbar("Restored $restoredCount item(s) to selected location")
+            } else {
+                showSnackbar(errors.first())
+            }
+        }
+    }
+
+    fun dismissMissingLocationPrompt() {
+        _missingLocationRestoreQueue.value = emptyList()
+    }
+
+    fun getSafeDefaultRestorePath(): String =
+        trashRepository.getSafeDefaultRestoreDirectory().absolutePath
+
+    fun getAccessibleRestoreFolders(): List<File> =
+        trashRepository.getAccessibleRestoreDirectories()
+
+    fun permanentlyDeleteTrashItem(item: TrashItem) {
+        viewModelScope.launch {
+            when (val res = trashRepository.permanentlyDelete(item)) {
+                is TrashOpResult.Success -> showSnackbar(res.message)
+                is TrashOpResult.Error -> showSnackbar(res.message)
+            }
+        }
+    }
+
+    fun permanentlyDeleteSelectedTrashItems(items: List<TrashItem>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            val res = trashRepository.permanentlyDeleteBatch(items)
+            when {
+                res.succeededCount > 0 && res.errors.isEmpty() ->
+                    showSnackbar("Permanently deleted ${res.succeededCount} item(s)")
+                res.succeededCount > 0 && res.errors.isNotEmpty() ->
+                    showSnackbar("Deleted ${res.succeededCount} item(s). ${res.errors.first()}")
+                res.errors.isNotEmpty() ->
+                    showSnackbar(res.errors.first())
+            }
         }
     }
 
     fun emptyTrash() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val files = trashDir.listFiles()?.toList().orEmpty()
-            var count = 0
-            files.forEach { f ->
-                if (if (f.isDirectory) f.deleteRecursively() else f.delete()) {
-                    trashOriginPrefs.edit().remove(f.absolutePath).apply()
-                    count++
-                }
+        viewModelScope.launch {
+            val res = trashRepository.emptyTrash()
+            when {
+                res.succeededCount > 0 && res.errors.isEmpty() ->
+                    showSnackbar("Trash emptied (${res.succeededCount} item(s) permanently deleted)")
+                res.succeededCount > 0 && res.errors.isNotEmpty() ->
+                    showSnackbar("Emptied ${res.succeededCount} item(s). ${res.errors.first()}")
+                res.errors.isNotEmpty() ->
+                    showSnackbar(res.errors.first())
+                else -> showSnackbar("Trash is already empty")
             }
-            refreshTrashItems()
-            showSnackbar("Recycle bin emptied ($count items wiped)")
         }
     }
 
     fun restoreAllTrash() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val items = _trashItems.value
-            var restored = 0
-            for (item in items) {
-                val targetDirPath = trashOriginPrefs.getString(item.path, repository.getRootPath())
-                    ?: repository.getRootPath()
-                if (repository.moveFile(item.path, targetDirPath)) {
-                    trashOriginPrefs.edit().remove(item.path).apply()
-                    restored++
-                }
-            }
-            refreshTrashItems()
-            loadDirectory(_currentPath.value)
-            showSnackbar("Restored $restored files from Trash")
-        }
+        restoreSelectedTrashItems(trashItems.value)
     }
 
     // Quick Access Downloads action

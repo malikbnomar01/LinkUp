@@ -106,13 +106,18 @@ import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
 import com.example.util.ShareActionResult
 import com.example.util.ShareHelper
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.coroutines.resume
 
 enum class ScanConvertStep {
     HOME,
@@ -1459,6 +1464,26 @@ private fun ScanExportPage(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(if (isExporting) "Generating ${format}..." else "Save Real $format to Storage", fontWeight = FontWeight.Bold)
             }
+        }
+    }
+}
+
+private suspend fun runMlKitOcr(context: Context, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+    runCatching {
+        val image = InputImage.fromFilePath(context, uri)
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        try {
+            suspendCancellableCoroutine { cont ->
+                recognizer.process(image)
+                    .addOnSuccessListener { visionText ->
+                        if (cont.isActive) cont.resume(visionText.text)
+                    }
+                    .addOnFailureListener { e ->
+                        if (cont.isActive) cont.resumeWith(Result.failure(e))
+                    }
+            }
+        } finally {
+            recognizer.close()
         }
     }
 }

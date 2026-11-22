@@ -68,6 +68,12 @@ class SettingsRepository(
 
     // Mirror to legacy SharedPreferences keys for seamless backward compatibility
     private val legacyHiddenPrefs = context.getSharedPreferences("linkup_preferences", Context.MODE_PRIVATE)
+    private val defaultDownloadDir: String by lazy {
+        File(
+            StorageScannerEngine(context).getPrimaryStorageRoot(),
+            "${Environment.DIRECTORY_DOWNLOADS}/LinkUp"
+        ).absolutePath
+    }
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -129,10 +135,6 @@ class SettingsRepository(
     suspend fun getSnapshot(): AppSettings = settingsFlow.first()
 
     private fun mapPreferences(prefs: Preferences): AppSettings {
-        val defaultDownloadDir = File(
-            StorageScannerEngine(context).getPrimaryStorageRoot(),
-            "${Environment.DIRECTORY_DOWNLOADS}/LinkUp"
-        ).absolutePath
 
         val themeName = prefs[Keys.THEME_MODE] ?: AppThemeMode.BLACK.name
         val themeMode = runCatching { AppThemeMode.valueOf(themeName) }.getOrDefault(AppThemeMode.BLACK)

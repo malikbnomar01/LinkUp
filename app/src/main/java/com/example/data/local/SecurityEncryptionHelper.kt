@@ -43,6 +43,9 @@ object SecurityEncryptionHelper {
         if (appContext == null) {
             appContext = context.applicationContext
         }
+    }
+
+    fun warmUp() {
         getOrCreateSecretKey()
     }
 

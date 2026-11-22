@@ -64,18 +64,28 @@ fun LinkUpBottomNav(
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
-    val primaryAccent = LocalAppPreferences.current.accentColor
-    val cyanAccent = if (isDark) DarkCyan else LightCyan
-    val deepBlue = if (isDark) DarkPrimaryBackground else LightDeepBlue
+    val prefs = LocalAppPreferences.current
+    val primaryAccent = prefs.accentColor
+    val cyanAccent = MaterialTheme.colorScheme.secondary
+    val lightAlpha = if (prefs.frostedGlassEnabled) 0.45f else 0.96f
+    val darkAlpha = if (prefs.frostedGlassEnabled) 0.88f else 0.98f
 
     Surface(
-        color = if (isDark) MaterialTheme.colorScheme.surface.copy(alpha = 0.96f) else Color(0xFFFFFFFF).copy(alpha = 0.30f),
+        color = if (isDark) {
+            MaterialTheme.colorScheme.surface.copy(alpha = darkAlpha)
+        } else {
+            MaterialTheme.colorScheme.surface.copy(alpha = lightAlpha)
+        },
         tonalElevation = 8.dp,
         modifier = modifier
             .fillMaxWidth()
             .border(
                 width = 1.dp,
-                color = if (isDark) MaterialTheme.colorScheme.outline.copy(alpha = 0.35f) else Color(0xFFFFFFFF).copy(alpha = 0.85f)
+                color = if (isDark) {
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                } else {
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
+                }
             )
     ) {
         Column(

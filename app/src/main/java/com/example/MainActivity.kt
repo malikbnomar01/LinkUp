@@ -191,6 +191,8 @@ fun MainAppContent(
     val appSettings by viewModel.appSettings.collectAsState()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsState()
     val permissionAudit by viewModel.permissionAudit.collectAsState()
+    val pendingTrashMediaConfirm by viewModel.pendingTrashMediaConfirm.collectAsState()
+    val missingLocationRestoreQueue by viewModel.missingLocationRestoreQueue.collectAsState()
 
     val allIndexedOrLoadedFiles = remember(indexedFiles, filesInCurrentDir, recentFiles) {
         (indexedFiles + filesInCurrentDir + recentFiles).distinctBy { it.path }
@@ -252,6 +254,37 @@ fun MainAppContent(
             } else {
                 viewModel.refreshStorage()
             }
+        }
+    }
+
+    val trashMediaConfirmLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.handleTrashMediaConfirmResult(result.resultCode == Activity.RESULT_OK)
+    }
+
+    LaunchedEffect(pendingTrashMediaConfirm) {
+        val pending = pendingTrashMediaConfirm ?: return@LaunchedEffect
+        try {
+            trashMediaConfirmLauncher.launch(
+                androidx.activity.result.IntentSenderRequest.Builder(pending.intentSender).build()
+            )
+        } catch (_: Exception) {
+            viewModel.handleTrashMediaConfirmResult(false)
+        }
+    }
+
+    val restoreTreePickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
+            viewModel.restoreMissingLocationToTreeUri(missingLocationRestoreQueue, treeUri)
         }
     }
 
@@ -488,7 +521,7 @@ fun MainAppContent(
                         GalleryPage(
                             allImages = images,
                             onBack = { activeToolId = null },
-                            onDelete = { viewModel.deleteFile(it) },
+                            onDelete = { viewModel.moveToTrash(it) },
                             onShare = { file ->
                                 com.example.util.ShareHelper.shareFiles(context, listOf(file))
                             }
@@ -600,8 +633,7 @@ fun MainAppContent(
                         CleanerUtilityPage(
                             allFiles = allIndexedOrLoadedFiles,
                             onDeleteFiles = { filesToDelete ->
-                                filesToDelete.forEach { viewModel.deleteFile(it) }
-                                viewModel.showSnackbar("Deleted ${filesToDelete.size} large files")
+                                viewModel.moveFilesToTrash(filesToDelete)
                             },
                             onBack = { activeToolId = null },
                             initialMode = CleanerMode.LARGE_FILES,
@@ -613,8 +645,7 @@ fun MainAppContent(
                         CleanerUtilityPage(
                             allFiles = allIndexedOrLoadedFiles,
                             onDeleteFiles = { filesToDelete ->
-                                filesToDelete.forEach { viewModel.deleteFile(it) }
-                                viewModel.showSnackbar("Deleted ${filesToDelete.size} duplicate entries")
+                                viewModel.moveFilesToTrash(filesToDelete)
                             },
                             onBack = { activeToolId = null },
                             initialMode = CleanerMode.DUPLICATE_ENTRIES,
@@ -626,8 +657,7 @@ fun MainAppContent(
                         CleanerUtilityPage(
                             allFiles = allIndexedOrLoadedFiles,
                             onDeleteFiles = { filesToDelete ->
-                                filesToDelete.forEach { viewModel.deleteFile(it) }
-                                viewModel.showSnackbar("Cleaned ${filesToDelete.size} files to free up space")
+                                viewModel.moveFilesToTrash(filesToDelete)
                             },
                             onBack = { activeToolId = null },
                             onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
@@ -812,8 +842,7 @@ fun MainAppContent(
                             onRescan = { viewModel.manualRescan() },
                             onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
                             onDeleteFiles = { filesToDelete ->
-                                filesToDelete.forEach { viewModel.deleteFile(it) }
-                                viewModel.showSnackbar("Cleaned ${filesToDelete.size} items")
+                                viewModel.moveFilesToTrash(filesToDelete)
                             },
                             onOpenFile = openFileItem,
                             onBack = { activeToolId = null },
@@ -995,8 +1024,7 @@ fun MainAppContent(
                             onRescan = { viewModel.manualRescan() },
                             onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
                             onDeleteFiles = { filesToDelete ->
-                                filesToDelete.forEach { viewModel.deleteFile(it) }
-                                viewModel.showSnackbar("Cleaned ${filesToDelete.size} items")
+                                viewModel.moveFilesToTrash(filesToDelete)
                             },
                             onOpenFile = openFileItem,
                             onBack = { activeToolId = null },
@@ -1193,7 +1221,7 @@ fun MainAppContent(
                             allImages = viewModel.getCategoryFiles(FileCategory.IMAGES),
                             onOpenImageEditor = { activeToolId = "image_editor" },
                             onCompressPhotos = { activeToolId = "image_studio" },
-                            onDeletePhoto = { viewModel.deleteFile(it) },
+                            onDeletePhoto = { viewModel.moveToTrash(it) },
                             onBrowseFiles = {
                                 viewModel.setFilterCategory(FileCategory.IMAGES)
                                 activeToolId = null
@@ -1230,14 +1258,34 @@ fun MainAppContent(
                             onBack = { activeToolId = null }
                         )
                     }
-                    "quick_trash" -> {
+                    "quick_trash", "trash" -> {
                         val trashList by viewModel.trashItems.collectAsState()
-                        QuickAccessTrashPage(
+                        val accessibleFolders = remember(trashList, missingLocationRestoreQueue) {
+                            viewModel.getAccessibleRestoreFolders()
+                        }
+                        val safeDefaultPath = remember { viewModel.getSafeDefaultRestorePath() }
+                        TrashScreen(
                             trashItems = trashList,
+                            missingLocationItems = missingLocationRestoreQueue,
+                            accessibleRestoreFolders = accessibleFolders,
+                            safeDefaultRestorePath = safeDefaultPath,
                             onRestoreItem = { viewModel.restoreTrashItem(it) },
+                            onRestoreSelected = { viewModel.restoreSelectedTrashItems(it) },
                             onPermanentDeleteItem = { viewModel.permanentlyDeleteTrashItem(it) },
+                            onPermanentDeleteSelected = { viewModel.permanentlyDeleteSelectedTrashItems(it) },
                             onEmptyTrash = { viewModel.emptyTrash() },
-                            onRestoreAll = { viewModel.restoreAllTrash() },
+                            onRestoreMissingToFolder = { items, dir ->
+                                viewModel.restoreMissingLocationToDirectory(items, dir)
+                            },
+                            onRestoreMissingToSafeDefault = { items ->
+                                viewModel.restoreMissingLocationToSafeDefault(items)
+                            },
+                            onPickSystemRestoreFolder = {
+                                restoreTreePickerLauncher.launch(null)
+                            },
+                            onDismissMissingLocation = {
+                                viewModel.dismissMissingLocationPrompt()
+                            },
                             onBack = { activeToolId = null }
                         )
                     }
@@ -1338,7 +1386,7 @@ fun MainAppContent(
                             onFileMoreClick = { file -> sheetFileItem = file },
                             onSelectAll = { viewModel.selectAll() },
                             onClearSelection = { viewModel.clearSelection() },
-                            onDeleteSelected = { viewModel.deleteSelectedFiles() },
+                            onDeleteSelected = { viewModel.moveSelectedToTrash() },
                             onCopySelected = { viewModel.copySelected() },
                             onCutSelected = { viewModel.cutSelected() },
                             onPasteClipboard = { viewModel.pasteClipboard() },
@@ -1538,11 +1586,37 @@ fun MainAppContent(
                 viewModel.selectTab(1)
             },
             onRename = { file, newName -> viewModel.renameFile(file, newName) },
-            onDelete = { file -> viewModel.deleteFile(file) },
+            onMoveToTrash = { file -> viewModel.moveToTrash(file) },
+            onDelete = { file -> viewModel.moveToTrash(file) },
             onFavoriteToggle = { file -> viewModel.toggleFavorite(file) },
             onMoveToVault = { file -> viewModel.moveToVault(file) },
             onExtract = { file -> viewModel.extractArchive(file) },
             confirmBeforeDelete = appSettings.confirmBeforeDelete
+        )
+    }
+
+    if (missingLocationRestoreQueue.isNotEmpty() && activeToolId != "quick_trash" && activeToolId != "trash") {
+        val accessibleFolders = remember(missingLocationRestoreQueue) {
+            viewModel.getAccessibleRestoreFolders()
+        }
+        val safeDefaultPath = remember { viewModel.getSafeDefaultRestorePath() }
+        TrashMissingLocationDialog(
+            missingLocationItems = missingLocationRestoreQueue,
+            accessibleRestoreFolders = accessibleFolders,
+            safeDefaultRestorePath = safeDefaultPath,
+            primaryAccent = com.example.util.LocalAppPreferences.current.accentColor,
+            onRestoreMissingToFolder = { items, dir ->
+                viewModel.restoreMissingLocationToDirectory(items, dir)
+            },
+            onRestoreMissingToSafeDefault = { items ->
+                viewModel.restoreMissingLocationToSafeDefault(items)
+            },
+            onPickSystemRestoreFolder = {
+                restoreTreePickerLauncher.launch(null)
+            },
+            onDismiss = {
+                viewModel.dismissMissingLocationPrompt()
+            }
         )
     }
 

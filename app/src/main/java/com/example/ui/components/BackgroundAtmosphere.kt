@@ -20,7 +20,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.util.LocalAppPreferences
@@ -33,9 +35,16 @@ fun BackgroundAtmosphere(modifier: Modifier = Modifier) {
     val accentColor = prefs.accentColor
     val bgDrawable = if (isDark) R.drawable.bg_linkup_dark else R.drawable.bg_linkup_light
 
+    val context = LocalContext.current
+
     Box(modifier = modifier.fillMaxSize()) {
         AsyncImage(
-            model = bgDrawable,
+            model = androidx.compose.runtime.remember(bgDrawable) {
+                ImageRequest.Builder(context)
+                    .data(bgDrawable)
+                    .size(900)
+                    .build()
+            },
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()

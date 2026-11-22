@@ -349,7 +349,8 @@ fun HomeScreen(
 
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp)
+                            contentPadding = PaddingValues(horizontal = 2.dp),
+                            modifier = Modifier.testTag("quick_access_row")
                         ) {
                             items(quickShortcuts) { shortcut ->
                                 QuickAccessSquircleItem(

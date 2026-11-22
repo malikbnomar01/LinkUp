@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -85,6 +87,7 @@ fun MusicMainScreen(
     onCheckUpdates: () -> String,
     onOpenFullPlayer: () -> Unit,
     onShowMessage: (String) -> Unit,
+    useTransparentBackground: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -102,24 +105,30 @@ fun MusicMainScreen(
         }
     }
 
+    val screenBg = if (useTransparentBackground) Color.Transparent else MusicPalette.Background
+
     Surface(
-        color = Color.Transparent,
+        color = screenBg,
         modifier = modifier
             .fillMaxSize()
             .testTag("music_main_screen")
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Top Header aligned with LinkUp theme
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(screenBg)
+        ) {
+            // Minimalist Pure Black Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("music_back_button")
                 ) {
                     Icon(
@@ -134,11 +143,11 @@ fun MusicMainScreen(
                     Text(
                         text = "Music",
                         color = MusicPalette.TextPrimary,
-                        fontSize = 24.sp,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${state.allTracks.size} tracks • ${state.playlists.size} playlists",
+                        text = "${state.allTracks.size} songs • ${state.playlists.size} playlists",
                         color = MusicPalette.TextSecondary,
                         fontSize = 12.sp
                     )
@@ -153,7 +162,7 @@ fun MusicMainScreen(
                         )
                     },
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("music_pin_widget_button")
                 ) {
                     Icon(
@@ -165,12 +174,14 @@ fun MusicMainScreen(
                 }
 
                 if (state.currentTrack != null) {
+                    Spacer(modifier = Modifier.width(4.dp))
                     IconButton(
                         onClick = onOpenFullPlayer,
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
                             .background(MusicPalette.RedAccentSoft)
+                            .border(1.dp, MusicPalette.RedAccent.copy(alpha = 0.45f), CircleShape)
                             .testTag("music_header_now_playing")
                     ) {
                         Icon(
@@ -188,8 +199,9 @@ fun MusicMainScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 MusicSection.entries.forEach { section ->
                     val selected = section == selectedSection
@@ -204,28 +216,29 @@ fun MusicMainScreen(
 
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(17.dp))
                             .background(if (selected) MusicPalette.RedAccent else MusicPalette.SurfaceDark)
                             .border(
                                 width = 1.dp,
                                 color = if (selected) MusicPalette.RedAccent else MusicPalette.BorderSubtle,
-                                shape = RoundedCornerShape(18.dp)
+                                shape = RoundedCornerShape(17.dp)
                             )
                             .clickable { selectedSection = section }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp)
                             .testTag("music_category_${section.name.lowercase()}"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = if (selected) Color.White else MusicPalette.RedAccent,
+                            tint = if (selected) MusicPalette.OnAccent else MusicPalette.RedAccent,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = section.label,
-                            color = if (selected) Color.White else MusicPalette.TextPrimary,
+                            color = if (selected) MusicPalette.OnAccent else MusicPalette.TextPrimary,
                             fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         )
@@ -234,12 +247,15 @@ fun MusicMainScreen(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(if (selected) Color.Black.copy(alpha = 0.22f) else MusicPalette.SurfaceElevated)
+                                    .background(
+                                        if (selected) MusicPalette.OnAccent.copy(alpha = 0.22f)
+                                        else MusicPalette.SurfaceElevated
+                                    )
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                             ) {
                                 Text(
                                     text = badgeCount.toString(),
-                                    color = if (selected) Color.White else MusicPalette.TextSecondary,
+                                    color = if (selected) MusicPalette.OnAccent else MusicPalette.TextSecondary,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -248,6 +264,8 @@ fun MusicMainScreen(
                     }
                 }
             }
+
+            HorizontalDivider(color = MusicPalette.BorderSubtle.copy(alpha = 0.55f))
 
             // Active Category Content
             AnimatedContent(

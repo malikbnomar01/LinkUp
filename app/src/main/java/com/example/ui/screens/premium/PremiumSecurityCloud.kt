@@ -418,10 +418,10 @@ fun PrivateVaultProPage(
 
 @Composable
 fun FileHistoryRecoveryPage(
-    trashItems: List<FileItem>,
+    trashItems: List<com.example.data.model.TrashItem>,
     allFiles: List<FileItem>,
-    onRestoreItem: (FileItem) -> Unit,
-    onPermanentDeleteItem: (FileItem) -> Unit,
+    onRestoreItem: (com.example.data.model.TrashItem) -> Unit,
+    onPermanentDeleteItem: (com.example.data.model.TrashItem) -> Unit,
     onEmptyTrash: () -> Unit,
     onBack: () -> Unit,
     onShowMessage: (String) -> Unit = {}
@@ -470,17 +470,17 @@ fun FileHistoryRecoveryPage(
 
                         if (trashItems.isEmpty()) {
                             item {
-                                Text("Recycle bin is empty. Files deleted to Trash can be restored here.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp))
+                                Text("Trash is empty. Deleted files and folders will appear here.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp))
                             }
                         } else {
-                            items(trashItems, key = { it.path }) { item ->
+                            items(trashItems, key = { it.id }) { item ->
                                 Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                     Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFEF4444), modifier = Modifier.size(22.dp))
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(item.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text("${item.formattedSize} • ${dateFormatter.format(Date(item.modifiedTime))}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text("${item.formattedSize} • ${dateFormatter.format(Date(item.deletedAt))}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         IconButton(onClick = { onRestoreItem(item) }) {
                                             Icon(Icons.Default.Restore, contentDescription = "Restore", tint = Color(0xFF10B981))

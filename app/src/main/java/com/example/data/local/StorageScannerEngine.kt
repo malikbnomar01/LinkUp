@@ -276,6 +276,7 @@ class StorageScannerEngine(private val context: Context) {
 
                 for (child in children) {
                     try {
+                        if (child.name == ".linkup_trash") continue
                         val isHidden = parentHidden || child.name.startsWith(".")
                         val childPath = child.absolutePath
                         val childCanonical = safeCanonicalPath(child)

@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueuePlayNext
 import androidx.compose.material.icons.filled.Share
@@ -45,8 +48,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -81,77 +82,46 @@ import com.example.R
 import com.example.data.model.StorageDevice
 import com.example.data.music.MusicPlaylist
 import com.example.data.music.MusicTrack
-import com.example.ui.theme.DarkPrimaryBackground
-import com.example.util.LocalAppPreferences
 import java.io.File
 import java.util.Locale
 
+/**
+ * Theme-adaptive visual tokens for LinkUp's Music Player UI.
+ * Automatically tracks Light, Dark/Black, System, and custom accent settings from LinkUpTheme.
+ */
 object MusicPalette {
-    val isDark: Boolean
-        @Composable
-        @ReadOnlyComposable
-        get() = MaterialTheme.colorScheme.background == DarkPrimaryBackground
-
     val Background: Color
-        @Composable
-        @ReadOnlyComposable
-        get() = MaterialTheme.colorScheme.background
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.background
 
     val SurfaceDark: Color
-        @Composable
-        @ReadOnlyComposable
-        get() {
-            val prefs = LocalAppPreferences.current
-            val alpha = if (prefs.frostedGlassEnabled) 0.78f else 0.96f
-            return MaterialTheme.colorScheme.surface.copy(alpha = alpha)
-        }
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surface
 
     val SurfaceOpaque: Color
-        @Composable
-        @ReadOnlyComposable
-        get() = MaterialTheme.colorScheme.surface
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surface
 
     val SurfaceElevated: Color
-        @Composable
-        @ReadOnlyComposable
-        get() {
-            val alpha = if (LocalAppPreferences.current.frostedGlassEnabled) 0.85f else 1f
-            return MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha)
-        }
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceVariant
 
     val BorderSubtle: Color
-        @Composable
-        @ReadOnlyComposable
-        get() = if (isDark) {
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-        } else {
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)
-        }
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.outline
 
     val RedAccent: Color
-        @Composable
-        @ReadOnlyComposable
-        get() = LocalAppPreferences.current.accentColor
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
 
     val RedAccentSoft: Color
-        @Composable
-        @ReadOnlyComposable
-        get() = LocalAppPreferences.current.accentColor.copy(alpha = if (isDark) 0.22f else 0.14f)
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+
+    val OnAccent: Color
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onPrimary
 
     val TextPrimary: Color
-        @Composable
-        @ReadOnlyComposable
-        get() = MaterialTheme.colorScheme.onSurface
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurface
 
     val TextSecondary: Color
-        @Composable
-        @ReadOnlyComposable
-        get() = MaterialTheme.colorScheme.onSurfaceVariant
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurfaceVariant
 
     val TextMuted: Color
-        @Composable
-        @ReadOnlyComposable
-        get() = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
 }
 
 fun formatMusicDuration(ms: Long): String {
@@ -188,6 +158,7 @@ fun MusicArtworkImage(
     size: Dp,
     cornerRadius: Dp = 10.dp,
     isPlayingPulse: Boolean = false,
+    useMinimalIconFallback: Boolean = false,
     modifier: Modifier = Modifier.size(size)
 ) {
     val file = remember(artworkPath) {
@@ -199,7 +170,7 @@ fun MusicArtworkImage(
             initialValue = 1f,
             targetValue = 1.03f,
             animationSpec = infiniteRepeatable(
-                animation = tween(1400, easing = LinearEasing),
+                animation = tween(1500, easing = LinearEasing),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "art_pulse_scale"
@@ -227,6 +198,13 @@ fun MusicArtworkImage(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize()
             )
+        } else if (useMinimalIconFallback) {
+            Icon(
+                imageVector = Icons.Default.MusicNote,
+                contentDescription = contentDescription,
+                tint = MusicPalette.TextSecondary,
+                modifier = Modifier.size(size * 0.45f)
+            )
         } else {
             Image(
                 painter = painterResource(id = R.drawable.img_music_default_cover),
@@ -250,13 +228,13 @@ fun MusicEmptyState(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 36.dp),
+            .padding(horizontal = 24.dp, vertical = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Box(
             modifier = Modifier
-                .size(56.dp)
+                .size(60.dp)
                 .clip(CircleShape)
                 .background(MusicPalette.SurfaceDark)
                 .border(1.dp, MusicPalette.BorderSubtle, CircleShape),
@@ -266,10 +244,10 @@ fun MusicEmptyState(
                 imageVector = icon,
                 contentDescription = null,
                 tint = MusicPalette.RedAccent,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(28.dp)
             )
         }
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         Text(
             text = title,
             color = MusicPalette.TextPrimary,
@@ -285,16 +263,16 @@ fun MusicEmptyState(
             textAlign = TextAlign.Center
         )
         if (!actionLabel.isNullOrBlank() && onAction != null) {
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(16.dp))
             Button(
                 onClick = onAction,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MusicPalette.RedAccent,
-                    contentColor = Color.White
+                    contentColor = MusicPalette.OnAccent
                 ),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
                 shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.height(38.dp)
+                modifier = Modifier.height(40.dp)
             ) {
                 Text(actionLabel, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -309,20 +287,36 @@ fun MusicTrackRow(
     isPlaying: Boolean,
     subtitleOverride: String? = null,
     showFavoriteHeart: Boolean = false,
+    showCardContainer: Boolean = true,
     onClick: () -> Unit,
     onMoreClick: () -> Unit,
     onFavoriteClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val containerBg = if (isCurrentTrack) MusicPalette.SurfaceElevated else MusicPalette.SurfaceDark
-    val borderColor = if (isCurrentTrack) MusicPalette.RedAccent.copy(alpha = 0.65f) else MusicPalette.BorderSubtle
+    val containerBg = when {
+        !showCardContainer -> Color.Transparent
+        isCurrentTrack -> MusicPalette.SurfaceElevated
+        else -> MusicPalette.SurfaceDark
+    }
+    val borderColor = when {
+        !showCardContainer -> Color.Transparent
+        isCurrentTrack -> MusicPalette.RedAccent.copy(alpha = 0.75f)
+        else -> MusicPalette.BorderSubtle
+    }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(containerBg)
-            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+            .then(
+                if (showCardContainer) {
+                    Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(containerBg)
+                        .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+                } else {
+                    Modifier
+                }
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -332,14 +326,15 @@ fun MusicTrackRow(
                 artworkPath = track.artworkCachePath,
                 contentDescription = track.title,
                 size = 46.dp,
-                cornerRadius = 10.dp
+                cornerRadius = 10.dp,
+                useMinimalIconFallback = true
             )
             if (isCurrentTrack) {
                 Box(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color.Black.copy(alpha = 0.52f)),
+                        .background(Color.Black.copy(alpha = 0.62f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -358,7 +353,7 @@ fun MusicTrackRow(
             Text(
                 text = track.title,
                 color = if (isCurrentTrack) MusicPalette.RedAccent else MusicPalette.TextPrimary,
-                fontSize = 14.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -448,7 +443,8 @@ fun MusicTrackMenuSheet(
                     artworkPath = track.artworkCachePath,
                     contentDescription = track.title,
                     size = 48.dp,
-                    cornerRadius = 10.dp
+                    cornerRadius = 10.dp,
+                    useMinimalIconFallback = true
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -473,7 +469,7 @@ fun MusicTrackMenuSheet(
             HorizontalDivider(color = MusicPalette.BorderSubtle)
             Spacer(modifier = Modifier.height(8.dp))
 
-            SheetActionRow(Icons.Default.PlayArrow, "Play Now") {
+            SheetActionRow(Icons.Default.PlayArrow, "Play Now", iconTint = MusicPalette.RedAccent) {
                 onPlayNow()
                 onDismiss()
             }
@@ -614,10 +610,15 @@ fun MusicAddToPlaylistDialog(
                 } else {
                     OutlinedButton(
                         onClick = { showCreateInput = true },
+                        border = BorderStroke(1.dp, MusicPalette.BorderSubtle),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MusicPalette.SurfaceElevated,
+                            contentColor = MusicPalette.TextPrimary
+                        ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(38.dp)
+                            .height(40.dp)
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, tint = MusicPalette.RedAccent, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -639,7 +640,7 @@ fun MusicAddToPlaylistDialog(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MusicPalette.RedAccent,
-                        contentColor = Color.White
+                        contentColor = MusicPalette.OnAccent
                     ),
                     modifier = Modifier.height(36.dp)
                 ) {

@@ -578,12 +578,12 @@ fun CleanerUtilityPage(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFEF4444))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Delete Selected Files?", fontWeight = FontWeight.Bold)
+                    Text("Move Selected Files to Trash?", fontWeight = FontWeight.Bold)
                 }
             },
             text = {
                 Text(
-                    text = "Are you sure you want to permanently delete ${selectedFiles.size} item(s)? This will free up ${StorageDevice.formatBytes(selectedBytesSum)} of storage space.",
+                    text = "${selectedFiles.size} item(s) (${StorageDevice.formatBytes(selectedBytesSum)}) will be moved to Trash. You can restore or permanently delete them later.",
                     fontSize = 13.sp
                 )
             },
@@ -597,7 +597,7 @@ fun CleanerUtilityPage(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
                 ) {
-                    Text("Permanently Delete")
+                    Text("Move to Trash")
                 }
             },
             dismissButton = {

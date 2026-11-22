@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
@@ -249,19 +250,19 @@ class MusicPlayerRedesignTest {
         composeRule.onNodeWithText("Downloads").assertIsDisplayed()
 
         // Switch to Playlists, Favorites, Recently Played, Settings
-        composeRule.onNodeWithTag("music_category_playlists").performClick()
+        composeRule.onNodeWithTag("music_category_playlists").performScrollTo().performClick()
         composeRule.onNodeWithText("Late Night Mix").assertIsDisplayed()
         composeRule.onNodeWithTag("music_create_playlist_button").assertExists()
 
-        composeRule.onNodeWithTag("music_category_favorites").performClick()
+        composeRule.onNodeWithTag("music_category_favorites").performScrollTo().performClick()
         composeRule.onNodeWithTag("music_favorites_play_all").assertExists()
         composeRule.onNodeWithTag("music_favorites_shuffle").assertExists()
         composeRule.onNodeWithText("Midnight Echoes").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("music_category_recently_played").performClick()
+        composeRule.onNodeWithTag("music_category_recently_played").performScrollTo().performClick()
         composeRule.onNodeWithText("Midnight Echoes").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("music_category_settings").performClick()
+        composeRule.onNodeWithTag("music_category_settings").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("music_settings_screen").assertExists()
         composeRule.onNodeWithTag("music_setting_animations").assertExists()

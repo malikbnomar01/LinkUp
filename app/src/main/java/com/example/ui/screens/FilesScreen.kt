@@ -610,9 +610,9 @@ fun FilesScreen(
     if (showBatchDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showBatchDeleteConfirm = false },
-            title = { Text(stringResource(R.string.files_delete_confirm_title), fontWeight = FontWeight.Bold) },
+            title = { Text("Move to Trash?", fontWeight = FontWeight.Bold) },
             text = {
-                Text("Delete ${selectedFiles.size} selected item(s) permanently from storage?")
+                Text("Move ${selectedFiles.size} selected item(s) to Trash? You can restore them later from Trash.")
             },
             confirmButton = {
                 TextButton(
@@ -621,7 +621,7 @@ fun FilesScreen(
                         onDeleteSelected()
                     }
                 ) {
-                    Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                    Text("Move to Trash", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
