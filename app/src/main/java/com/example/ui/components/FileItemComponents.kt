@@ -176,27 +176,29 @@ fun FileItemRow(
                 }
             }
 
-            if (!item.isDirectory) {
-                IconButton(
-                    onClick = onFavoriteToggle,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = if (item.isFavorite) Icons.Default.Star else Icons.Outlined.StarBorder,
-                        contentDescription = "Favorite",
-                        tint = if (item.isFavorite) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+            IconButton(
+                onClick = onFavoriteToggle,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("file_favorite_${item.name}")
+            ) {
+                Icon(
+                    imageVector = if (item.isFavorite) Icons.Default.Star else Icons.Outlined.StarBorder,
+                    contentDescription = if (item.isFavorite) "Remove from Favorites" else "Add to Favorites",
+                    tint = if (item.isFavorite) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.size(20.dp)
+                )
             }
 
             IconButton(
                 onClick = onMoreClick,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("file_more_${item.name}")
             ) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Options",
+                    contentDescription = "Options for ${item.name}",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )

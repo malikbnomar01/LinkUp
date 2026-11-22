@@ -92,6 +92,7 @@ import com.example.ui.screens.toolpages.*
 import com.example.ui.screens.premium.*
 import com.example.ui.screens.premium.tools.*
 import com.example.ui.screens.quickaccess.*
+import com.example.ui.screens.gallery.GalleryScreen
 import com.example.ui.screens.search.SearchPage
 import com.example.ui.screens.share.LinkUpSharePage
 import com.example.ui.screens.vault.LinkUpVaultContainer
@@ -115,6 +116,7 @@ class MainActivity : FragmentActivity() {
     private val viewModel: LinkUpViewModel by viewModels()
     private val widgetOpenMusicCounter = mutableStateOf(0)
     private var widgetOpenFullPlayer = mutableStateOf(false)
+    private val widgetOpenVideoCounter = mutableStateOf(0)
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -129,7 +131,8 @@ class MainActivity : FragmentActivity() {
                 MainAppContent(
                     viewModel = viewModel,
                     widgetOpenMusicCounter = widgetOpenMusicCounter.value,
-                    widgetOpenFullPlayer = widgetOpenFullPlayer.value
+                    widgetOpenFullPlayer = widgetOpenFullPlayer.value,
+                    widgetOpenVideoCounter = widgetOpenVideoCounter.value
                 )
             }
         }
@@ -151,6 +154,10 @@ class MainActivity : FragmentActivity() {
             launchIntent.removeExtra(com.example.widget.MusicWidgetUpdater.EXTRA_OPEN_MUSIC_PLAYER)
             launchIntent.removeExtra(com.example.widget.MusicWidgetUpdater.EXTRA_OPEN_FULL_PLAYER)
         }
+        if (launchIntent?.getBooleanExtra(com.example.video.VideoPlaybackService.EXTRA_OPEN_VIDEO_PLAYER, false) == true) {
+            widgetOpenVideoCounter.value++
+            launchIntent.removeExtra(com.example.video.VideoPlaybackService.EXTRA_OPEN_VIDEO_PLAYER)
+        }
     }
 }
 
@@ -159,7 +166,8 @@ class MainActivity : FragmentActivity() {
 fun MainAppContent(
     viewModel: LinkUpViewModel,
     widgetOpenMusicCounter: Int = 0,
-    widgetOpenFullPlayer: Boolean = false
+    widgetOpenFullPlayer: Boolean = false,
+    widgetOpenVideoCounter: Int = 0
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -193,6 +201,12 @@ fun MainAppContent(
     val permissionAudit by viewModel.permissionAudit.collectAsState()
     val pendingTrashMediaConfirm by viewModel.pendingTrashMediaConfirm.collectAsState()
     val missingLocationRestoreQueue by viewModel.missingLocationRestoreQueue.collectAsState()
+    val favoriteItems by viewModel.favoriteItems.collectAsState()
+    val galleryUiState by viewModel.galleryUiState.collectAsState()
+    val pendingGalleryDeleteRequest by viewModel.pendingGalleryDeleteRequest.collectAsState()
+    val videoUiState by viewModel.videoUiState.collectAsState()
+    val videoPlaybackState by viewModel.videoPlaybackState.collectAsState()
+    val videoCastState by viewModel.videoCastState.collectAsState()
 
     val allIndexedOrLoadedFiles = remember(indexedFiles, filesInCurrentDir, recentFiles) {
         (indexedFiles + filesInCurrentDir + recentFiles).distinctBy { it.path }
@@ -208,6 +222,8 @@ fun MainAppContent(
     val isStorageAnalyzerOpen by viewModel.isStorageAnalyzerOpen.collectAsState()
     var isNearbyDevicesOpen by remember { mutableStateOf(false) }
     var activeToolId by remember { mutableStateOf<String?>(null) }
+    var activeGalleryInitialPath by remember { mutableStateOf<String?>(null) }
+    var standaloneVideoPlayerLaunched by remember { mutableStateOf(false) }
     var initialSearchQuery by remember { mutableStateOf("") }
 
     val currentUser by viewModel.currentUser.collectAsState()
@@ -232,6 +248,14 @@ fun MainAppContent(
             if (widgetOpenFullPlayer && viewModel.musicController.state.value.currentTrack != null) {
                 viewModel.musicController.openFullPlayer()
             }
+        }
+    }
+
+    LaunchedEffect(widgetOpenVideoCounter) {
+        if (widgetOpenVideoCounter > 0) {
+            standaloneVideoPlayerLaunched = true
+            viewModel.videoController.reopenPlayerFromBackground()
+            activeToolId = "video_player"
         }
     }
 
@@ -288,6 +312,49 @@ fun MainAppContent(
         }
     }
 
+    val galleryPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshPermissionStatus()
+        viewModel.galleryController.refresh(showIndicator = true)
+    }
+
+    val galleryDeleteConsentLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.galleryController.onSystemDeleteConsentResult(result.resultCode == Activity.RESULT_OK)
+    }
+
+    LaunchedEffect(pendingGalleryDeleteRequest) {
+        val pending = pendingGalleryDeleteRequest ?: return@LaunchedEffect
+        try {
+            galleryDeleteConsentLauncher.launch(
+                androidx.activity.result.IntentSenderRequest.Builder(pending.intentSender).build()
+            )
+        } catch (_: Exception) {
+            viewModel.galleryController.onSystemDeleteConsentResult(false)
+        }
+    }
+
+    LaunchedEffect(galleryUiState.statusMessage) {
+        val msg = galleryUiState.statusMessage ?: return@LaunchedEffect
+        viewModel.showSnackbar(msg)
+        viewModel.galleryController.clearStatusMessage()
+    }
+
+    val videoPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshPermissionStatus()
+        viewModel.videoController.refreshLibrary(showLoading = true)
+    }
+
+    LaunchedEffect(videoUiState.statusMessage) {
+        val msg = videoUiState.statusMessage ?: return@LaunchedEffect
+        viewModel.showSnackbar(msg)
+        viewModel.videoController.clearStatusMessage()
+    }
+
     var isAppLocked by remember { mutableStateOf(appSettings.appLockEnabled && viewModel.vaultManager.isPinSet()) }
     val latestSettings by rememberUpdatedState(appSettings)
 
@@ -312,6 +379,10 @@ fun MainAppContent(
         ) {
             viewModel.playAudio(file)
             viewModel.musicController.openFullPlayer()
+        } else if (com.example.data.video.VideoLibraryStore.isVideoFileItem(file)) {
+            standaloneVideoPlayerLaunched = true
+            viewModel.videoController.openVideoFromFile(file)
+            activeToolId = "video_player"
         } else if (appSettings.openTextFilesInApp &&
             file.extension.lowercase() in listOf("txt", "json", "xml", "md", "csv", "log", "kt", "java", "html", "css", "js", "ini", "yaml", "yml", "properties")
         ) {
@@ -342,7 +413,10 @@ fun MainAppContent(
             }
             if (!openedWithIntent) {
                 when (file.category) {
-                    FileCategory.IMAGES -> activeToolId = "gallery"
+                    FileCategory.IMAGES -> {
+                        activeGalleryInitialPath = file.path
+                        activeToolId = "gallery"
+                    }
                     FileCategory.VIDEOS -> activeToolId = "video_player"
                     FileCategory.AUDIO -> activeToolId = "music_player"
                     FileCategory.PDF -> activeToolId = "pdf_reader"
@@ -379,6 +453,12 @@ fun MainAppContent(
                 if (curMusic.isPlaying && curMusic.settings.backgroundPlaybackEnabled) {
                     com.example.music.MusicPlaybackService.startOrUpdate(context)
                 }
+                val curVideo = viewModel.videoController.playbackState.value
+                if (curVideo.isBackgroundAudioActive && curVideo.currentVideo != null) {
+                    com.example.video.VideoPlaybackService.startOrUpdate(context)
+                } else {
+                    viewModel.videoController.pauseActiveVideoIfNotInBackground()
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -389,9 +469,19 @@ fun MainAppContent(
 
     // Predictive Back Handling
     BackHandler {
-        if (musicState.isFullPlayerOpen) {
+        if (videoPlaybackState.isFullscreen) {
+            viewModel.videoController.setFullscreen(false)
+        } else if (videoPlaybackState.isPlayerOpen) {
+            viewModel.videoController.exitPlayerWithoutBackground()
+            if (standaloneVideoPlayerLaunched) {
+                standaloneVideoPlayerLaunched = false
+                activeToolId = null
+            }
+        } else if (musicState.isFullPlayerOpen) {
             viewModel.musicController.closeFullPlayer()
         } else if (activeToolId != null) {
+            activeGalleryInitialPath = null
+            standaloneVideoPlayerLaunched = false
             activeToolId = null
         } else if (viewModel.isMultiSelectMode) {
             viewModel.clearSelection()
@@ -431,9 +521,27 @@ fun MainAppContent(
         },
         bottomBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
+                val isVideoRouteActive = activeToolId in listOf("video_player", "quick_videos", "videos") ||
+                    videoPlaybackState.isPlayerOpen
+                if (videoPlaybackState.isBackgroundAudioActive &&
+                    videoPlaybackState.currentVideo != null &&
+                    !videoPlaybackState.isPlayerOpen &&
+                    !videoPlaybackState.isFullscreen
+                ) {
+                    com.example.ui.screens.videos.BackgroundVideoMiniBar(
+                        playbackState = videoPlaybackState,
+                        onOpenPlayer = {
+                            standaloneVideoPlayerLaunched = true
+                            viewModel.videoController.reopenPlayerFromBackground()
+                            activeToolId = "video_player"
+                        },
+                        onTogglePlayPause = { viewModel.videoController.togglePlayPause() },
+                        onStop = { viewModel.videoController.stopBackgroundPlayback() }
+                    )
+                }
                 if (musicState.currentTrack != null &&
                     !musicState.isFullPlayerOpen &&
-                    activeToolId != "video_player"
+                    !isVideoRouteActive
                 ) {
                     MusicMiniPlayer(
                         state = musicState,
@@ -445,6 +553,10 @@ fun MainAppContent(
                 LinkUpBottomNav(
                     selectedTab = selectedTab,
                     onTabSelected = { tab ->
+                        if (videoPlaybackState.isPlayerOpen && !videoPlaybackState.isBackgroundAudioActive) {
+                            viewModel.videoController.exitPlayerWithoutBackground()
+                        }
+                        standaloneVideoPlayerLaunched = false
                         activeToolId = null
                         viewModel.selectTab(tab)
                     }
@@ -479,15 +591,139 @@ fun MainAppContent(
                         onBack = { activeToolId = null },
                         onShowMessage = { msg -> viewModel.showSnackbar(msg) }
                     )
-                    "video_player" -> {
-                        val videos = allIndexedOrLoadedFiles.filter { it.category == FileCategory.VIDEOS }
-                        VideoPlayerPage(
-                            videoFile = videos.firstOrNull(),
-                            allVideos = videos,
-                            onInspectVideo = { file -> viewModel.inspectVideoOp(file) },
-                            onBack = { activeToolId = null },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
-                        )
+                    "video_player", "quick_videos", "videos" -> {
+                        val showPlayerScreen = videoPlaybackState.isPlayerOpen &&
+                            (activeToolId == "video_player" || videoPlaybackState.currentVideo != null)
+                        if (showPlayerScreen && !videoPlaybackState.isFullscreen) {
+                            com.example.ui.screens.videos.SharedVideoPlayerScreen(
+                                playbackState = videoPlaybackState,
+                                castState = videoCastState,
+                                exoPlayerProvider = { viewModel.videoController.getExoPlayer() },
+                                onBackWithoutBackground = {
+                                    viewModel.videoController.exitPlayerWithoutBackground()
+                                    if (standaloneVideoPlayerLaunched) {
+                                        standaloneVideoPlayerLaunched = false
+                                        activeToolId = null
+                                    }
+                                },
+                                onTogglePlayPause = { viewModel.videoController.togglePlayPause() },
+                                onSeekTo = { pos -> viewModel.videoController.seekTo(pos) },
+                                onSeekBy = { delta -> viewModel.videoController.seekBy(delta) },
+                                onVolumeChange = { vol -> viewModel.videoController.setVolume(vol) },
+                                onToggleMute = { viewModel.videoController.toggleMute() },
+                                onSpeedChange = { spd -> viewModel.videoController.setPlaybackSpeed(spd) },
+                                onToggleFullscreen = { viewModel.videoController.toggleFullscreen() },
+                                onToggleControls = { viewModel.videoController.toggleControlsVisibility() },
+                                onInteractionKeepAlive = { viewModel.videoController.showControlsTemporarily() },
+                                onSelectSubtitle = { id -> viewModel.videoController.selectSubtitleTrack(id) },
+                                onStartCastDiscovery = { viewModel.videoController.castController.startDiscovery() },
+                                onStopCastDiscovery = { viewModel.videoController.castController.stopDiscovery() },
+                                onRefreshCastDevices = { viewModel.videoController.castController.refreshRoutes() },
+                                onSelectCastDevice = { dev ->
+                                    val vid = videoPlaybackState.currentVideo ?: return@SharedVideoPlayerScreen
+                                    viewModel.videoController.castController.connectAndCast(
+                                        dev,
+                                        vid,
+                                        videoPlaybackState.positionMs
+                                    )
+                                },
+                                onToggleCastPlayPause = { viewModel.videoController.castController.toggleCastPlayPause() },
+                                onSeekCast = { pos -> viewModel.videoController.castController.seekCastTo(pos) },
+                                onDisconnectCast = { viewModel.videoController.castController.disconnect() },
+                                onPlayInBackground = {
+                                    viewModel.videoController.activateBackgroundPlayback()
+                                    if (standaloneVideoPlayerLaunched) {
+                                        standaloneVideoPlayerLaunched = false
+                                        activeToolId = null
+                                    }
+                                },
+                                onSelectQueueVideo = { item ->
+                                    viewModel.videoController.openVideo(
+                                        item,
+                                        queue = videoPlaybackState.queue,
+                                        startFromBeginning = false,
+                                        autoPlay = true
+                                    )
+                                },
+                                onStartFromBeginning = {
+                                    val vid = videoPlaybackState.currentVideo ?: return@SharedVideoPlayerScreen
+                                    viewModel.videoController.openVideo(
+                                        vid,
+                                        queue = videoPlaybackState.queue,
+                                        startFromBeginning = true,
+                                        autoPlay = true
+                                    )
+                                },
+                                onAssignCategory = { vid, target ->
+                                    viewModel.videoController.setVideoCategory(vid, target)
+                                },
+                                onShareVideo = { vid ->
+                                    when (val res = com.example.util.ShareHelper.shareFiles(context, listOf(vid.toFileItem()))) {
+                                        is com.example.util.ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                                        is com.example.util.ShareActionResult.Launched -> Unit
+                                    }
+                                }
+                            )
+                        } else {
+                            com.example.ui.screens.videos.VideosHubScreen(
+                                libraryState = videoUiState,
+                                playbackState = videoPlaybackState,
+                                castState = videoCastState,
+                                exoPlayerProvider = { viewModel.videoController.getExoPlayer() },
+                                onBack = {
+                                    standaloneVideoPlayerLaunched = false
+                                    activeToolId = null
+                                },
+                                onRequestPermissions = {
+                                    videoPermissionLauncher.launch(viewModel.videoController.store.getRequiredPermissions())
+                                },
+                                onOpenVideo = { vid, startBeginning ->
+                                    standaloneVideoPlayerLaunched = false
+                                    viewModel.videoController.openVideo(
+                                        vid,
+                                        startFromBeginning = startBeginning,
+                                        autoPlay = true
+                                    )
+                                },
+                                onAssignCategory = { vid, target ->
+                                    viewModel.videoController.setVideoCategory(vid, target)
+                                },
+                                onPlayShort = { vid, list ->
+                                    viewModel.videoController.playShort(vid, list)
+                                },
+                                onPauseShortsWhenInactive = {
+                                    viewModel.videoController.pauseActiveVideoIfNotInBackground()
+                                },
+                                onTogglePlayPause = { viewModel.videoController.togglePlayPause() },
+                                onToggleMute = { viewModel.videoController.toggleMute() },
+                                onSpeedChange = { spd -> viewModel.videoController.setPlaybackSpeed(spd) },
+                                onPlayInBackground = {
+                                    viewModel.videoController.activateBackgroundPlayback()
+                                },
+                                onStartCastDiscovery = { viewModel.videoController.castController.startDiscovery() },
+                                onStopCastDiscovery = { viewModel.videoController.castController.stopDiscovery() },
+                                onRefreshCastDevices = { viewModel.videoController.castController.refreshRoutes() },
+                                onSelectCastDevice = { dev ->
+                                    val vid = videoPlaybackState.currentVideo ?: videoUiState.shorts.firstOrNull()
+                                    if (vid != null) {
+                                        viewModel.videoController.castController.connectAndCast(
+                                            dev,
+                                            vid,
+                                            videoPlaybackState.positionMs
+                                        )
+                                    }
+                                },
+                                onToggleCastPlayPause = { viewModel.videoController.castController.toggleCastPlayPause() },
+                                onSeekCast = { pos -> viewModel.videoController.castController.seekCastTo(pos) },
+                                onDisconnectCast = { viewModel.videoController.castController.disconnect() },
+                                onShareVideo = { vid ->
+                                    when (val res = com.example.util.ShareHelper.shareFiles(context, listOf(vid.toFileItem()))) {
+                                        is com.example.util.ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                                        is com.example.util.ShareActionResult.Launched -> Unit
+                                    }
+                                }
+                            )
+                        }
                     }
                     "music_player", "quick_music" -> {
                         MusicMainScreen(
@@ -516,15 +752,36 @@ fun MainAppContent(
                             onShowMessage = { msg -> viewModel.showSnackbar(msg) }
                         )
                     }
-                    "gallery" -> {
-                        val images = allIndexedOrLoadedFiles.filter { it.category == FileCategory.IMAGES }
-                        GalleryPage(
-                            allImages = images,
-                            onBack = { activeToolId = null },
-                            onDelete = { viewModel.moveToTrash(it) },
-                            onShare = { file ->
-                                com.example.util.ShareHelper.shareFiles(context, listOf(file))
-                            }
+                    "gallery", "quick_photos" -> {
+                        GalleryScreen(
+                            state = galleryUiState,
+                            onBack = {
+                                activeGalleryInitialPath = null
+                                activeToolId = null
+                            },
+                            onRefresh = { viewModel.galleryController.refresh(showIndicator = true) },
+                            onToggleFavorite = { img -> viewModel.galleryController.toggleFavorite(img) },
+                            onShareImages = { images ->
+                                when (val res = com.example.util.ShareHelper.shareFiles(context, images.map { it.toFileItem() })) {
+                                    is com.example.util.ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                                    is com.example.util.ShareActionResult.Launched -> Unit
+                                }
+                            },
+                            onDeleteImages = { images -> viewModel.deleteGalleryImages(images) },
+                            onResolveImageInfo = { img -> viewModel.galleryController.resolveImageInfo(img) },
+                            onRequestPermissions = {
+                                galleryPermissionLauncher.launch(viewModel.galleryController.getRequiredPermissions())
+                            },
+                            onOpenAppSettings = {
+                                try {
+                                    context.startActivity(com.example.util.StoragePermissionHelper.createAppDetailsSettingsIntent(context))
+                                } catch (_: Exception) {
+                                    viewModel.showSnackbar("Unable to open system app settings")
+                                }
+                            },
+                            initialImagePath = activeGalleryInitialPath,
+                            applySystemBarInsets = false,
+                            useTransparentBackground = true
                         )
                     }
                     "video_lecture" -> {
@@ -1216,36 +1473,7 @@ fun MainAppContent(
                             onBack = { activeToolId = null }
                         )
                     }
-                    "quick_photos" -> {
-                        QuickAccessPhotosPage(
-                            allImages = viewModel.getCategoryFiles(FileCategory.IMAGES),
-                            onOpenImageEditor = { activeToolId = "image_editor" },
-                            onCompressPhotos = { activeToolId = "image_studio" },
-                            onDeletePhoto = { viewModel.moveToTrash(it) },
-                            onBrowseFiles = {
-                                viewModel.setFilterCategory(FileCategory.IMAGES)
-                                activeToolId = null
-                                viewModel.selectTab(1)
-                            },
-                            onBack = { activeToolId = null },
-                            onOpenFile = { file -> openFileItem(file) }
-                        )
-                    }
-                    "quick_videos" -> {
-                        QuickAccessVideosPage(
-                            allVideos = viewModel.getCategoryFiles(FileCategory.VIDEOS),
-                            onOpenVideoPlayer = { activeToolId = "video_player" },
-                            onCompressVideo = { activeToolId = "audio_video_studio" },
-                            onExtractAudio = { activeToolId = "audio_video_studio" },
-                            onBrowseFiles = {
-                                viewModel.setFilterCategory(FileCategory.VIDEOS)
-                                activeToolId = null
-                                viewModel.selectTab(1)
-                            },
-                            onBack = { activeToolId = null },
-                            onOpenFile = { file -> openFileItem(file) }
-                        )
-                    }
+                    // "quick_videos" is handled in the unified "video_player", "quick_videos", "videos" branch above.
                     "quick_documents" -> {
                         val combinedDocs = (viewModel.getCategoryFiles(FileCategory.DOCUMENTS) +
                             viewModel.getCategoryFiles(FileCategory.PDF)).distinctBy { it.path }
@@ -1289,11 +1517,40 @@ fun MainAppContent(
                             onBack = { activeToolId = null }
                         )
                     }
-                    "quick_favorite" -> {
-                        QuickAccessFavoritesPage(
-                            allFiles = allIndexedOrLoadedFiles,
-                            onToggleFavorite = { viewModel.toggleFavorite(it) },
-                            onOpenFile = { file -> openFileItem(file) },
+                    "quick_favorite", "favorites" -> {
+                        FavoritesScreen(
+                            favoriteItems = favoriteItems,
+                            onOpenItem = { favItem ->
+                                if (!favItem.isAvailable) {
+                                    viewModel.showSnackbar("\"${favItem.name}\" is no longer available on this device. Remove it from Favorites or restore it first.")
+                                } else {
+                                    val asFileItem = favItem.toFileItem()
+                                    openFileItem(asFileItem)
+                                    if (favItem.isDirectory) {
+                                        activeToolId = null
+                                    }
+                                }
+                            },
+                            onShareItem = { favItem ->
+                                when {
+                                    favItem.isDirectory ->
+                                        viewModel.showSnackbar("Folders cannot be shared directly.")
+                                    !favItem.isAvailable ->
+                                        viewModel.showSnackbar("\"${favItem.name}\" is unavailable on disk and cannot be shared.")
+                                    else -> {
+                                        when (val res = com.example.util.ShareHelper.shareFiles(context, listOf(favItem.toFileItem()))) {
+                                            is com.example.util.ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                                            is com.example.util.ShareActionResult.Launched -> Unit
+                                        }
+                                    }
+                                }
+                            },
+                            onRemoveFavorite = { favItem ->
+                                viewModel.removeFavoriteItem(favItem)
+                            },
+                            onRemoveSelected = { items ->
+                                viewModel.removeSelectedFavoriteItems(items)
+                            },
                             onBack = { activeToolId = null }
                         )
                     }
@@ -1767,6 +2024,72 @@ fun MainAppContent(
             onMoveQueueItem = { from, to -> viewModel.musicController.moveQueueItem(from, to) },
             onClearQueue = { viewModel.musicController.clearQueue() },
             onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+        )
+    }
+
+    if (videoPlaybackState.isFullscreen && videoPlaybackState.currentVideo != null) {
+        com.example.ui.screens.videos.SharedVideoPlayerScreen(
+            playbackState = videoPlaybackState,
+            castState = videoCastState,
+            exoPlayerProvider = { viewModel.videoController.getExoPlayer() },
+            onBackWithoutBackground = { viewModel.videoController.setFullscreen(false) },
+            onTogglePlayPause = { viewModel.videoController.togglePlayPause() },
+            onSeekTo = { pos -> viewModel.videoController.seekTo(pos) },
+            onSeekBy = { delta -> viewModel.videoController.seekBy(delta) },
+            onVolumeChange = { vol -> viewModel.videoController.setVolume(vol) },
+            onToggleMute = { viewModel.videoController.toggleMute() },
+            onSpeedChange = { spd -> viewModel.videoController.setPlaybackSpeed(spd) },
+            onToggleFullscreen = { viewModel.videoController.toggleFullscreen() },
+            onToggleControls = { viewModel.videoController.toggleControlsVisibility() },
+            onInteractionKeepAlive = { viewModel.videoController.showControlsTemporarily() },
+            onSelectSubtitle = { id -> viewModel.videoController.selectSubtitleTrack(id) },
+            onStartCastDiscovery = { viewModel.videoController.castController.startDiscovery() },
+            onStopCastDiscovery = { viewModel.videoController.castController.stopDiscovery() },
+            onRefreshCastDevices = { viewModel.videoController.castController.refreshRoutes() },
+            onSelectCastDevice = { dev ->
+                val vid = videoPlaybackState.currentVideo ?: return@SharedVideoPlayerScreen
+                viewModel.videoController.castController.connectAndCast(
+                    dev,
+                    vid,
+                    videoPlaybackState.positionMs
+                )
+            },
+            onToggleCastPlayPause = { viewModel.videoController.castController.toggleCastPlayPause() },
+            onSeekCast = { pos -> viewModel.videoController.castController.seekCastTo(pos) },
+            onDisconnectCast = { viewModel.videoController.castController.disconnect() },
+            onPlayInBackground = {
+                viewModel.videoController.activateBackgroundPlayback()
+                if (standaloneVideoPlayerLaunched) {
+                    standaloneVideoPlayerLaunched = false
+                    activeToolId = null
+                }
+            },
+            onSelectQueueVideo = { item ->
+                viewModel.videoController.openVideo(
+                    item,
+                    queue = videoPlaybackState.queue,
+                    startFromBeginning = false,
+                    autoPlay = true
+                )
+            },
+            onStartFromBeginning = {
+                val vid = videoPlaybackState.currentVideo ?: return@SharedVideoPlayerScreen
+                viewModel.videoController.openVideo(
+                    vid,
+                    queue = videoPlaybackState.queue,
+                    startFromBeginning = true,
+                    autoPlay = true
+                )
+            },
+            onAssignCategory = { vid, target ->
+                viewModel.videoController.setVideoCategory(vid, target)
+            },
+            onShareVideo = { vid ->
+                when (val res = com.example.util.ShareHelper.shareFiles(context, listOf(vid.toFileItem()))) {
+                    is com.example.util.ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                    is com.example.util.ShareActionResult.Launched -> Unit
+                }
+            }
         )
     }
 

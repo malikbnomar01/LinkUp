@@ -51,7 +51,8 @@ class FileManagerRepository(
     }
 
     fun isFavorite(path: String): Boolean {
-        return favoritesPrefs.getBoolean(path, false)
+        val norm = StorageScannerEngine.normalizePathKey(path)
+        return favoritesPrefs.getBoolean(path, false) || favoritesPrefs.getBoolean(norm, false)
     }
 
     suspend fun scanAndIndexAll(
@@ -62,7 +63,7 @@ class FileManagerRepository(
         val result = scannerEngine.scanAllStorage(
             customRoots = customRoots,
             includeMediaStore = includeMediaStore,
-            favoritesLookup = { path -> favoritesPrefs.getBoolean(path, false) },
+            favoritesLookup = { path -> isFavorite(path) },
             onProgress = onProgress
         )
         indexedFileDao?.replaceIndex(result.items.map { IndexedFileEntity.fromFileItem(it) })
@@ -71,7 +72,7 @@ class FileManagerRepository(
 
     suspend fun getPersistedIndex(): List<FileItem> = withContext(Dispatchers.IO) {
         indexedFileDao?.getAllSnapshot()?.map { entity ->
-            entity.toFileItem(isFavorite = favoritesPrefs.getBoolean(entity.path, false))
+            entity.toFileItem(isFavorite = isFavorite(entity.path))
         } ?: emptyList()
     }
 
@@ -152,7 +153,7 @@ class FileManagerRepository(
                 if (entity.isHidden && !includeHidden) continue
                 val key = StorageScannerEngine.normalizePathKey(entity.path)
                 if (seenKeys.add(key)) {
-                    items.add(entity.toFileItem(favoritesPrefs.getBoolean(entity.path, false)))
+                    items.add(entity.toFileItem(isFavorite(entity.path)))
                 }
             }
 
@@ -167,7 +168,7 @@ class FileManagerRepository(
             StorageScannerEngine.detectMimeType(file.name, ext, null)
         }
         val category = StorageScannerEngine.determineCategory(ext, mime, file.absolutePath, file.isDirectory)
-        val isFav = favoritesPrefs.getBoolean(file.absolutePath, false)
+        val isFav = isFavorite(file.absolutePath)
         return FileItem(
             id = file.absolutePath,
             name = file.name,
@@ -213,18 +214,19 @@ class FileManagerRepository(
         val indexed = kotlinx.coroutines.runBlocking {
             indexedFileDao?.getAllSnapshot()
         }
-        if (!indexed.isNullOrEmpty()) {
-            return indexed
+        return if (!indexed.isNullOrEmpty()) {
+            indexed
                 .asSequence()
                 .filter { !it.isDirectory }
                 .sortedByDescending { it.modifiedTime }
                 .take(limit)
-                .map { it.toFileItem(favoritesPrefs.getBoolean(it.path, false)) }
+                .map { it.toFileItem(isFavorite(it.path)) }
                 .toList()
+        } else {
+            scannerEngine.queryAllMediaStoreEntries { isFavorite(it) }
+                .sortedByDescending { it.modifiedTime }
+                .take(limit)
         }
-        return scannerEngine.queryAllMediaStoreEntries { favoritesPrefs.getBoolean(it, false) }
-            .sortedByDescending { it.modifiedTime }
-            .take(limit)
     }
 
     fun getFavoriteFiles(): List<FileItem> {
@@ -313,14 +315,17 @@ class FileManagerRepository(
         }
     }
 
-    suspend fun renameFile(path: String, newName: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun renameFile(path: String, newName: String): Boolean =
+        renameFileReturningDest(path, newName) != null
+
+    suspend fun renameFileReturningDest(path: String, newName: String): File? = withContext(Dispatchers.IO) {
         val trimmed = newName.trim()
-        if (trimmed.isEmpty() || trimmed.contains('/')) return@withContext false
+        if (trimmed.isEmpty() || trimmed.contains('/')) return@withContext null
         val file = File(path)
-        if (!file.exists()) return@withContext false
-        val parent = file.parentFile ?: return@withContext false
+        if (!file.exists()) return@withContext null
+        val parent = file.parentFile ?: return@withContext null
         val dest = File(parent, trimmed)
-        if (dest.exists()) return@withContext false
+        if (dest.exists()) return@withContext null
 
         val ok = try {
             file.renameTo(dest)
@@ -328,17 +333,24 @@ class FileManagerRepository(
             false
         }
         if (ok) {
-            val isFav = favoritesPrefs.getBoolean(path, false)
+            val isFav = isFavorite(path)
             if (isFav) {
-                favoritesPrefs.edit().remove(path).putBoolean(dest.absolutePath, true).apply()
+                favoritesPrefs.edit()
+                    .remove(path)
+                    .remove(StorageScannerEngine.normalizePathKey(path))
+                    .putBoolean(dest.absolutePath, true)
+                    .putBoolean(StorageScannerEngine.normalizePathKey(dest.absolutePath), true)
+                    .apply()
             }
             indexedFileDao?.deleteByPath(path)
             if (dest.isDirectory) {
-                indexedFileDao?.deleteByPathPrefix("$path/")
+                indexedFileDao?.deleteByPathPrefix("${path.trimEnd('/')}/")
             }
             indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(dest)))
+            dest
+        } else {
+            null
         }
-        ok
     }
 
     suspend fun deleteFile(path: String, contentUriString: String? = null): Boolean = withContext(Dispatchers.IO) {
@@ -358,9 +370,12 @@ class FileManagerRepository(
             } catch (_: Exception) {}
         }
         if (deleted) {
-            favoritesPrefs.edit().remove(path).apply()
+            favoritesPrefs.edit()
+                .remove(path)
+                .remove(StorageScannerEngine.normalizePathKey(path))
+                .apply()
             indexedFileDao?.deleteByPath(path)
-            indexedFileDao?.deleteByPathPrefix("$path/")
+            indexedFileDao?.deleteByPathPrefix("${path.trimEnd('/')}/")
         }
         deleted
     }
@@ -415,23 +430,29 @@ class FileManagerRepository(
         sourcePath: String,
         targetDir: String,
         contentUriString: String? = null
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Boolean = moveFileReturningDest(sourcePath, targetDir, contentUriString) != null
+
+    suspend fun moveFileReturningDest(
+        sourcePath: String,
+        targetDir: String,
+        contentUriString: String? = null
+    ): File? = withContext(Dispatchers.IO) {
         val targetFolder = File(targetDir)
-        if (!targetFolder.exists() && !targetFolder.mkdirs()) return@withContext false
+        if (!targetFolder.exists() && !targetFolder.mkdirs()) return@withContext null
 
         val source = File(sourcePath)
         if (source.exists() && source.isDirectory) {
             val srcCanonical = StorageScannerEngine.safeCanonicalPath(source)
             val dstCanonical = StorageScannerEngine.safeCanonicalPath(targetFolder)
             if (dstCanonical == srcCanonical || dstCanonical.startsWith("$srcCanonical/")) {
-                return@withContext false
+                return@withContext null
             }
         }
 
         val targetSameParent = source.parentFile?.let {
             StorageScannerEngine.safeCanonicalPath(it) == StorageScannerEngine.safeCanonicalPath(targetFolder)
         } == true
-        if (targetSameParent) return@withContext true
+        if (targetSameParent) return@withContext source
 
         val dest = resolveUniqueDestination(targetFolder, source.name.ifBlank { "moved_file" })
 
@@ -466,16 +487,23 @@ class FileManagerRepository(
         }
 
         if (moved && dest.exists()) {
-            if (favoritesPrefs.getBoolean(sourcePath, false)) {
-                favoritesPrefs.edit().remove(sourcePath).putBoolean(dest.absolutePath, true).apply()
+            if (isFavorite(sourcePath)) {
+                favoritesPrefs.edit()
+                    .remove(sourcePath)
+                    .remove(StorageScannerEngine.normalizePathKey(sourcePath))
+                    .putBoolean(dest.absolutePath, true)
+                    .putBoolean(StorageScannerEngine.normalizePathKey(dest.absolutePath), true)
+                    .apply()
             }
             indexedFileDao?.deleteByPath(sourcePath)
             if (dest.isDirectory) {
-                indexedFileDao?.deleteByPathPrefix("$sourcePath/")
+                indexedFileDao?.deleteByPathPrefix("${sourcePath.trimEnd('/')}/")
             }
             indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(dest)))
+            dest
+        } else {
+            null
         }
-        moved
     }
 
     private fun resolveUniqueDestination(targetDir: File, fileName: String): File {
@@ -812,13 +840,8 @@ class FileManagerRepository(
             for (f in files) {
                 if (f.name.contains(findText)) {
                     val newName = f.name.replace(findText, replaceWith)
-                    if (newName.isNotBlank() && !newName.contains('/')) {
-                        val target = File(dir, newName)
-                        if (!target.exists() && f.renameTo(target)) {
-                            indexedFileDao?.deleteByPath(f.absolutePath)
-                            indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(target)))
-                            renamedCount++
-                        }
+                    if (renameFile(f.absolutePath, newName)) {
+                        renamedCount++
                     }
                 }
             }

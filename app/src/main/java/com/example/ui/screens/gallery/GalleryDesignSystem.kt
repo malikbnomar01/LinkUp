@@ -516,9 +516,9 @@ fun GalleryDeleteConfirmationDialog(
         },
         text = {
             val detail = if (count <= 1 && !singleFileName.isNullOrBlank()) {
-                "\"$singleFileName\" will be permanently deleted from your device."
+                "\"$singleFileName\" will be moved to Trash."
             } else {
-                "The selected $count photos will be permanently deleted from your device."
+                "The selected $count photos will be moved to Trash."
             }
             Text(text = detail, fontSize = 14.sp)
         },

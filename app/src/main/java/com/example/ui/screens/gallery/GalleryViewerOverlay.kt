@@ -195,6 +195,19 @@ fun GalleryViewerOverlay(
                     )
                 }
 
+                IconButton(
+                    onClick = { activeInfo = onResolveInfo(currentImage) },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("viewer_info_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = "Image details",
+                        tint = GalleryPalette.TextPrimary
+                    )
+                }
+
                 Box {
                     IconButton(
                         onClick = { showOverflowMenu = true },

@@ -17,9 +17,11 @@ import com.example.data.model.SecureVaultItem
         SecureVaultItem::class,
         TransferRecordEntity::class,
         IndexedFileEntity::class,
-        TrashItemEntity::class
+        TrashItemEntity::class,
+        FavoriteEntity::class,
+        VideoMetadataEntity::class
     ],
-    version = 8,
+    version = 10,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -28,6 +30,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun transferRecordDao(): TransferRecordDao
     abstract fun indexedFileDao(): IndexedFileDao
     abstract fun trashDao(): TrashDao
+    abstract fun favoriteDao(): FavoriteDao
+    abstract fun videoMetadataDao(): VideoMetadataDao
 
     companion object {
         @Volatile

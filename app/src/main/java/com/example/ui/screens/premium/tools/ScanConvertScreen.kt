@@ -1467,23 +1467,3 @@ private fun ScanExportPage(
         }
     }
 }
-
-private suspend fun runMlKitOcr(context: Context, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
-    runCatching {
-        val image = InputImage.fromFilePath(context, uri)
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        try {
-            suspendCancellableCoroutine { cont ->
-                recognizer.process(image)
-                    .addOnSuccessListener { visionText ->
-                        if (cont.isActive) cont.resume(visionText.text)
-                    }
-                    .addOnFailureListener { e ->
-                        if (cont.isActive) cont.resumeWith(Result.failure(e))
-                    }
-            }
-        } finally {
-            recognizer.close()
-        }
-    }
-}

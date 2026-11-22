@@ -94,6 +94,17 @@
     <string name="trash_restore_selected">Restore selected</string>
     <string name="trash_delete_selected">Delete permanently</string>
 
+    <!-- Favorites -->
+    <string name="favorites_title">Favorites</string>
+    <string name="favorites_empty_title">No favorites yet</string>
+    <string name="favorites_empty_message">Add files or folders to Favorites from the file manager to see them here.</string>
+    <string name="favorites_open">Open</string>
+    <string name="favorites_share">Share</string>
+    <string name="favorites_remove">Remove from Favorites</string>
+    <string name="favorites_details">Details</string>
+    <string name="favorites_select_all">Select All</string>
+    <string name="favorites_remove_selected">Remove from Favorites</string>
+
     <!-- Music Home Screen Widget -->
     <string name="music_widget_name">LinkUp Music</string>
     <string name="music_widget_description">Control music playback and see the current song right from your home screen.</string>
@@ -108,4 +119,18 @@
     <string name="music_widget_next_desc">Next track</string>
     <string name="music_notif_channel_name">Music Playback</string>
     <string name="music_notif_channel_desc">Playback controls for active music sessions</string>
+
+    <!-- Videos Section -->
+    <string name="videos_title">Videos</string>
+    <string name="videos_tab_films">Films</string>
+    <string name="videos_tab_videos">Videos</string>
+    <string name="videos_tab_shorts">Shorts</string>
+    <string name="video_play_in_background">Play in Background</string>
+    <string name="video_cast_to_tv">Cast to TV</string>
+    <string name="video_no_subtitles">No subtitles available</string>
+    <string name="video_no_cast_devices">No compatible Cast devices found on this Wi-Fi network.</string>
+    <string name="video_continue_watching">Continue watching</string>
+    <string name="video_start_from_beginning">Start from the beginning</string>
+    <string name="video_notif_channel_name">Video Background Playback</string>
+    <string name="video_notif_channel_desc">Controls for video audio playing in the background</string>
 </resources>

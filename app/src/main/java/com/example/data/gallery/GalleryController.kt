@@ -5,6 +5,7 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import com.example.data.local.FavoriteRepository
 import com.example.data.local.IndexedFileDao
 import com.example.data.model.FileItem
 import kotlinx.coroutines.CoroutineScope
@@ -23,7 +24,8 @@ import kotlinx.coroutines.launch
 class GalleryController(
     private val context: Context,
     private val scope: CoroutineScope,
-    indexedFileDao: IndexedFileDao? = null
+    indexedFileDao: IndexedFileDao? = null,
+    private val favoriteRepository: FavoriteRepository? = null
 ) {
 
     val libraryStore = GalleryLibraryStore(context)
@@ -118,8 +120,27 @@ class GalleryController(
         }
     }
 
+    fun syncFavoriteFlagsFromStore() {
+        val current = _uiState.value
+        if (current.allImages.isEmpty()) return
+        val updatedImages = current.allImages.map { img ->
+            val fav = libraryStore.isFavorite(img)
+            if (img.isFavorite != fav) img.copy(isFavorite = fav) else img
+        }
+        _uiState.value = buildUiState(
+            images = updatedImages,
+            permissionState = current.permissionState,
+            existingMessage = current.statusMessage
+        )
+    }
+
     fun toggleFavorite(image: GalleryImage): Boolean {
         val nowFavorite = libraryStore.toggleFavorite(image)
+        favoriteRepository?.let { repo ->
+            scope.launch(Dispatchers.IO) {
+                repo.setFavorite(image.toFileItem(), nowFavorite)
+            }
+        }
         val targetKey = image.selectionKey
         val current = _uiState.value
         val updatedImages = current.allImages.map { item ->

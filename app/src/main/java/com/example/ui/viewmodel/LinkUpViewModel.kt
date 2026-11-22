@@ -8,10 +8,15 @@ import android.os.Looper
 import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.gallery.GalleryController
+import com.example.data.gallery.GalleryDeletePromptRequest
+import com.example.data.gallery.GalleryImage
+import com.example.data.gallery.GalleryUiState
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppSettings
 import com.example.data.local.DevicePermissionAudit
 import com.example.data.local.DiagnosticReport
+import com.example.data.local.FavoriteRepository
 import com.example.data.local.FileManagerRepository
 import com.example.data.local.NoteRepository
 import com.example.data.local.SecureVaultRepository
@@ -20,6 +25,7 @@ import com.example.data.local.StorageScanWorker
 import com.example.data.local.TrashRepository
 import com.example.data.local.VaultManager
 import com.example.data.model.ExternalStorageAccount
+import com.example.data.model.FavoriteItem
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
 import com.example.data.model.Note
@@ -53,6 +59,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -93,12 +100,33 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     val musicController: MusicPlayerController = MusicPlaybackHolder.getController(application)
     val musicState: StateFlow<MusicUiState> = musicController.state
 
+    private val favoriteDao = database.favoriteDao()
+    val favoriteRepository = FavoriteRepository(application, favoriteDao, indexedFileDao)
+    val galleryController = GalleryController(
+        context = application,
+        scope = viewModelScope,
+        indexedFileDao = indexedFileDao,
+        favoriteRepository = favoriteRepository
+    )
+    val galleryUiState: StateFlow<GalleryUiState> = galleryController.uiState
+    val pendingGalleryDeleteRequest: StateFlow<GalleryDeletePromptRequest?> = galleryController.pendingDeleteRequest
+
+    val videoController: com.example.video.VideoPlaybackController =
+        com.example.video.VideoPlaybackHolder.getController(application)
+    val videoUiState: StateFlow<com.example.data.video.VideoUiState> = videoController.libraryState
+    val videoPlaybackState: StateFlow<com.example.data.video.VideoPlaybackState> = videoController.playbackState
+    val videoCastState: StateFlow<com.example.data.video.VideoCastState> = videoController.castState
+
     val trashRepository = TrashRepository(
         context = application,
         trashDao = database.trashDao(),
         indexedFileDao = indexedFileDao,
-        fileRepository = repository
+        fileRepository = repository,
+        favoriteDao = favoriteDao
     )
+
+    val favoriteItems: StateFlow<List<FavoriteItem>> = favoriteRepository.observeFavorites()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val authManager = com.example.data.local.AuthManager(application)
     val currentUser = authManager.currentUser
@@ -283,6 +311,11 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         refreshPermissionAudit()
         refreshStorageDevices()
         refreshTrashItems()
+        viewModelScope.launch(Dispatchers.IO) {
+            favoriteRepository.reconcileAndMigrateLegacyFavorites()
+        }
+        galleryController.refresh(showIndicator = false)
+        videoController.refreshLibrary(showLoading = false)
         refreshCacheSize()
         registerMediaStoreObserver()
         seedInitialNotes()
@@ -327,6 +360,16 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 (a + b + c).distinctBy { it.path }
             }.collect { files ->
                 musicController.syncIndexedAudioFiles(files)
+                galleryController.syncIndexedFiles(files)
+                videoController.syncIndexedFiles(files)
+            }
+        }
+
+        viewModelScope.launch {
+            favoriteItems.drop(1).collect {
+                galleryController.syncFavoriteFlagsFromStore()
+                loadDirectory(_currentPath.value)
+                refreshRecentFiles()
             }
         }
 
@@ -361,6 +404,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        galleryController.release()
         try {
             getApplication<Application>().contentResolver.unregisterContentObserver(mediaStoreObserver)
         } catch (_: Exception) {}
@@ -463,6 +507,11 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         refreshStorageDevices()
         refreshCacheSize()
         loadDirectory(_currentPath.value)
+        viewModelScope.launch(Dispatchers.IO) {
+            favoriteRepository.reconcileAndMigrateLegacyFavorites()
+        }
+        galleryController.refresh(showIndicator = false)
+        videoController.refreshLibrary(showLoading = false)
         if (appSettings.value.autoScanOnStartup) {
             triggerFullStorageScan(quiet = true)
         }
@@ -472,6 +521,8 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         refreshPermissionStatus()
         refreshStorageDevices()
         refreshCacheSize()
+        galleryController.refresh(showIndicator = true)
+        videoController.refreshLibrary(showLoading = true)
         triggerFullStorageScan(quiet = false)
         StorageScanWorker.enqueueImmediateScan(getApplication())
     }
@@ -708,10 +759,39 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleFavorite(item: FileItem) {
-        val nowFav = repository.toggleFavorite(item)
-        loadDirectory(_currentPath.value)
-        refreshRecentFiles()
-        showSnackbar(if (nowFav) "Added to Favorites" else "Removed from Favorites")
+        viewModelScope.launch {
+            val nowFav = favoriteRepository.toggleFavorite(item)
+            galleryController.syncFavoriteFlagsFromStore()
+            loadDirectory(_currentPath.value)
+            refreshRecentFiles()
+            showSnackbar(if (nowFav) "Added to Favorites" else "Removed from Favorites")
+        }
+    }
+
+    fun removeFavoriteItem(item: FavoriteItem) {
+        viewModelScope.launch {
+            favoriteRepository.removeFavorite(item)
+            galleryController.syncFavoriteFlagsFromStore()
+            loadDirectory(_currentPath.value)
+            refreshRecentFiles()
+            showSnackbar("Removed ${item.name} from Favorites")
+        }
+    }
+
+    fun removeSelectedFavoriteItems(items: List<FavoriteItem>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            val count = favoriteRepository.removeFavoritesBatch(items)
+            galleryController.syncFavoriteFlagsFromStore()
+            loadDirectory(_currentPath.value)
+            refreshRecentFiles()
+            showSnackbar("Removed $count item(s) from Favorites")
+        }
+    }
+
+    fun deleteGalleryImages(images: List<GalleryImage>) {
+        if (images.isEmpty()) return
+        moveFilesToTrash(images.map { it.toFileItem() })
     }
 
     fun createFolder(folderName: String) {
@@ -744,11 +824,14 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     fun renameFile(item: FileItem, newName: String) {
         if (newName.isBlank() || newName == item.name) return
         viewModelScope.launch {
-            val success = repository.renameFile(item.path, newName.trim())
-            if (success) {
+            val destFile = repository.renameFileReturningDest(item.path, newName.trim())
+            if (destFile != null) {
+                favoriteRepository.onItemRenamedOrMoved(item.path, destFile)
+                galleryController.notifyFileMovedOrRenamed(item.path, destFile.absolutePath)
+                videoController.notifyFileRenamedOrMoved(item.path, destFile.absolutePath)
                 loadDirectory(_currentPath.value)
                 refreshRecentFiles()
-                showSnackbar("Renamed to ${newName.trim()}")
+                showSnackbar("Renamed to ${destFile.name}")
             } else {
                 showSnackbar("Rename failed")
             }
@@ -823,6 +906,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
 
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
+            if (movedCount > 0) {
+                galleryController.refresh(showIndicator = false)
+            }
 
             when {
                 movedCount > 0 && errors.isEmpty() -> {
@@ -883,12 +969,19 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             var successCount = 0
             for (item in items) {
-                val ok = if (isCutOperation) {
-                    repository.moveFile(item.path, destPath, item.contentUriString)
+                if (isCutOperation) {
+                    val destFile = repository.moveFileReturningDest(item.path, destPath, item.contentUriString)
+                    if (destFile != null) {
+                        favoriteRepository.onItemRenamedOrMoved(item.path, destFile)
+                        galleryController.notifyFileMovedOrRenamed(item.path, destFile.absolutePath)
+                        videoController.notifyFileRenamedOrMoved(item.path, destFile.absolutePath)
+                        successCount++
+                    }
                 } else {
-                    repository.copyFile(item.path, destPath, item.contentUriString)
+                    if (repository.copyFile(item.path, destPath, item.contentUriString)) {
+                        successCount++
+                    }
                 }
-                if (ok) successCount++
             }
             if (isCutOperation) {
                 _clipboardFiles.value = emptyList()
@@ -948,9 +1041,15 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 File(repository.getRootPath(), targetDirName)
             }
             if (!targetDir.exists()) targetDir.mkdirs()
-            val ok = repository.moveFile(fileItem.path, targetDir.absolutePath, fileItem.contentUriString)
+            val destFile = repository.moveFileReturningDest(fileItem.path, targetDir.absolutePath, fileItem.contentUriString)
+            if (destFile != null) {
+                favoriteRepository.onItemRenamedOrMoved(fileItem.path, destFile)
+                galleryController.notifyFileMovedOrRenamed(fileItem.path, destFile.absolutePath)
+                videoController.notifyFileRenamedOrMoved(fileItem.path, destFile.absolutePath)
+            }
             loadDirectory(_currentPath.value)
-            showSnackbar(if (ok) "Moved ${fileItem.name} to ${targetDir.name}" else "Move failed")
+            refreshRecentFiles()
+            showSnackbar(if (destFile != null) "Moved ${fileItem.name} to ${targetDir.name}" else "Move failed")
         }
     }
 
@@ -1223,12 +1322,18 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         }
         var count = 0
         for (item in items) {
-            val ok = if (move) {
-                repository.moveFile(item.path, destDir.absolutePath, item.contentUriString)
+            if (move) {
+                val destFile = repository.moveFileReturningDest(item.path, destDir.absolutePath, item.contentUriString)
+                if (destFile != null) {
+                    favoriteRepository.onItemRenamedOrMoved(item.path, destFile)
+                    galleryController.notifyFileMovedOrRenamed(item.path, destFile.absolutePath)
+                    count++
+                }
             } else {
-                repository.copyFile(item.path, destDir.absolutePath, item.contentUriString)
+                if (repository.copyFile(item.path, destDir.absolutePath, item.contentUriString)) {
+                    count++
+                }
             }
-            if (ok) count++
         }
         loadDirectory(_currentPath.value)
         refreshRecentFiles()
@@ -1686,7 +1791,10 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 skippedConflicts++
                 continue
             }
-            if (repository.renameFile(entry.original.path, entry.newName)) {
+            val destFile = repository.renameFileReturningDest(entry.original.path, entry.newName)
+            if (destFile != null) {
+                favoriteRepository.onItemRenamedOrMoved(entry.original.path, destFile)
+                galleryController.notifyFileMovedOrRenamed(entry.original.path, destFile.absolutePath)
                 renamedCount++
             } else {
                 skippedConflicts++
@@ -1723,7 +1831,10 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                     else -> "Organized_Other"
                 }
                 val destDir = File(repository.getRootPath(), folderName)
-                if (repository.moveFile(item.path, destDir.absolutePath, item.contentUriString)) {
+                val destFile = repository.moveFileReturningDest(item.path, destDir.absolutePath, item.contentUriString)
+                if (destFile != null) {
+                    favoriteRepository.onItemRenamedOrMoved(item.path, destFile)
+                    galleryController.notifyFileMovedOrRenamed(item.path, destFile.absolutePath)
                     moved++
                 }
             }
@@ -1807,6 +1918,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                     is TrashMoveResult.Moved -> {
                         loadDirectory(_currentPath.value)
                         refreshRecentFiles()
+                        galleryController.refresh(showIndicator = false)
                         showSnackbar("Moved ${res.item.name} to Trash")
                     }
                     is TrashMoveResult.Error -> showSnackbar(res.message)
@@ -1898,6 +2010,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             }
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
+            if (removed > 0) {
+                galleryController.refresh(showIndicator = false)
+            }
             showSnackbar("Moved $removed duplicate file(s) to Trash")
         }
     }
@@ -2030,6 +2145,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             if (restoredCount > 0) {
                 loadDirectory(_currentPath.value)
                 refreshRecentFiles()
+                galleryController.refresh(showIndicator = false)
             }
 
             if (missingLocation.isNotEmpty()) {
@@ -2071,6 +2187,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             if (restoredCount > 0) {
                 loadDirectory(_currentPath.value)
                 refreshRecentFiles()
+                galleryController.refresh(showIndicator = false)
             }
             if (errors.isEmpty()) {
                 showSnackbar("Restored $restoredCount item(s) to ${targetDir.name}")
@@ -2101,6 +2218,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             if (restoredCount > 0) {
                 loadDirectory(_currentPath.value)
                 refreshRecentFiles()
+                galleryController.refresh(showIndicator = false)
             }
             if (errors.isEmpty()) {
                 showSnackbar("Restored $restoredCount item(s) to selected location")

@@ -33,7 +33,8 @@ class TrashRepository(
     private val context: Context,
     private val trashDao: TrashDao,
     private val indexedFileDao: IndexedFileDao?,
-    private val fileRepository: FileManagerRepository
+    private val fileRepository: FileManagerRepository,
+    private val favoriteDao: FavoriteDao? = null
 ) {
     private val mutex = Mutex()
 
@@ -49,6 +50,10 @@ class TrashRepository(
 
     private val favoritesPrefs by lazy {
         context.getSharedPreferences("linkup_favorites", Context.MODE_PRIVATE)
+    }
+
+    private val galleryFavoritesPrefs by lazy {
+        context.getSharedPreferences("linkup_gallery_favorites", Context.MODE_PRIVATE)
     }
 
     private data class PendingTrashStage(
@@ -466,7 +471,59 @@ class TrashRepository(
 
     private suspend fun commitMovedItem(item: TrashItem, isDirectory: Boolean) {
         trashDao.upsert(TrashItemEntity.fromDomain(item))
-        favoritesPrefs.edit().remove(item.originalPath).apply()
+
+        val normOrig = StorageScannerEngine.normalizePathKey(item.originalPath)
+        val favEditor = favoritesPrefs.edit()
+            .remove(item.originalPath)
+            .remove(normOrig)
+
+        val currentGalleryKeys = (galleryFavoritesPrefs.getStringSet("favorite_image_keys", emptySet()) ?: emptySet())
+            .map { com.example.data.gallery.GalleryImage.normalizeGalleryKey(it) }
+            .toMutableSet()
+        var galleryChanged = false
+        if (item.originalPath.isNotBlank() &&
+            currentGalleryKeys.remove(com.example.data.gallery.GalleryImage.normalizeGalleryKey(item.originalPath))
+        ) {
+            galleryChanged = true
+        }
+        if (!item.contentUriString.isNullOrBlank() &&
+            currentGalleryKeys.remove(com.example.data.gallery.GalleryImage.normalizeGalleryKey(item.contentUriString))
+        ) {
+            galleryChanged = true
+        }
+
+        val favKey = FavoriteEntity.normalizeKey(item.originalPath, item.contentUriString)
+        if (favKey.isNotBlank()) {
+            favoriteDao?.deleteByNormalizedPath(favKey)
+        }
+        if (!item.contentUriString.isNullOrBlank()) {
+            favoriteDao?.findByContentUri(item.contentUriString)?.let { matched ->
+                favoriteDao.deleteByNormalizedPath(matched.normalizedPath)
+            }
+        }
+
+        if (isDirectory) {
+            val prefix = "${item.originalPath.trimEnd('/')}/"
+            favoriteDao?.findByPathPrefix(prefix)?.forEach { child ->
+                favEditor.remove(child.originalPath)
+                favEditor.remove(child.normalizedPath)
+                if (currentGalleryKeys.remove(com.example.data.gallery.GalleryImage.normalizeGalleryKey(child.originalPath))) {
+                    galleryChanged = true
+                }
+                if (!child.contentUriString.isNullOrBlank() &&
+                    currentGalleryKeys.remove(com.example.data.gallery.GalleryImage.normalizeGalleryKey(child.contentUriString))
+                ) {
+                    galleryChanged = true
+                }
+            }
+            favoriteDao?.deleteByPathPrefix(prefix)
+        }
+
+        favEditor.apply()
+        if (galleryChanged) {
+            galleryFavoritesPrefs.edit().putStringSet("favorite_image_keys", currentGalleryKeys).apply()
+        }
+
         indexedFileDao?.deleteByPath(item.originalPath)
         if (isDirectory) {
             indexedFileDao?.deleteByPathPrefix("${item.originalPath.trimEnd('/')}/")

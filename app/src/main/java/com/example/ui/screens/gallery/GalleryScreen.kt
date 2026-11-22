@@ -322,7 +322,6 @@ fun GalleryScreen(
 
                             Column(modifier = Modifier.weight(1f)) {
                                 val headerTitle = when {
-                                    bottomSection == GalleryBottomSection.FAVORITES -> "Favorites"
                                     activeAlbum != null -> activeAlbum.name
                                     else -> "Gallery"
                                 }
@@ -336,13 +335,13 @@ fun GalleryScreen(
                                 )
                                 val subtitle = when {
                                     bottomSection == GalleryBottomSection.FAVORITES ->
-                                        "${state.favoriteImages.size} favorite" + if (state.favoriteImages.size == 1) "" else "s"
+                                        "Favorites • ${state.favoriteImages.size} favorite" + if (state.favoriteImages.size == 1) "" else "s"
                                     activeAlbum != null ->
                                         "${activeAlbum.count} photo" + if (activeAlbum.count == 1) "" else "s"
                                     topTab == GalleryTopTab.ALBUMS ->
-                                        "${state.albums.size} album" + if (state.albums.size == 1) "" else "s"
+                                        "Albums • ${state.albums.size} album" + if (state.albums.size == 1) "" else "s"
                                     else ->
-                                        "${state.allImages.size} photo" + if (state.allImages.size == 1) "" else "s"
+                                        "Photos • ${state.allImages.size} photo" + if (state.allImages.size == 1) "" else "s"
                                 }
                                 Text(
                                     text = subtitle,
