@@ -50,7 +50,9 @@ object ShareHelper {
 
     fun resolveMimeType(file: File): String {
         val ext = file.extension.lowercase()
-        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let { return it }
+        val detected = com.example.data.local.StorageScannerEngine.detectMimeType(file.name, ext, null)
+        return if (detected == "application/octet-stream") "*/*" else detected
     }
 
     fun openFileExternal(context: Context, file: File): ShareActionResult {

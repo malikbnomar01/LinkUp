@@ -60,10 +60,12 @@ fun getFileIcon(item: FileItem): Pair<ImageVector, Color> {
     }
     return when (item.extension.lowercase()) {
         "pdf" -> Pair(Icons.Default.PictureAsPdf, Color(0xFFE53935))
-        "doc", "docx" -> Pair(Icons.Default.Description, Color(0xFF1E88E5))
-        "xls", "xlsx" -> Pair(Icons.Default.TableChart, Color(0xFF43A047))
-        "ppt", "pptx" -> Pair(Icons.Default.Description, Color(0xFFFB8C00))
-        "txt", "md", "json", "xml" -> Pair(Icons.Default.Description, Color(0xFF00ACC1))
+        "doc", "docx", "rtf", "odt" -> Pair(Icons.Default.Description, Color(0xFF1E88E5))
+        "xls", "xlsx", "csv", "ods", "tsv" -> Pair(Icons.Default.TableChart, Color(0xFF43A047))
+        "ppt", "pptx", "odp" -> Pair(Icons.Default.Description, Color(0xFFFB8C00))
+        "txt", "md", "markdown", "json", "xml", "log", "ini", "cfg", "conf",
+        "yaml", "yml", "toml", "properties", "html", "htm", "css", "js", "ts",
+        "kt", "kts", "java", "py", "c", "cpp", "h", "hpp", "sql" -> Pair(Icons.Default.Description, Color(0xFF00ACC1))
         "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz" -> Pair(Icons.Default.FolderZip, Color(0xFF8E24AA))
         "apk", "apks", "xapk", "aab", "exe", "msi", "deb", "appimage" -> Pair(Icons.Default.Android, Color(0xFF7CB342))
         "mp3", "wav", "flac", "ogg", "m4a", "aac", "opus" -> Pair(Icons.Default.AudioFile, Color(0xFF00897B))

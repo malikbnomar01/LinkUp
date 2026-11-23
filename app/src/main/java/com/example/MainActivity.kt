@@ -219,6 +219,7 @@ fun MainAppContent(
     val isPremiumOpen by viewModel.isPremiumOpen.collectAsState()
     val isVaultDialogOpen by viewModel.isVaultDialogOpen.collectAsState()
     val activeTextEditorFile by viewModel.activeTextEditorFile.collectAsState()
+    val activePdfFile by viewModel.activePdfFile.collectAsState()
     val isStorageAnalyzerOpen by viewModel.isStorageAnalyzerOpen.collectAsState()
     var isNearbyDevicesOpen by remember { mutableStateOf(false) }
     var activeToolId by remember { mutableStateOf<String?>(null) }
@@ -392,16 +393,21 @@ fun MainAppContent(
             val uri = viewModel.getFileUri(file)
             var openedWithIntent = false
             if (uri != null) {
-                val mime = file.mimeType.takeIf { it.isNotBlank() && it != "application/octet-stream" }
-                    ?: when (file.category) {
+                val mime = com.example.data.local.StorageScannerEngine.detectMimeType(
+                    fileName = file.name,
+                    extension = file.extension.ifBlank { file.name.substringAfterLast('.', "") },
+                    existingMime = file.mimeType.takeIf { it.isNotBlank() && it != "*/*" }
+                ).let { detected ->
+                    if (detected != "application/octet-stream") detected
+                    else when (file.category) {
                         FileCategory.IMAGES -> "image/*"
                         FileCategory.VIDEOS -> "video/*"
                         FileCategory.AUDIO -> "audio/*"
                         FileCategory.PDF -> "application/pdf"
                         FileCategory.APK -> "application/vnd.android.package-archive"
-                        FileCategory.DOCUMENTS -> if (file.extension.equals("pdf", true)) "application/pdf" else "*/*"
                         else -> "*/*"
                     }
+                }
                 try {
                     val viewIntent = Intent(Intent.ACTION_VIEW).apply {
                         setDataAndType(uri, mime)
@@ -419,10 +425,25 @@ fun MainAppContent(
                     }
                     FileCategory.VIDEOS -> activeToolId = "video_player"
                     FileCategory.AUDIO -> activeToolId = "music_player"
-                    FileCategory.PDF -> activeToolId = "pdf_reader"
+                    FileCategory.PDF -> {
+                        viewModel.openPdfViewer(file)
+                        activeToolId = "pdf_reader"
+                    }
                     FileCategory.DOCUMENTS -> {
-                        if (file.extension.equals("pdf", true)) activeToolId = "pdf_reader"
-                        else sheetFileItem = file
+                        val ext = file.extension.lowercase()
+                        when {
+                            ext == "pdf" -> {
+                                viewModel.openPdfViewer(file)
+                                activeToolId = "pdf_reader"
+                            }
+                            ext in com.example.data.model.DocumentClassifier.TEXT_EXTENSIONS -> {
+                                viewModel.openTextEditor(file)
+                                activeToolId = "text_editor"
+                            }
+                            else -> {
+                                viewModel.showSnackbar("No installed app found to open ${file.name}")
+                            }
+                        }
                     }
                     FileCategory.ARCHIVES -> activeToolId = "extract_archive"
                     else -> sheetFileItem = file
@@ -799,12 +820,15 @@ fun MainAppContent(
                             !it.isDirectory && (it.extension.equals("pdf", true) || it.category == FileCategory.PDF)
                         }
                         PdfReaderPage(
-                            pdfFile = pdfs.firstOrNull(),
+                            pdfFile = activePdfFile ?: pdfs.firstOrNull(),
                             allPdfs = pdfs,
                             onInspectPdf = { file -> viewModel.inspectPdfOp(file) },
                             onRenderPage = { file, pageIdx, widthPx -> viewModel.renderPdfPageOp(file, pageIdx, widthPx) },
                             onExtractText = { file, pageOneBased -> viewModel.extractPdfTextOp(file, pageOneBased) },
-                            onBack = { activeToolId = null },
+                            onBack = {
+                                viewModel.closePdfViewer()
+                                activeToolId = null
+                            },
                             onShowMessage = { msg -> viewModel.showSnackbar(msg) }
                         )
                     }
@@ -1474,15 +1498,34 @@ fun MainAppContent(
                         )
                     }
                     // "quick_videos" is handled in the unified "video_player", "quick_videos", "videos" branch above.
-                    "quick_documents" -> {
-                        val combinedDocs = (viewModel.getCategoryFiles(FileCategory.DOCUMENTS) +
-                            viewModel.getCategoryFiles(FileCategory.PDF)).distinctBy { it.path }
-                        QuickAccessDocumentsPage(
-                            allDocs = combinedDocs,
-                            onOpenPdfTools = { activeToolId = "pdf_tools" },
-                            onOpenTextEditor = { activeToolId = "text_editor" },
-                            onConvertDocument = { activeToolId = "file_converter" },
-                            onOpenFile = { file -> openFileItem(file) },
+                    "quick_documents", "documents" -> {
+                        LaunchedEffect(permissionStatus.hasAnyAccess) {
+                            viewModel.refreshDocumentsIfNeeded()
+                        }
+                        val documentPool = remember(indexedFiles, filesInCurrentDir, recentFiles) {
+                            val base = indexedFiles.ifEmpty { filesInCurrentDir + recentFiles }
+                            base.filter { com.example.data.model.DocumentClassifier.isDocument(it) }
+                                .distinctBy { it.path }
+                        }
+                        DocumentsScreen(
+                            allDocuments = documentPool,
+                            hasStoragePermission = permissionStatus.hasAnyAccess,
+                            confirmBeforeDelete = appSettings.confirmBeforeDelete,
+                            onRequestStoragePermission = requestStorageAccess,
+                            onOpenDocument = { doc -> openFileItem(doc) },
+                            onShareDocument = { doc ->
+                                when (val res = com.example.util.ShareHelper.shareFiles(context, listOf(doc))) {
+                                    is com.example.util.ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                                    is com.example.util.ShareActionResult.Launched -> Unit
+                                }
+                            },
+                            onRenameDocument = { doc, newName -> viewModel.renameFile(doc, newName) },
+                            onMoveDocument = { doc, destPath -> viewModel.moveFile(doc, destPath) },
+                            onCopyDocument = { doc, destPath -> viewModel.copyFile(doc, destPath) },
+                            onDeleteDocument = { doc -> viewModel.moveToTrash(doc) },
+                            getQuickFolders = { viewModel.getQuickDestinationFolders() },
+                            listSubdirectories = { path -> viewModel.listSubdirectories(path) },
+                            onCreateFolder = { parent, name -> viewModel.createFolderForPicker(parent, name) },
                             onBack = { activeToolId = null }
                         )
                     }

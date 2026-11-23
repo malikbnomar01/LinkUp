@@ -133,4 +133,23 @@
     <string name="video_start_from_beginning">Start from the beginning</string>
     <string name="video_notif_channel_name">Video Background Playback</string>
     <string name="video_notif_channel_desc">Controls for video audio playing in the background</string>
+
+    <!-- Documents Page -->
+    <string name="documents_title">Documents</string>
+    <string name="documents_empty_title">No documents found</string>
+    <string name="documents_empty_message">Documents on your device will appear here.</string>
+    <string name="documents_permission_title">Storage access required</string>
+    <string name="documents_permission_message">Grant storage permission to load and manage real documents from your device.</string>
+    <string name="documents_grant_access">Grant Access</string>
+    <string name="documents_menu_open">Open</string>
+    <string name="documents_menu_share">Share</string>
+    <string name="documents_menu_rename">Rename</string>
+    <string name="documents_menu_move">Move</string>
+    <string name="documents_menu_copy">Copy</string>
+    <string name="documents_menu_delete">Delete</string>
+    <string name="documents_menu_details">Details</string>
+    <string name="documents_details_title">Document Details</string>
+    <string name="documents_rename_title">Rename Document</string>
+    <string name="documents_move_title">Move Document</string>
+    <string name="documents_copy_title">Copy Document</string>
 </resources>

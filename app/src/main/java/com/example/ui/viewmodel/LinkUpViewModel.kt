@@ -1041,6 +1041,14 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 File(repository.getRootPath(), targetDirName)
             }
             if (!targetDir.exists()) targetDir.mkdirs()
+            val srcParent = File(fileItem.path).parentFile
+            if (srcParent != null &&
+                com.example.data.local.StorageScannerEngine.safeCanonicalPath(srcParent) ==
+                com.example.data.local.StorageScannerEngine.safeCanonicalPath(targetDir)
+            ) {
+                showSnackbar("${fileItem.name} is already in ${targetDir.name}")
+                return@launch
+            }
             val destFile = repository.moveFileReturningDest(fileItem.path, targetDir.absolutePath, fileItem.contentUriString)
             if (destFile != null) {
                 favoriteRepository.onItemRenamedOrMoved(fileItem.path, destFile)
@@ -1051,6 +1059,46 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             refreshRecentFiles()
             showSnackbar(if (destFile != null) "Moved ${fileItem.name} to ${targetDir.name}" else "Move failed")
         }
+    }
+
+    fun refreshDocumentsIfNeeded() {
+        refreshPermissionStatus()
+        if (indexedFiles.value.none { com.example.data.model.DocumentClassifier.isDocument(it) }) {
+            triggerFullStorageScan(quiet = true)
+        }
+    }
+
+    fun getQuickDestinationFolders(): List<File> {
+        val root = File(repository.getRootPath())
+        val docs = File(root, android.os.Environment.DIRECTORY_DOCUMENTS).apply {
+            if (!exists()) mkdirs()
+        }
+        val downloads = File(root, android.os.Environment.DIRECTORY_DOWNLOADS).apply {
+            if (!exists()) mkdirs()
+        }
+        return listOf(root, docs, downloads)
+            .distinctBy { com.example.data.local.StorageScannerEngine.safeCanonicalPath(it) }
+            .filter { it.exists() && it.isDirectory }
+    }
+
+    suspend fun listSubdirectories(directoryPath: String): List<File> = withContext(Dispatchers.IO) {
+        val dir = File(directoryPath)
+        if (!dir.exists() || !dir.isDirectory || !dir.canRead()) return@withContext emptyList()
+        dir.listFiles()
+            ?.filter {
+                it.isDirectory &&
+                    it.name != ".linkup_trash" &&
+                    (_showHiddenFiles.value || !it.name.startsWith("."))
+            }
+            ?.sortedBy { it.name.lowercase() }
+            ?: emptyList()
+    }
+
+    suspend fun createFolderForPicker(parentPath: String, folderName: String): File? = withContext(Dispatchers.IO) {
+        val trimmed = folderName.trim()
+        if (trimmed.isEmpty() || trimmed.contains('/')) return@withContext null
+        val created = repository.createFolder(parentPath, trimmed)
+        if (created) File(parentPath, trimmed) else null
     }
 
     fun moveToVault(fileItem: FileItem) {
