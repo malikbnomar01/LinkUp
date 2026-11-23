@@ -71,7 +71,7 @@ import com.example.ui.theme.LightPrimaryBlue
 fun GlobalSearchHomeBar(
     query: String,
     onQueryChange: (String) -> Unit,
-    selectedSource: String, // "All", "Local", "Google Drive", "OneDrive", etc.
+    selectedSource: String, // "All", "Local", "Google Drive", etc.
     onSourceSelect: (String) -> Unit,
     availableSources: List<String>,
     selectedCategory: FileCategory,
@@ -272,7 +272,6 @@ fun GlobalSearchResultRow(
     val isCloud = item.source != StorageSource.LOCAL
     val providerColor = when (item.source) {
         StorageSource.GOOGLE_DRIVE -> Color(0xFF10B981)
-        StorageSource.ONEDRIVE -> Color(0xFF0284C7)
         StorageSource.USB -> Color(0xFFF59E0B)
         StorageSource.SD_CARD -> Color(0xFF8B5CF6)
         StorageSource.ADD_STORAGE -> Color(0xFF06B6D4)
@@ -336,7 +335,6 @@ fun GlobalSearchResultRow(
                     val sourceLabel = when (item.source) {
                         StorageSource.LOCAL -> "Local"
                         StorageSource.GOOGLE_DRIVE -> "Google Drive"
-                        StorageSource.ONEDRIVE -> "OneDrive"
                         StorageSource.USB -> "USB"
                         StorageSource.SD_CARD -> "SD Card"
                         else -> accountName ?: "Cloud"
@@ -448,9 +446,6 @@ fun CloudFileActionModal(
 fun getProviderColor(provider: String): Color {
     return when (provider) {
         "Google Drive" -> Color(0xFF10B981)
-        "OneDrive" -> Color(0xFF0284C7)
-        "Dropbox" -> Color(0xFF2563EB)
-        "Nextcloud" -> Color(0xFF6366F1)
         "USB OTG" -> Color(0xFFF59E0B)
         "SD Card" -> Color(0xFF8B5CF6)
         else -> Color(0xFF06B6D4)

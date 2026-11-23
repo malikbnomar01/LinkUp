@@ -8,7 +8,6 @@ enum class StorageSource(val displayName: String) {
     SD_CARD("SD Card"),
     USB("USB / OTG"),
     GOOGLE_DRIVE("Google Drive"),
-    ONEDRIVE("OneDrive"),
     ADD_STORAGE("Add Storage")
 }
 

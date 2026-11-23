@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -71,6 +72,8 @@ fun FileActionSheet(
     onCopy: (FileItem) -> Unit = {},
     onCut: (FileItem) -> Unit = {},
     onMoveToTrash: (FileItem) -> Unit = {},
+    onUploadToCloud: (FileItem) -> Unit = {},
+    showUploadToCloud: Boolean = true,
     confirmBeforeDelete: Boolean = true
 ) {
     if (fileItem == null) return
@@ -176,6 +179,15 @@ fun FileActionSheet(
                 iconTint = if (fileItem.isFavorite) Color(0xFFFFB300) else null,
                 onClick = { onDismiss(); onFavoriteToggle(fileItem) }
             )
+
+            if (!fileItem.isDirectory && showUploadToCloud) {
+                SheetActionItem(
+                    label = "Upload to Cloud",
+                    icon = Icons.Default.CloudUpload,
+                    iconTint = Color(0xFF06B6D4),
+                    onClick = { onDismiss(); onUploadToCloud(fileItem) }
+                )
+            }
 
             if (!fileItem.isDirectory) {
                 SheetActionItem(

@@ -50,6 +50,7 @@ zxingCore = "3.5.3"
 mlkitTextRecognition = "16.0.1"
 mediarouter = "1.7.0"
 playServicesCastFramework = "22.0.0"
+playServicesAuth = "21.3.0"
 
 
 [libraries]
@@ -118,6 +119,7 @@ androidx-biometric = { group = "androidx.biometric", name = "biometric", version
 androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCore" }
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
+play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version.ref = "playServicesAuth" }
 
 
 [plugins]

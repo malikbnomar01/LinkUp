@@ -152,4 +152,17 @@
     <string name="documents_rename_title">Rename Document</string>
     <string name="documents_move_title">Move Document</string>
     <string name="documents_copy_title">Copy Document</string>
+
+    <!-- Cloud Storage (Google Drive) -->
+    <string name="cloud_storage_title">Google Drive</string>
+    <string name="cloud_add_storage_button">Add Gmail Account</string>
+    <string name="cloud_choose_provider_title">Connect Google Drive</string>
+    <string name="cloud_connect_your_account">Connect Google Drive</string>
+    <string name="cloud_sign_in_securely">Sign in with Gmail</string>
+    <string name="cloud_allow_access">Allow LinkUp to access your Google Drive files</string>
+    <string name="cloud_connected_success">Connected to Google Drive</string>
+    <string name="cloud_session_expired">Your Google session has expired. Please reconnect.</string>
+    <string name="cloud_unable_to_connect">Unable to connect to Google Drive. Check your internet connection and try again.</string>
+    <string name="cloud_disconnect_confirm_title">Disconnect Google Drive?</string>
+    <string name="cloud_disconnect_confirm_message">Disconnecting removes your LinkUp session tokens from this device. Files stored in your Google Drive will not be deleted.</string>
 </resources>

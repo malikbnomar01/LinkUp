@@ -117,6 +117,7 @@ class MainActivity : FragmentActivity() {
     private val widgetOpenMusicCounter = mutableStateOf(0)
     private var widgetOpenFullPlayer = mutableStateOf(false)
     private val widgetOpenVideoCounter = mutableStateOf(0)
+    private val pendingCloudOAuthRedirectUri = mutableStateOf<Uri?>(null)
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -132,7 +133,9 @@ class MainActivity : FragmentActivity() {
                     viewModel = viewModel,
                     widgetOpenMusicCounter = widgetOpenMusicCounter.value,
                     widgetOpenFullPlayer = widgetOpenFullPlayer.value,
-                    widgetOpenVideoCounter = widgetOpenVideoCounter.value
+                    widgetOpenVideoCounter = widgetOpenVideoCounter.value,
+                    pendingCloudOAuthRedirectUri = pendingCloudOAuthRedirectUri.value,
+                    onConsumeCloudOAuthRedirect = { pendingCloudOAuthRedirectUri.value = null }
                 )
             }
         }
@@ -145,6 +148,14 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleWidgetLaunchIntent(launchIntent: Intent?) {
+        val dataUri = launchIntent?.data
+        if (launchIntent?.action == Intent.ACTION_VIEW &&
+            dataUri != null &&
+            dataUri.scheme == BuildConfig.APPLICATION_ID
+        ) {
+            pendingCloudOAuthRedirectUri.value = dataUri
+            launchIntent.data = null
+        }
         if (launchIntent?.getBooleanExtra(com.example.widget.MusicWidgetUpdater.EXTRA_OPEN_MUSIC_PLAYER, false) == true) {
             widgetOpenFullPlayer.value = launchIntent.getBooleanExtra(
                 com.example.widget.MusicWidgetUpdater.EXTRA_OPEN_FULL_PLAYER,
@@ -167,7 +178,9 @@ fun MainAppContent(
     viewModel: LinkUpViewModel,
     widgetOpenMusicCounter: Int = 0,
     widgetOpenFullPlayer: Boolean = false,
-    widgetOpenVideoCounter: Int = 0
+    widgetOpenVideoCounter: Int = 0,
+    pendingCloudOAuthRedirectUri: Uri? = null,
+    onConsumeCloudOAuthRedirect: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -231,6 +244,15 @@ fun MainAppContent(
     val isIntroCompleted by viewModel.isIntroCompleted.collectAsState()
     var initialAuthMode by remember { mutableStateOf(AuthScreenMode.LOGIN) }
 
+    val cloudAccounts by viewModel.cloudAccounts.collectAsState()
+    val cloudBrowserState by viewModel.cloudBrowserState.collectAsState()
+    val cloudTransfers by viewModel.cloudTransfers.collectAsState()
+    val isConnectingCloudAuth by viewModel.isConnectingCloudAuth.collectAsState()
+    val cloudAuthError by viewModel.cloudAuthError.collectAsState()
+    var uploadToCloudFileCandidate by remember { mutableStateOf<FileItem?>(null) }
+    var pendingGoogleReconnectAccountId by remember { mutableStateOf<String?>(null) }
+    var pendingGoogleGmailHint by remember { mutableStateOf("") }
+
     // File Action Bottom Sheet
     var sheetFileItem by remember { mutableStateOf<FileItem?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -241,6 +263,15 @@ fun MainAppContent(
             snackbarHostState.showSnackbar(it)
             viewModel.clearSnackbar()
         }
+    }
+
+    LaunchedEffect(pendingCloudOAuthRedirectUri) {
+        val redirectUri = pendingCloudOAuthRedirectUri ?: return@LaunchedEffect
+        activeToolId = "quick_cloud_storage"
+        viewModel.cloudController.handleOAuthRedirect(redirectUri) {
+            activeToolId = "quick_cloud_storage"
+        }
+        onConsumeCloudOAuthRedirect()
     }
 
     LaunchedEffect(widgetOpenMusicCounter) {
@@ -354,6 +385,125 @@ fun MainAppContent(
         val msg = videoUiState.statusMessage ?: return@LaunchedEffect
         viewModel.showSnackbar(msg)
         viewModel.videoController.clearStatusMessage()
+    }
+
+    val googleDriveAuthLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val authActivity = BiometricAuthHelper.findFragmentActivity(context) ?: (context as? Activity)
+        val dataIntent = result.data
+        if (result.resultCode == Activity.RESULT_OK && dataIntent != null && authActivity != null) {
+            try {
+                val authResult = com.google.android.gms.auth.api.identity.Identity
+                    .getAuthorizationClient(authActivity)
+                    .getAuthorizationResultFromIntent(dataIntent)
+                val accessToken = authResult.accessToken
+                if (!accessToken.isNullOrBlank()) {
+                    viewModel.cloudController.connectGoogleDriveWithAccessToken(
+                        accessToken = accessToken,
+                        loginHintEmail = pendingGoogleGmailHint,
+                        reconnectAccountId = pendingGoogleReconnectAccountId
+                    ) {
+                        activeToolId = "quick_cloud_storage"
+                    }
+                } else {
+                    viewModel.cloudController.onGoogleAuthFailed("Google did not return an access token for Drive.")
+                }
+            } catch (e: Exception) {
+                viewModel.cloudController.onGoogleAuthFailed(
+                    e.localizedMessage ?: "Google sign-in could not complete."
+                )
+            }
+        } else if (result.resultCode == Activity.RESULT_CANCELED) {
+            viewModel.cloudController.onGoogleAuthCancelled()
+        } else {
+            viewModel.cloudController.onGoogleAuthFailed("Google sign-in did not complete.")
+        }
+    }
+
+    val launchAuthBrowser: (Uri) -> Unit = { authUri ->
+        try {
+            val browserIntent = Intent(Intent.ACTION_VIEW, authUri).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                putExtras(Bundle().apply {
+                    putBinder("android.support.customtabs.extra.SESSION", null)
+                })
+            }
+            context.startActivity(browserIntent)
+        } catch (_: Exception) {
+            viewModel.showSnackbar("No web browser available to complete sign-in")
+        }
+    }
+
+    val fallbackToGooglePkceBrowser: (String, String?, String?) -> Unit = { gmailHint, reconnectAccountId, playError ->
+        when (val plan = viewModel.cloudController.prepareOAuthLaunch(reconnectAccountId, gmailHint)) {
+            is com.example.data.cloud.OAuthLaunchPlan.LaunchBrowser -> {
+                viewModel.cloudController.setConnectingAuth(true)
+                launchAuthBrowser(plan.uri)
+            }
+            is com.example.data.cloud.OAuthLaunchPlan.RequiresConfiguration -> {
+                val detail = if (!playError.isNullOrBlank()) {
+                    "$playError\n\n${plan.message}"
+                } else {
+                    plan.message
+                }
+                viewModel.cloudController.onGoogleAuthFailed(detail)
+            }
+        }
+    }
+
+    val launchGoogleDriveSignIn: (String, String?) -> Unit = { gmailHint, reconnectAccountId ->
+        val trimmedHint = gmailHint.trim()
+        pendingGoogleGmailHint = trimmedHint
+        pendingGoogleReconnectAccountId = reconnectAccountId
+        val authActivity = BiometricAuthHelper.findFragmentActivity(context) ?: (context as? Activity)
+        if (authActivity == null) {
+            fallbackToGooglePkceBrowser(trimmedHint, reconnectAccountId, null)
+        } else {
+            viewModel.cloudController.setConnectingAuth(true)
+            val scopes = com.example.data.cloud.CloudProvider.GOOGLE_DRIVE.scopes.map {
+                com.google.android.gms.common.api.Scope(it)
+            }
+            val requestBuilder = com.google.android.gms.auth.api.identity.AuthorizationRequest.builder()
+                .setRequestedScopes(scopes)
+            if (trimmedHint.isNotBlank()) {
+                requestBuilder.setAccount(android.accounts.Account(trimmedHint, "com.google"))
+            }
+            com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(authActivity)
+                .authorize(requestBuilder.build())
+                .addOnSuccessListener { authResult ->
+                    if (authResult.hasResolution()) {
+                        val pendingIntent = authResult.pendingIntent
+                        if (pendingIntent != null) {
+                            try {
+                                googleDriveAuthLauncher.launch(
+                                    androidx.activity.result.IntentSenderRequest.Builder(pendingIntent.intentSender).build()
+                                )
+                            } catch (e: Exception) {
+                                fallbackToGooglePkceBrowser(trimmedHint, reconnectAccountId, e.localizedMessage)
+                            }
+                        } else {
+                            fallbackToGooglePkceBrowser(trimmedHint, reconnectAccountId, "Missing Google consent intent.")
+                        }
+                    } else {
+                        val token = authResult.accessToken
+                        if (!token.isNullOrBlank()) {
+                            viewModel.cloudController.connectGoogleDriveWithAccessToken(
+                                accessToken = token,
+                                loginHintEmail = trimmedHint,
+                                reconnectAccountId = reconnectAccountId
+                            ) {
+                                activeToolId = "quick_cloud_storage"
+                            }
+                        } else {
+                            fallbackToGooglePkceBrowser(trimmedHint, reconnectAccountId, null)
+                        }
+                    }
+                }
+                .addOnFailureListener { exc ->
+                    fallbackToGooglePkceBrowser(trimmedHint, reconnectAccountId, exc.localizedMessage)
+                }
+        }
     }
 
     var isAppLocked by remember { mutableStateOf(appSettings.appLockEnabled && viewModel.vaultManager.isPinSet()) }
@@ -1598,18 +1748,91 @@ fun MainAppContent(
                         )
                     }
                     "quick_cloud_storage" -> {
-                        val externalAccounts by viewModel.externalAccounts.collectAsState()
-                        QuickAccessCloudStoragePage(
-                            externalAccounts = externalAccounts,
-                            onAddStorage = { name, provider, emailOrHost, mountPath ->
-                                viewModel.addExternalStorage(name, provider, emailOrHost, mountPath)
+                        com.example.ui.screens.cloud.CloudStorageScreen(
+                            accounts = cloudAccounts,
+                            browserState = cloudBrowserState,
+                            activeTransfers = cloudTransfers,
+                            isConnectingAuth = isConnectingCloudAuth,
+                            authErrorMessage = cloudAuthError,
+                            onBackToQuickAccess = {
+                                viewModel.cloudController.closeBrowser()
+                                activeToolId = null
                             },
-                            onRemoveStorage = { viewModel.removeExternalStorage(it) },
-                            onSyncStorage = { viewModel.syncExternalStorage(it) },
-                            onUploadFile = { accId, file -> viewModel.uploadFileToExternalStorage(accId, file) },
-                            onDeleteCloudFile = { accId, file -> viewModel.deleteFileFromExternalStorage(accId, file) },
-                            localFilesToUpload = allIndexedOrLoadedFiles,
-                            onBack = { activeToolId = null }
+                            onOpenAccountFolder = { account ->
+                                viewModel.cloudController.openAccountFolder(account)
+                            },
+                            onCloseAccountBrowser = {
+                                viewModel.cloudController.closeBrowser()
+                            },
+                            onNavigateIntoFolder = { folder ->
+                                viewModel.cloudController.navigateIntoFolder(folder)
+                            },
+                            onNavigateBackFolder = {
+                                viewModel.cloudController.navigateBackFolder()
+                            },
+                            onNavigateToBreadcrumb = { idx ->
+                                viewModel.cloudController.navigateToBreadcrumb(idx)
+                            },
+                            onRefreshCurrentFolder = {
+                                viewModel.cloudController.refreshCurrentFolder()
+                            },
+                            onRefreshAccount = { account ->
+                                viewModel.cloudController.refreshAccountConnection(account.id)
+                            },
+                            onDisconnectAccount = { account ->
+                                viewModel.cloudController.disconnectAccount(account.id)
+                            },
+                            onOpenCloudFile = { item ->
+                                viewModel.cloudController.prepareLocalCopyForOpenOrShare(item) { localCopy ->
+                                    openFileItem(localCopy)
+                                }
+                            },
+                            onDownloadCloudFile = { item ->
+                                viewModel.cloudController.downloadCloudFile(item)
+                            },
+                            onShareCloudFile = { item ->
+                                viewModel.cloudController.prepareLocalCopyForOpenOrShare(item) { localCopy ->
+                                    when (val res = com.example.util.ShareHelper.shareFiles(context, listOf(localCopy))) {
+                                        is com.example.util.ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                                        is com.example.util.ShareActionResult.Launched -> Unit
+                                    }
+                                }
+                            },
+                            onUploadSelectedUri = { accountId, uri, folderId ->
+                                viewModel.cloudController.uploadUriToCloud(accountId, uri, folderId)
+                            },
+                            onCreateCloudFolder = { name ->
+                                viewModel.cloudController.createFolder(name)
+                            },
+                            onRenameCloudItem = { item, newName ->
+                                viewModel.cloudController.renameItem(item, newName)
+                            },
+                            onMoveCloudItem = { item, targetFolder ->
+                                viewModel.cloudController.moveItem(item, targetFolder)
+                            },
+                            onCopyCloudItem = { item, targetFolder ->
+                                viewModel.cloudController.copyItem(item, targetFolder)
+                            },
+                            onDeleteCloudItem = { item ->
+                                viewModel.cloudController.deleteItem(item)
+                            },
+                            onListSubfoldersForPicker = { accountId, folderId ->
+                                viewModel.cloudController.listSubfoldersForPicker(accountId, folderId)
+                            },
+                            onCancelTransfer = { workId ->
+                                viewModel.cloudController.cancelTransfer(workId)
+                            },
+                            onDismissTransfer = { workId ->
+                                viewModel.cloudController.dismissCompletedTransfer(workId)
+                            },
+                            onSignInWithGoogle = launchGoogleDriveSignIn,
+                            onCancelGoogleAuth = {
+                                viewModel.cloudController.cancelPendingOAuth()
+                            },
+                            onClearAuthError = {
+                                viewModel.cloudController.clearAuthFeedback()
+                            },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
                         )
                     }
                     else -> {
@@ -1714,8 +1937,22 @@ fun MainAppContent(
                             dashboardStats = dashboardStats,
                             onRescan = { viewModel.manualRescan() },
                             onStorageClick = { dev ->
-                                viewModel.setSource(dev.source)
-                                viewModel.selectTab(1)
+                                when (dev.source) {
+                                    StorageSource.ADD_STORAGE -> activeToolId = "quick_cloud_storage"
+                                    StorageSource.GOOGLE_DRIVE -> {
+                                        val match = cloudAccounts.firstOrNull {
+                                            it.provider == com.example.data.cloud.CloudProvider.GOOGLE_DRIVE
+                                        }
+                                        if (match != null) {
+                                            viewModel.cloudController.openAccountFolder(match)
+                                        }
+                                        activeToolId = "quick_cloud_storage"
+                                    }
+                                    else -> {
+                                        viewModel.setSource(dev.source)
+                                        viewModel.selectTab(1)
+                                    }
+                                }
                             },
                             onQuickAccessClick = { toolId ->
                                 activeToolId = toolId
@@ -1891,7 +2128,58 @@ fun MainAppContent(
             onFavoriteToggle = { file -> viewModel.toggleFavorite(file) },
             onMoveToVault = { file -> viewModel.moveToVault(file) },
             onExtract = { file -> viewModel.extractArchive(file) },
+            onUploadToCloud = { file ->
+                when {
+                    cloudAccounts.isEmpty() -> {
+                        viewModel.showSnackbar("Connect a cloud storage account first")
+                        activeToolId = "quick_cloud_storage"
+                    }
+                    cloudAccounts.size == 1 -> {
+                        viewModel.cloudController.uploadLocalFileToCloud(cloudAccounts.first().id, file)
+                    }
+                    else -> {
+                        uploadToCloudFileCandidate = file
+                    }
+                }
+            },
             confirmBeforeDelete = appSettings.confirmBeforeDelete
+        )
+    }
+
+    uploadToCloudFileCandidate?.let { uploadFile ->
+        AlertDialog(
+            onDismissRequest = { uploadToCloudFileCandidate = null },
+            title = { Text("Upload \"${uploadFile.name}\" to...", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    cloudAccounts.forEach { acc ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.cloudController.uploadLocalFileToCloud(acc.id, uploadFile)
+                                    uploadToCloudFileCandidate = null
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "${acc.storageName} (${acc.emailOrUsername.ifBlank { acc.provider.displayName }})",
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { uploadToCloudFileCandidate = null }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 

@@ -147,7 +147,7 @@ fun SearchPage(
                 SimpleSearchFilter.PICTURES -> item.category == FileCategory.IMAGES && !item.isDirectory
                 SimpleSearchFilter.VIDEOS -> item.category == FileCategory.VIDEOS && !item.isDirectory
                 SimpleSearchFilter.DOCUMENTS -> (item.category == FileCategory.DOCUMENTS || item.category == FileCategory.PDF) && !item.isDirectory
-                SimpleSearchFilter.CLOUD -> item.source == StorageSource.GOOGLE_DRIVE || item.source == StorageSource.ONEDRIVE
+                SimpleSearchFilter.CLOUD -> item.source == StorageSource.GOOGLE_DRIVE
             }
 
             matchesQuery && matchesFilter
@@ -181,7 +181,7 @@ fun SearchPage(
             SimpleSearchFilter.PICTURES to queryFiltered.count { it.first.category == FileCategory.IMAGES && !it.first.isDirectory },
             SimpleSearchFilter.VIDEOS to queryFiltered.count { it.first.category == FileCategory.VIDEOS && !it.first.isDirectory },
             SimpleSearchFilter.DOCUMENTS to queryFiltered.count { (it.first.category == FileCategory.DOCUMENTS || it.first.category == FileCategory.PDF) && !it.first.isDirectory },
-            SimpleSearchFilter.CLOUD to queryFiltered.count { it.first.source == StorageSource.GOOGLE_DRIVE || it.first.source == StorageSource.ONEDRIVE }
+            SimpleSearchFilter.CLOUD to queryFiltered.count { it.first.source == StorageSource.GOOGLE_DRIVE }
         )
     }
 
@@ -570,7 +570,6 @@ private fun SearchPageItemRow(
                     val sourceName = when (item.source) {
                         StorageSource.LOCAL -> "Local"
                         StorageSource.GOOGLE_DRIVE -> "Drive"
-                        StorageSource.ONEDRIVE -> "OneDrive"
                         else -> account?.provider ?: item.source.displayName
                     }
                     GlassmorphicBadge(text = sourceName, badgeColor = providerColor)

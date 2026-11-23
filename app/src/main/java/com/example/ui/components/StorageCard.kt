@@ -67,7 +67,6 @@ fun StorageCard(
         StorageSource.SD_CARD -> Triple(Icons.Default.SdCard, Color(0xFF10B981), Color.White)
         StorageSource.USB -> Triple(Icons.Default.Usb, Color(0xFFF97316), Color.White)
         StorageSource.GOOGLE_DRIVE -> Triple(Icons.Default.Cloud, Color(0xFF16A34A), Color.White)
-        StorageSource.ONEDRIVE -> Triple(Icons.Default.CloudQueue, Color(0xFF2563EB), Color.White)
         StorageSource.ADD_STORAGE -> Triple(Icons.Default.Add, Color(0xFF6366F1), Color.White)
     }
 
@@ -75,9 +74,8 @@ fun StorageCard(
         StorageSource.LOCAL -> "Internal memory"
         StorageSource.SD_CARD -> "Removable storage"
         StorageSource.USB -> "External drive"
-        StorageSource.GOOGLE_DRIVE -> if (device.isConnected) "Connected" else "Not connected"
-        StorageSource.ONEDRIVE -> "Not connected"
-        StorageSource.ADD_STORAGE -> "Connect another cloud or storage source"
+        StorageSource.GOOGLE_DRIVE -> if (device.isConnected) "Connected" else "Sign in with Gmail"
+        StorageSource.ADD_STORAGE -> "Connect Google Drive"
     }
 
     val animatedRatio by animateFloatAsState(
@@ -153,7 +151,7 @@ fun StorageCard(
             Spacer(modifier = Modifier.height(10.dp))
 
             if (device.isConnected && device.totalBytes > 0) {
-                if (device.source == StorageSource.GOOGLE_DRIVE) {
+                if (device.source == StorageSource.GOOGLE_DRIVE && device.volumeLabel.isNotBlank()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Default.Person,
@@ -163,7 +161,7 @@ fun StorageCard(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "jane.doe@gmail.com",
+                            text = device.volumeLabel,
                             fontSize = 10.sp,
                             color = Color(0xFF0284C7)
                         )
@@ -200,9 +198,11 @@ fun StorageCard(
                 )
             } else {
                 Text(
-                    text = if (device.source == StorageSource.USB) "Connect a compatible drive"
-                    else if (device.source == StorageSource.ONEDRIVE) "Connect your account"
-                    else "Connect another cloud or storage source",
+                    text = when (device.source) {
+                        StorageSource.USB -> "Connect a compatible drive"
+                        StorageSource.GOOGLE_DRIVE -> "Sign in with Gmail"
+                        else -> "Connect Google Drive"
+                    },
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

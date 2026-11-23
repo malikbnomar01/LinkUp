@@ -132,6 +132,25 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     val currentUser = authManager.currentUser
     val isIntroCompleted = authManager.isIntroCompleted
 
+    val cloudController = com.example.data.cloud.CloudController(
+        context = application,
+        scope = viewModelScope,
+        repository = com.example.data.cloud.CloudStorageLocator.getRepository(application),
+        indexedFileDao = indexedFileDao,
+        fileRepository = repository,
+        wifiOnlyProvider = { appSettings.value.wifiOnlyTransfers },
+        onNotifyMessage = { msg -> showSnackbar(msg) },
+        onLocalFileAdded = {
+            loadDirectory(_currentPath.value)
+            refreshRecentFiles()
+        }
+    )
+    val cloudAccounts: StateFlow<List<com.example.data.cloud.CloudAccount>> = cloudController.accounts
+    val cloudBrowserState: StateFlow<com.example.data.cloud.CloudBrowserUiState> = cloudController.browserState
+    val cloudTransfers: StateFlow<List<com.example.data.cloud.CloudTransferTask>> = cloudController.activeTransfers
+    val isConnectingCloudAuth: StateFlow<Boolean> = cloudController.isConnectingAuth
+    val cloudAuthError: StateFlow<String?> = cloudController.authErrorMessage
+
     // 0: Explore, 1: Files, 2: Home, 3: Tools, 4: Settings
     private val _selectedTab = MutableStateFlow(2)
     val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
@@ -280,9 +299,14 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
-    // External Storage accounts (populated when user adds a real local/USB mount path)
-    private val _externalAccounts = MutableStateFlow<List<ExternalStorageAccount>>(emptyList())
-    val externalAccounts: StateFlow<List<ExternalStorageAccount>> = _externalAccounts.asStateFlow()
+    // External Storage & Cloud accounts (combines connected Cloud Storage accounts and local mounted volumes)
+    private val _manualExternalAccounts = MutableStateFlow<List<ExternalStorageAccount>>(emptyList())
+    val externalAccounts: StateFlow<List<ExternalStorageAccount>> = combine(
+        cloudController.accounts,
+        _manualExternalAccounts
+    ) { _, manual ->
+        cloudController.toExternalStorageSummaries() + manual
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, cloudController.toExternalStorageSummaries())
 
     // Persistent Trash items backed by Room database and .linkup_trash staging
     val trashItems: StateFlow<List<TrashItem>> = trashRepository.observeTrashItems()
@@ -666,17 +690,12 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             StorageSource.GOOGLE_DRIVE -> {
-                val gd = _externalAccounts.value.firstOrNull { it.provider.contains("Google", ignoreCase = true) }
+                val gd = externalAccounts.value.firstOrNull { it.provider.contains("Google", ignoreCase = true) }
                 _currentPath.value = "/Google Drive"
                 _filesInCurrentDir.value = gd?.files ?: emptyList()
             }
-            StorageSource.ONEDRIVE -> {
-                val od = _externalAccounts.value.firstOrNull { it.provider.contains("OneDrive", ignoreCase = true) }
-                _currentPath.value = "/OneDrive"
-                _filesInCurrentDir.value = od?.files ?: emptyList()
-            }
             StorageSource.ADD_STORAGE -> {
-                showSnackbar("Open Add Storage to connect an external volume")
+                showSnackbar("Open Cloud Storage in Quick Access to connect Google Drive")
             }
         }
     }
@@ -2104,13 +2123,10 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             id = newId,
             name = sanitizedName,
             provider = provider,
-            accountEmailOrHost = emailOrHost.ifBlank { "remote.connection@linkup.io" },
+            accountEmailOrHost = emailOrHost.ifBlank { "local.mount" },
             totalBytes = when (provider) {
-                "Dropbox" -> 20L * 1024 * 1024 * 1024
-                "Nextcloud" -> 500L * 1024 * 1024 * 1024
                 "USB OTG" -> 64L * 1024 * 1024 * 1024
-                "Network SMB" -> 1000L * 1024 * 1024 * 1024
-                else -> 15L * 1024 * 1024 * 1024
+                else -> 0L
             },
             usedBytes = scannedFiles.sumOf { it.sizeBytes },
             isConnected = true,
@@ -2118,21 +2134,29 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             files = scannedFiles,
             mountedPath = mountPath.trim()
         )
-        _externalAccounts.value = _externalAccounts.value + newAccount
+        _manualExternalAccounts.value = _manualExternalAccounts.value + newAccount
         showSnackbar("Connected $sanitizedName ($provider)")
     }
 
     fun removeExternalStorage(id: String) {
-        val account = _externalAccounts.value.find { it.id == id }
-        _externalAccounts.value = _externalAccounts.value.filterNot { it.id == id }
+        if (cloudController.accounts.value.any { it.id == id }) {
+            cloudController.disconnectAccount(id)
+            return
+        }
+        val account = _manualExternalAccounts.value.find { it.id == id }
+        _manualExternalAccounts.value = _manualExternalAccounts.value.filterNot { it.id == id }
         showSnackbar("Disconnected ${account?.name ?: "storage"}")
     }
 
     fun syncExternalStorage(id: String) {
-        _externalAccounts.value = _externalAccounts.value.map { acc ->
+        if (cloudController.accounts.value.any { it.id == id }) {
+            cloudController.refreshAccountConnection(id)
+            return
+        }
+        _manualExternalAccounts.value = _manualExternalAccounts.value.map { acc ->
             if (acc.id == id) acc.copy(lastSyncTime = "Just now") else acc
         }
-        showSnackbar("Synced ${_externalAccounts.value.find { it.id == id }?.name}")
+        showSnackbar("Synced ${_manualExternalAccounts.value.find { it.id == id }?.name}")
     }
 
     fun uploadFileToExternalStorage(accountId: String, file: FileItem) {
@@ -2140,12 +2164,16 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             showSnackbar("Wi-Fi Only Transfers is enabled. Connect to Wi-Fi or adjust Data & Storage settings.")
             return
         }
-        val accName = _externalAccounts.value.find { it.id == accountId }?.name ?: "Cloud"
+        if (cloudController.accounts.value.any { it.id == accountId }) {
+            cloudController.uploadLocalFileToCloud(accountId, file)
+            return
+        }
+        val accName = _manualExternalAccounts.value.find { it.id == accountId }?.name ?: "Storage"
         val cloudItem = file.copy(
-            id = "cloud_${System.currentTimeMillis()}",
+            id = "mount_${System.currentTimeMillis()}",
             path = "/$accName/${file.name}"
         )
-        _externalAccounts.value = _externalAccounts.value.map { acc ->
+        _manualExternalAccounts.value = _manualExternalAccounts.value.map { acc ->
             if (acc.id == accountId) {
                 acc.copy(
                     files = listOf(cloudItem) + acc.files,
@@ -2159,7 +2187,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun deleteFileFromExternalStorage(accountId: String, file: FileItem) {
-        _externalAccounts.value = _externalAccounts.value.map { acc ->
+        _manualExternalAccounts.value = _manualExternalAccounts.value.map { acc ->
             if (acc.id == accountId) {
                 acc.copy(
                     files = acc.files.filterNot { it.id == file.id },
@@ -2167,7 +2195,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 )
             } else acc
         }
-        showSnackbar("Deleted ${file.name} from cloud")
+        showSnackbar("Removed ${file.name} from mount list")
     }
 
     // Persistent Trash operations (restore, missing-location recovery, batch, permanent delete, empty)

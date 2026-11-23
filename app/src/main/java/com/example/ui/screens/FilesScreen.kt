@@ -643,7 +643,6 @@ private fun StorageSourceSelector(
         StorageSource.LOCAL,
         StorageSource.SD_CARD,
         StorageSource.GOOGLE_DRIVE,
-        StorageSource.ONEDRIVE,
         StorageSource.USB
     )
 
