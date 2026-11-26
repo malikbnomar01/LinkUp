@@ -93,6 +93,7 @@ class VideoLibraryStore(
         val result = combined.values
             .filter { entry ->
                 !entry.path.contains(".linkup_trash", ignoreCase = true) &&
+                    !entry.path.contains(".linkup_hidden", ignoreCase = true) &&
                     isAccessibleEntry(entry)
             }
             .map { entry ->

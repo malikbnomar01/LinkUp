@@ -165,4 +165,33 @@
     <string name="cloud_unable_to_connect">Unable to connect to Google Drive. Check your internet connection and try again.</string>
     <string name="cloud_disconnect_confirm_title">Disconnect Google Drive?</string>
     <string name="cloud_disconnect_confirm_message">Disconnecting removes your LinkUp session tokens from this device. Files stored in your Google Drive will not be deleted.</string>
+
+    <!-- Android Launcher Home Screen Shortcuts -->
+    <string name="settings_row_home_shortcuts">Home Screen Shortcuts</string>
+    <string name="settings_row_home_shortcuts_desc">Add Music, Videos, Images, Documents, Downloads, Favorites &amp; Cloud Storage icons to Android Home</string>
+    <string name="subpage_home_shortcuts_title">Home Screen Shortcuts</string>
+    <string name="shortcut_music_short">Music</string>
+    <string name="shortcut_music_long">Open LinkUp Music</string>
+    <string name="shortcut_videos_short">Videos</string>
+    <string name="shortcut_videos_long">Open LinkUp Videos</string>
+    <string name="shortcut_images_short">Images</string>
+    <string name="shortcut_images_long">Open LinkUp Images</string>
+    <string name="shortcut_documents_short">Documents</string>
+    <string name="shortcut_documents_long">Open LinkUp Documents</string>
+    <string name="shortcut_downloads_short">Downloads</string>
+    <string name="shortcut_downloads_long">Open LinkUp Downloads</string>
+    <string name="shortcut_favorites_short">Favorites</string>
+    <string name="shortcut_favorites_long">Open LinkUp Favorites</string>
+    <string name="shortcut_cloud_storage_short">Cloud Storage</string>
+    <string name="shortcut_cloud_storage_long">Open LinkUp Cloud Storage</string>
+
+    <!-- LinkUp 4x3 Time, Date & Wisdom Widget -->
+    <string name="linkup_home_widget_name">LinkUp Clock &amp; Wisdom</string>
+    <string name="linkup_home_widget_description">Live animated digital clock, local date, and 8-hour wisdom quote with one-tap access to LinkUp Home.</string>
+    <string name="linkup_home_widget_badge">LINKUP</string>
+    <string name="linkup_home_widget_tap_hint">Tap to open</string>
+    <string name="linkup_home_widget_tap_desc">Open LinkUp Home screen</string>
+    <string name="linkup_home_widget_sparkle_desc">Wisdom quote sparkle</string>
+    <string name="linkup_home_widget_default_date">Wednesday, November 25, 2026</string>
+    <string name="linkup_home_widget_default_wisdom">Every new day is a new opportunity.</string>
 </resources>

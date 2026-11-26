@@ -39,7 +39,10 @@ data class AppSettings(
     // Privacy & Security
     val privateVaultEnabled: Boolean = true,
     val biometricsEnabled: Boolean = false,
+    val fingerprintEnabled: Boolean = false,
+    val faceEnabled: Boolean = false,
     val appLockEnabled: Boolean = false,
+    val appLockAuthMethod: AppLockAuthMethod = AppLockAuthMethod.PIN,
     val autoLockTimeoutMs: Long = 60_000L,
     val stealthPrivacyMode: Boolean = false,
     val incognitoBrowsing: Boolean = false,

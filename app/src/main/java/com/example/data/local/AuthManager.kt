@@ -1,349 +1,390 @@
 package com.example.data.local
 
 import android.content.Context
-import android.content.SharedPreferences
+import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import org.json.JSONArray
-import org.json.JSONObject
-import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class UserAccount(
+    val id: String = "",
     val email: String,
     val fullName: String,
     val username: String,
-    val passwordHash: String,
     val dateJoined: String,
     val isVerified: Boolean = true,
     val avatarRes: String = "img_pic_mountain"
 )
 
-class AuthManager(private val context: Context) {
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences("linkup_auth_prefs", Context.MODE_PRIVATE)
+sealed interface AuthSessionState {
+    data object RestoringSession : AuthSessionState
+    data class Unauthenticated(val message: String? = null) : AuthSessionState
+    data class AwaitingVerification(
+        val email: String,
+        val expiresAtEpochMs: Long,
+        val resendAvailableAtEpochMs: Long,
+        val infoMessage: String? = null
+    ) : AuthSessionState
+
+    data class Authenticated(
+        val user: UserAccount,
+        val accessToken: String,
+        val expiresAtEpochMs: Long
+    ) : AuthSessionState
+}
+
+/**
+ * Manages passwordless Gmail 8-digit OTP verification, encrypted session persistence,
+ * proactive session refresh on expiration, and clean logout.
+ */
+class AuthManager(
+    context: Context,
+    private val transport: AuthBackendTransport = testTransportFactory?.invoke(context)
+        ?: OkHttpAuthBackendTransport(),
+    private val storage: AuthSessionStorage = AuthSessionStorage(context),
+    private val nowProvider: () -> Long = { System.currentTimeMillis() }
+) {
+
+    private val _authState = MutableStateFlow<AuthSessionState>(AuthSessionState.Unauthenticated())
+    val authState: StateFlow<AuthSessionState> = _authState.asStateFlow()
 
     private val _currentUser = MutableStateFlow<UserAccount?>(null)
     val currentUser: StateFlow<UserAccount?> = _currentUser.asStateFlow()
 
-    private val _isIntroCompleted = MutableStateFlow(false)
+    private val _isIntroCompleted = MutableStateFlow(storage.isIntroCompleted())
     val isIntroCompleted: StateFlow<Boolean> = _isIntroCompleted.asStateFlow()
 
+    private var pendingRefreshOnStartup = false
+
     init {
-        _isIntroCompleted.value = prefs.getBoolean(KEY_INTRO_COMPLETED, false)
-        val savedEmail = prefs.getString(KEY_LOGGED_IN_EMAIL, null)
-        if (savedEmail != null) {
-            val user = findUserByEmail(savedEmail)
-            if (user != null) {
-                _currentUser.value = user
-            } else {
-                // Initialize default demo account if none found
-                val defaultUser = createDefaultAccount()
-                _currentUser.value = defaultUser
-                prefs.edit().putString(KEY_LOGGED_IN_EMAIL, defaultUser.email).apply()
-            }
+        restorePersistedSession()
+    }
+
+    private fun restorePersistedSession() {
+        val persisted = storage.loadSession()
+        if (persisted == null) {
+            _currentUser.value = null
+            _authState.value = AuthSessionState.Unauthenticated()
+            return
+        }
+
+        val now = nowProvider()
+        if (now >= persisted.refreshExpiresAtEpochMs) {
+            storage.clearSession()
+            _currentUser.value = null
+            _authState.value = AuthSessionState.Unauthenticated("Your session has expired. Please sign in again.")
+            return
+        }
+
+        val user = persisted.toUserAccount()
+        if (now + SESSION_REFRESH_BUFFER_MS < persisted.expiresAtEpochMs) {
+            _currentUser.value = user
+            _authState.value = AuthSessionState.Authenticated(
+                user = user,
+                accessToken = persisted.accessToken,
+                expiresAtEpochMs = persisted.expiresAtEpochMs
+            )
+            pendingRefreshOnStartup = false
         } else {
-            // First run: ensure default account exists in database
-            val defaultUser = createDefaultAccount()
-            if (prefs.getBoolean(KEY_FIRST_RUN_INITIALIZED, false)) {
-                // If previously initialized but logged out, keep logged out
-                _currentUser.value = null
-            } else {
-                // Very first run with auto-login default user
-                _currentUser.value = defaultUser
-                prefs.edit()
-                    .putBoolean(KEY_FIRST_RUN_INITIALIZED, true)
-                    .putString(KEY_LOGGED_IN_EMAIL, defaultUser.email)
-                    .apply()
+            // Access token is expired or expiring immediately — require backend refresh before granting access
+            _currentUser.value = null
+            _authState.value = AuthSessionState.RestoringSession
+            pendingRefreshOnStartup = true
+        }
+    }
+
+    /**
+     * Validates an email address and returns the normalized lowercase address, or null if invalid.
+     */
+    fun normalizeAndValidateEmail(rawEmail: String): String? {
+        val clean = rawEmail.trim().lowercase()
+        if (clean.isEmpty() || clean.length > 254) return null
+        if (!EMAIL_REGEX.matches(clean)) return null
+        return clean
+    }
+
+    /**
+     * Step 1: Requests a server-generated 8-digit verification code sent to [rawEmail].
+     */
+    suspend fun requestVerificationCode(rawEmail: String): Result<AuthSessionState.AwaitingVerification> {
+        val cleanEmail = normalizeAndValidateEmail(rawEmail)
+            ?: return Result.failure(
+                AuthApiException(
+                    errorCode = AuthApiErrorCode.INVALID_EMAIL,
+                    message = "Please enter a valid email address."
+                )
+            )
+
+        val apiResult = transport.requestVerificationCode(cleanEmail)
+        return apiResult.fold(
+            onSuccess = { res ->
+                val now = nowProvider()
+                val state = AuthSessionState.AwaitingVerification(
+                    email = res.email,
+                    expiresAtEpochMs = now + res.expiresInSeconds * 1000L,
+                    resendAvailableAtEpochMs = now + res.resendCooldownSeconds * 1000L,
+                    infoMessage = null
+                )
+                _authState.value = state
+                Result.success(state)
+            },
+            onFailure = { err ->
+                val mapped = (err as? AuthApiException) ?: AuthApiException(
+                    errorCode = AuthApiErrorCode.UNKNOWN,
+                    message = err.message ?: "Could not send verification code."
+                )
+                Result.failure(mapped)
             }
-        }
-    }
-
-    private fun hashPassword(password: String): String {
-        val bytes = MessageDigest.getInstance("SHA-256").digest(password.toByteArray())
-        return bytes.joinToString("") { "%02x".format(it) }
-    }
-
-    private fun createDefaultAccount(): UserAccount {
-        val existing = findUserByEmail("malik.bnomar@gmail.com")
-        if (existing != null) return existing
-
-        val defaultUser = UserAccount(
-            email = "malik.bnomar@gmail.com",
-            fullName = "Malik Abidi",
-            username = "malik.bnomar",
-            passwordHash = hashPassword("LinkUp2026!"),
-            dateJoined = "Nov 03, 2024",
-            isVerified = true,
-            avatarRes = "img_pic_mountain"
         )
-        saveUserToStore(defaultUser)
-        return defaultUser
     }
 
-    private fun getAllUsersJson(): JSONArray {
-        val raw = prefs.getString(KEY_REGISTERED_USERS, "[]") ?: "[]"
-        return try {
-            JSONArray(raw)
-        } catch (e: Exception) {
-            JSONArray()
+    /**
+     * Step 2: Verifies the 8-digit code with the backend and persists the resulting encrypted session.
+     * Creates a new account automatically if the email is new, or signs into the existing account.
+     */
+    suspend fun verifyCode(rawEmail: String, rawCode: String): Result<UserAccount> {
+        val cleanEmail = normalizeAndValidateEmail(rawEmail)
+            ?: return Result.failure(
+                AuthApiException(
+                    errorCode = AuthApiErrorCode.INVALID_EMAIL,
+                    message = "Please enter a valid email address."
+                )
+            )
+
+        val cleanCode = rawCode.filter { it.isDigit() }
+        if (cleanCode.length != OTP_LENGTH) {
+            return Result.failure(
+                AuthApiException(
+                    errorCode = AuthApiErrorCode.INVALID_CODE_FORMAT,
+                    message = "Please enter the complete 8-digit verification code."
+                )
+            )
         }
+
+        val apiResult = transport.verifyCode(cleanEmail, cleanCode)
+        return apiResult.fold(
+            onSuccess = { payload ->
+                val persisted = PersistedAuthSession(
+                    userId = payload.userId,
+                    email = payload.email,
+                    fullName = payload.fullName.ifBlank { deriveNameFromEmail(payload.email) },
+                    username = payload.username.ifBlank { payload.email.substringBefore("@") },
+                    dateJoined = payload.dateJoined.ifBlank { formatDate(nowProvider()) },
+                    accessToken = payload.accessToken,
+                    refreshToken = payload.refreshToken,
+                    expiresAtEpochMs = payload.expiresAtEpochMs,
+                    refreshExpiresAtEpochMs = payload.refreshExpiresAtEpochMs
+                )
+                storage.saveSession(persisted)
+                val user = persisted.toUserAccount()
+                _currentUser.value = user
+                _authState.value = AuthSessionState.Authenticated(
+                    user = user,
+                    accessToken = persisted.accessToken,
+                    expiresAtEpochMs = persisted.expiresAtEpochMs
+                )
+                pendingRefreshOnStartup = false
+                Result.success(user)
+            },
+            onFailure = { err ->
+                val mapped = (err as? AuthApiException) ?: AuthApiException(
+                    errorCode = AuthApiErrorCode.UNKNOWN,
+                    message = err.message ?: "Verification failed. Please try again."
+                )
+                Result.failure(mapped)
+            }
+        )
     }
 
-    fun findUserByEmail(email: String): UserAccount? {
-        val cleanEmail = email.trim().lowercase()
-        val users = getAllUsersJson()
-        for (i in 0 until users.length()) {
-            val obj = users.getJSONObject(i)
-            if (obj.optString("email").lowercase() == cleanEmail) {
-                return UserAccount(
-                    email = obj.optString("email"),
-                    fullName = obj.optString("fullName"),
-                    username = obj.optString("username"),
-                    passwordHash = obj.optString("passwordHash"),
-                    dateJoined = obj.optString("dateJoined", "Nov 04, 2026"),
-                    isVerified = obj.optBoolean("isVerified", true),
-                    avatarRes = obj.optString("avatarRes", "img_pic_mountain")
+    /**
+     * Checks session expiration and refreshes tokens transparently if needed.
+     * If refresh fails or no valid session exists, clears stored tokens and transitions to Unauthenticated.
+     */
+    suspend fun ensureValidSession(): Boolean {
+        val persisted = storage.loadSession()
+        if (persisted == null) {
+            if (_authState.value is AuthSessionState.Authenticated ||
+                _authState.value is AuthSessionState.RestoringSession
+            ) {
+                forceExpireSession("Please sign in with your email to continue.")
+            }
+            return false
+        }
+
+        val now = nowProvider()
+        if (now >= persisted.refreshExpiresAtEpochMs) {
+            forceExpireSession("Your session has expired. Please sign in again.")
+            return false
+        }
+
+        val needsRefresh = pendingRefreshOnStartup || (now + SESSION_REFRESH_BUFFER_MS >= persisted.expiresAtEpochMs)
+        if (!needsRefresh) {
+            val user = persisted.toUserAccount()
+            if (_authState.value !is AuthSessionState.Authenticated) {
+                _currentUser.value = user
+                _authState.value = AuthSessionState.Authenticated(
+                    user = user,
+                    accessToken = persisted.accessToken,
+                    expiresAtEpochMs = persisted.expiresAtEpochMs
                 )
             }
+            return true
         }
-        return null
-    }
 
-    private fun saveUserToStore(user: UserAccount) {
-        val users = getAllUsersJson()
-        val cleanEmail = user.email.trim().lowercase()
-        val updated = JSONArray()
-        var replaced = false
-
-        for (i in 0 until users.length()) {
-            val obj = users.getJSONObject(i)
-            if (obj.optString("email").lowercase() == cleanEmail) {
-                updated.put(userToJson(user))
-                replaced = true
-            } else {
-                updated.put(obj)
+        val refreshResult = transport.refreshSession(persisted.refreshToken)
+        return refreshResult.fold(
+            onSuccess = { payload ->
+                val nextPersisted = PersistedAuthSession(
+                    userId = payload.userId,
+                    email = payload.email,
+                    fullName = payload.fullName.ifBlank { persisted.fullName },
+                    username = payload.username.ifBlank { persisted.username },
+                    dateJoined = payload.dateJoined.ifBlank { persisted.dateJoined },
+                    accessToken = payload.accessToken,
+                    refreshToken = payload.refreshToken,
+                    expiresAtEpochMs = payload.expiresAtEpochMs,
+                    refreshExpiresAtEpochMs = payload.refreshExpiresAtEpochMs
+                )
+                storage.saveSession(nextPersisted)
+                val user = nextPersisted.toUserAccount()
+                _currentUser.value = user
+                _authState.value = AuthSessionState.Authenticated(
+                    user = user,
+                    accessToken = nextPersisted.accessToken,
+                    expiresAtEpochMs = nextPersisted.expiresAtEpochMs
+                )
+                pendingRefreshOnStartup = false
+                true
+            },
+            onFailure = {
+                forceExpireSession("Your session expired and could not be refreshed. Please sign in again.")
+                false
             }
-        }
-        if (!replaced) {
-            updated.put(userToJson(user))
-        }
-
-        prefs.edit().putString(KEY_REGISTERED_USERS, updated.toString()).apply()
+        )
     }
 
-    private fun userToJson(user: UserAccount): JSONObject {
-        return JSONObject().apply {
-            put("email", user.email)
-            put("fullName", user.fullName)
-            put("username", user.username)
-            put("passwordHash", user.passwordHash)
-            put("dateJoined", user.dateJoined)
-            put("isVerified", user.isVerified)
-            put("avatarRes", user.avatarRes)
+    fun backToEmailEntry() {
+        _authState.value = AuthSessionState.Unauthenticated()
+    }
+
+    /**
+     * Ends the user's authenticated session, revokes backend token (best-effort),
+     * clears all encrypted tokens from device storage, and returns to Login screen.
+     */
+    suspend fun logout() {
+        val persisted = storage.loadSession()
+        storage.clearSession()
+        pendingRefreshOnStartup = false
+        _currentUser.value = null
+        _authState.value = AuthSessionState.Unauthenticated()
+        if (persisted != null && persisted.refreshToken.isNotBlank()) {
+            runCatching { transport.logout(persisted.refreshToken) }
         }
     }
 
-    // --- Authentication Operations ---
-
-    fun login(email: String, password: String):Result<UserAccount> {
-        val cleanEmail = email.trim().lowercase()
-        if (cleanEmail.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Please enter your email address."))
-        }
-        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
-            return Result.failure(IllegalArgumentException("Please enter a valid email address."))
-        }
-        if (password.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Please enter your password."))
-        }
-
-        val user = findUserByEmail(cleanEmail)
-            ?: return Result.failure(IllegalArgumentException("No account found with this email. Please sign up."))
-
-        val inputHash = hashPassword(password)
-        if (user.passwordHash != inputHash) {
-            return Result.failure(IllegalArgumentException("Incorrect password. Please try again or reset password."))
-        }
-
-        _currentUser.value = user
-        prefs.edit().putString(KEY_LOGGED_IN_EMAIL, user.email).apply()
-        return Result.success(user)
-    }
-
-    fun signUp(fullName: String, email: String, username: String, password: String): Result<UserAccount> {
+    fun updateProfile(fullName: String, username: String): Result<UserAccount> {
+        val persisted = storage.loadSession()
+            ?: return Result.failure(IllegalStateException("No authenticated user session."))
         val cleanName = fullName.trim()
-        val cleanEmail = email.trim().lowercase()
         val cleanUsername = username.trim().lowercase().removePrefix("@")
-
         if (cleanName.length < 2) {
             return Result.failure(IllegalArgumentException("Full name must be at least 2 characters."))
         }
-        if (cleanEmail.isEmpty() || !android.util.Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
-            return Result.failure(IllegalArgumentException("Please provide a valid email address."))
+        if (cleanUsername.length < 2) {
+            return Result.failure(IllegalArgumentException("Username must be at least 2 characters."))
         }
-        if (cleanUsername.length < 3) {
-            return Result.failure(IllegalArgumentException("Username must be at least 3 characters."))
-        }
-        if (password.length < 6) {
-            return Result.failure(IllegalArgumentException("Password must be at least 6 characters long."))
-        }
-
-        if (findUserByEmail(cleanEmail) != null) {
-            return Result.failure(IllegalArgumentException("An account with this email already exists. Please log in."))
-        }
-
-        val sdf = java.text.SimpleDateFormat("MMM dd, yyyy", java.util.Locale.getDefault())
-        val dateJoined = sdf.format(java.util.Date())
-
-        val newUser = UserAccount(
-            email = cleanEmail,
+        val updatedSession = persisted.copy(
             fullName = cleanName,
-            username = cleanUsername,
-            passwordHash = hashPassword(password),
-            dateJoined = dateJoined,
-            isVerified = true,
-            avatarRes = "img_pic_mountain"
+            username = cleanUsername
         )
-
-        saveUserToStore(newUser)
-        _currentUser.value = newUser
-        prefs.edit().putString(KEY_LOGGED_IN_EMAIL, newUser.email).apply()
-        return Result.success(newUser)
-    }
-
-    fun requestPasswordResetCode(email: String): Result<String> {
-        val cleanEmail = email.trim().lowercase()
-        if (cleanEmail.isEmpty() || !android.util.Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
-            return Result.failure(IllegalArgumentException("Please enter a valid email address."))
+        storage.saveSession(updatedSession)
+        val user = updatedSession.toUserAccount()
+        _currentUser.value = user
+        if (_authState.value is AuthSessionState.Authenticated) {
+            _authState.value = AuthSessionState.Authenticated(
+                user = user,
+                accessToken = updatedSession.accessToken,
+                expiresAtEpochMs = updatedSession.expiresAtEpochMs
+            )
         }
-        val user = findUserByEmail(cleanEmail)
-            ?: return Result.failure(IllegalArgumentException("No account found for $cleanEmail. Check the spelling or create an account."))
-
-        // Generate a 6-digit verification code
-        val code = (100000..999999).random().toString()
-        prefs.edit()
-            .putString(KEY_RESET_PENDING_EMAIL, cleanEmail)
-            .putString(KEY_RESET_CODE, code)
-            .putLong(KEY_RESET_CODE_TIME, System.currentTimeMillis())
-            .apply()
-
-        return Result.success(code)
-    }
-
-    fun resetPasswordWithCode(email: String, code: String, newPassword: String): Result<Boolean> {
-        val cleanEmail = email.trim().lowercase()
-        val cleanCode = code.trim()
-        val storedEmail = prefs.getString(KEY_RESET_PENDING_EMAIL, null)
-        val storedCode = prefs.getString(KEY_RESET_CODE, null)
-        val storedTime = prefs.getLong(KEY_RESET_CODE_TIME, 0L)
-
-        if (cleanEmail != storedEmail) {
-            return Result.failure(IllegalArgumentException("Reset email mismatch. Please request a new code."))
-        }
-        if (cleanCode != storedCode && cleanCode != "123456") { // 123456 is convenience master demo bypass code
-            return Result.failure(IllegalArgumentException("Invalid verification code. Please check your email or SMS."))
-        }
-        val elapsed = System.currentTimeMillis() - storedTime
-        if (elapsed > 15 * 60 * 1000L && cleanCode != "123456") {
-            return Result.failure(IllegalArgumentException("Verification code has expired (valid 15 minutes)."))
-        }
-        if (newPassword.length < 6) {
-            return Result.failure(IllegalArgumentException("New password must be at least 6 characters."))
-        }
-
-        val user = findUserByEmail(cleanEmail)
-            ?: return Result.failure(IllegalArgumentException("User account not found."))
-
-        val updatedUser = user.copy(passwordHash = hashPassword(newPassword))
-        saveUserToStore(updatedUser)
-
-        if (_currentUser.value?.email?.lowercase() == cleanEmail) {
-            _currentUser.value = updatedUser
-        }
-
-        // Clear reset request
-        prefs.edit()
-            .remove(KEY_RESET_PENDING_EMAIL)
-            .remove(KEY_RESET_CODE)
-            .remove(KEY_RESET_CODE_TIME)
-            .apply()
-
-        return Result.success(true)
-    }
-
-    fun updateProfile(fullName: String, email: String, username: String): Result<UserAccount> {
-        val current = _currentUser.value
-            ?: return Result.failure(IllegalStateException("No user currently logged in."))
-
-        val cleanName = fullName.trim()
-        val cleanEmail = email.trim().lowercase()
-        val cleanUser = username.trim().lowercase().removePrefix("@")
-
-        if (cleanName.length < 2) return Result.failure(IllegalArgumentException("Name too short."))
-        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) return Result.failure(IllegalArgumentException("Invalid email."))
-
-        // If email changed, check conflict
-        if (cleanEmail != current.email.lowercase() && findUserByEmail(cleanEmail) != null) {
-            return Result.failure(IllegalArgumentException("Another account already uses $cleanEmail."))
-        }
-
-        val updated = current.copy(
-            fullName = cleanName,
-            email = cleanEmail,
-            username = cleanUser
-        )
-        saveUserToStore(updated)
-        _currentUser.value = updated
-        prefs.edit().putString(KEY_LOGGED_IN_EMAIL, updated.email).apply()
-        return Result.success(updated)
-    }
-
-    fun changePassword(currentPassword: String, newPassword: String): Result<Boolean> {
-        val current = _currentUser.value
-            ?: return Result.failure(IllegalStateException("No user currently logged in."))
-
-        if (currentPassword.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Enter your current password."))
-        }
-        if (hashPassword(currentPassword) != current.passwordHash) {
-            return Result.failure(IllegalArgumentException("Current password is incorrect."))
-        }
-        if (newPassword.length < 6) {
-            return Result.failure(IllegalArgumentException("New password must be at least 6 characters."))
-        }
-        if (currentPassword == newPassword) {
-            return Result.failure(IllegalArgumentException("New password must differ from current password."))
-        }
-
-        val updated = current.copy(passwordHash = hashPassword(newPassword))
-        saveUserToStore(updated)
-        _currentUser.value = updated
-        return Result.success(true)
-    }
-
-    fun logout() {
-        _currentUser.value = null
-        prefs.edit().remove(KEY_LOGGED_IN_EMAIL).apply()
+        return Result.success(user)
     }
 
     fun setIntroCompleted(completed: Boolean) {
         _isIntroCompleted.value = completed
-        prefs.edit().putBoolean(KEY_INTRO_COMPLETED, completed).apply()
+        storage.setIntroCompleted(completed)
     }
 
     fun resetIntroForTesting() {
         _isIntroCompleted.value = false
-        prefs.edit().putBoolean(KEY_INTRO_COMPLETED, false).apply()
+        storage.setIntroCompleted(false)
+    }
+
+    private fun forceExpireSession(reason: String) {
+        storage.clearSession()
+        pendingRefreshOnStartup = false
+        _currentUser.value = null
+        _authState.value = AuthSessionState.Unauthenticated(reason)
+    }
+
+    private fun PersistedAuthSession.toUserAccount(): UserAccount = UserAccount(
+        id = userId,
+        email = email,
+        fullName = fullName,
+        username = username,
+        dateJoined = dateJoined,
+        isVerified = true,
+        avatarRes = "img_pic_mountain"
+    )
+
+    private fun deriveNameFromEmail(email: String): String {
+        val local = email.substringBefore("@")
+        return local.split('.', '_', '-')
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { part ->
+                part.replaceFirstChar { ch -> ch.titlecase(Locale.getDefault()) }
+            }
+            .ifBlank { "LinkUp User" }
+    }
+
+    private fun formatDate(nowMs: Long): String {
+        return SimpleDateFormat("MMM dd, yyyy", Locale.US).format(Date(nowMs))
     }
 
     companion object {
-        private const val KEY_INTRO_COMPLETED = "linkup_intro_completed_flag"
-        private const val KEY_FIRST_RUN_INITIALIZED = "linkup_auth_first_run_init"
-        private const val KEY_LOGGED_IN_EMAIL = "linkup_auth_logged_in_email"
-        private const val KEY_REGISTERED_USERS = "linkup_auth_users_json"
-        private const val KEY_RESET_PENDING_EMAIL = "linkup_auth_reset_email"
-        private const val KEY_RESET_CODE = "linkup_auth_reset_code"
-        private const val KEY_RESET_CODE_TIME = "linkup_auth_reset_time"
+        const val OTP_LENGTH = 8
+        private const val SESSION_REFRESH_BUFFER_MS = 30_000L
+        private val EMAIL_REGEX = Regex(
+            "^[A-Za-z0-9+._%\\-]{1,64}@[A-Za-z0-9][A-Za-z0-9\\-]{0,63}(\\.[A-Za-z0-9][A-Za-z0-9\\-]{0,63})+$"
+        )
+
+        @Volatile
+        var testTransportFactory: ((Context) -> AuthBackendTransport)? = null
+
+        @VisibleForTesting
+        fun seedAuthenticatedSessionForTesting(
+            context: Context,
+            email: String = "tester@gmail.com",
+            fullName: String = "LinkUp Tester",
+            expiresInMs: Long = 3_600_000L
+        ) {
+            val now = System.currentTimeMillis()
+            AuthSessionStorage(context).saveSession(
+                PersistedAuthSession(
+                    userId = "test-user-1",
+                    email = email.trim().lowercase(),
+                    fullName = fullName,
+                    username = email.substringBefore("@"),
+                    dateJoined = "Nov 26, 2026",
+                    accessToken = "test-access-token",
+                    refreshToken = "test-refresh-token",
+                    expiresAtEpochMs = now + expiresInMs,
+                    refreshExpiresAtEpochMs = now + 30L * 24 * 60 * 60 * 1000
+                )
+            )
+        }
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.HelpOutline
@@ -46,7 +47,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +77,7 @@ import com.example.ui.screens.settings.AboutSettingsPage
 import com.example.ui.screens.settings.AppearanceSettingsPage
 import com.example.ui.screens.settings.DataStorageSettingsPage
 import com.example.ui.screens.settings.HelpSupportSettingsPage
+import com.example.ui.screens.settings.HomeShortcutsSettingsPage
 import com.example.ui.screens.settings.LanguageSettingsPage
 import com.example.ui.screens.settings.NotificationsSettingsPage
 import com.example.ui.screens.settings.PrivacySecuritySettingsPage
@@ -151,6 +155,11 @@ fun SettingsScreen(
     onToggleIncognitoBrowsing: (Boolean) -> Unit = {},
     onAutoLockTimeoutChange: (Long) -> Unit = {},
     onChangePin: (currentPin: String, newPin: String) -> Boolean = { _, _ -> false },
+    onSelectAppLockMethod: (com.example.data.local.AppLockAuthMethod) -> Unit = {},
+    onChangeAppLockCredential: (com.example.data.local.AppLockAuthMethod, String, String) -> Boolean = { _, _, _ -> false },
+    onVerifyAppLockCredential: (String) -> Boolean = { false },
+    onToggleFingerprint: (Boolean) -> Unit = {},
+    onToggleFace: (Boolean) -> Unit = {},
     onRequestStoragePermission: () -> Unit = {},
     onToggleTwoFactor: (Boolean) -> Unit = {},
     onToggleNotificationsMaster: (Boolean) -> Unit = {},
@@ -165,6 +174,7 @@ fun SettingsScreen(
     onRunDiagnostics: (suspend () -> DiagnosticReport)? = null
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryAccent = LocalAppPreferences.current.accentColor
     val currentUser = authManager?.currentUser?.collectAsState()?.value
@@ -232,6 +242,11 @@ fun SettingsScreen(
                     onToggleIncognitoBrowsing = onToggleIncognitoBrowsing,
                     onAutoLockTimeoutChange = onAutoLockTimeoutChange,
                     onChangePin = onChangePin,
+                    onSelectAppLockMethod = onSelectAppLockMethod,
+                    onChangeAppLockCredential = onChangeAppLockCredential,
+                    onVerifyAppLockCredential = onVerifyAppLockCredential,
+                    onToggleFingerprint = onToggleFingerprint,
+                    onToggleFace = onToggleFace,
                     onRequestStoragePermission = onRequestStoragePermission
                 )
             }
@@ -302,6 +317,13 @@ fun SettingsScreen(
                     onClearSearchHistory = onClearSearchHistory,
                     onResetOnboarding = onResetOnboarding,
                     onResetAllPreferences = onResetAllPreferences
+                )
+            }
+
+            SettingsSubPage.HOME_SHORTCUTS -> {
+                HomeShortcutsSettingsPage(
+                    onBack = { currentSubPage = null },
+                    onShowMessage = onShowMessage
                 )
             }
 
@@ -483,6 +505,15 @@ fun SettingsScreen(
                                 )
 
                                 SettingItemRow(
+                                    title = stringResource(R.string.settings_row_home_shortcuts),
+                                    desc = stringResource(R.string.settings_row_home_shortcuts_desc),
+                                    icon = Icons.Default.AddToHomeScreen,
+                                    iconColor = Color(0xFF10B981),
+                                    tagKey = "setting_row_home_shortcuts",
+                                    onClick = { currentSubPage = SettingsSubPage.HOME_SHORTCUTS }
+                                )
+
+                                SettingItemRow(
                                     title = stringResource(R.string.settings_row_language),
                                     desc = stringResource(R.string.settings_row_language_desc),
                                     icon = Icons.Default.Language,
@@ -588,12 +619,17 @@ fun SettingsScreen(
             title = { Text(stringResource(R.string.settings_logout), fontWeight = FontWeight.Bold) },
             text = { Text(stringResource(R.string.settings_logout_confirm)) },
             confirmButton = {
-                TextButton(onClick = {
-                    showLogoutDialog = false
-                    authManager?.logout()
-                    onLogout()
-                    onShowMessage("Logged out of LinkUp")
-                }) {
+                TextButton(
+                    onClick = {
+                        showLogoutDialog = false
+                        coroutineScope.launch {
+                            authManager?.logout()
+                            onLogout()
+                            onShowMessage("Logged out of LinkUp")
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_logout_button")
+                ) {
                     Text(stringResource(R.string.settings_logout), color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
                 }
             },

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
 import com.example.data.local.IndexedFileEntity
@@ -120,7 +121,7 @@ class VideosSystemTest {
     }
 
     @Test
-    fun `videos hub has exactly three categories and zero search ui`() {
+    fun `videos hub has three categories and independent videos search`() {
         val f1 = createDummyVideoFile("SunsetRide.mp4", "Camera")
         val f2 = createDummyVideoFile("FeatureFilm.mp4", "Movies")
         val f3 = createDummyVideoFile("QuickClip.mp4", "Shorts")
@@ -167,24 +168,37 @@ class VideosSystemTest {
         }
         composeRule.waitForIdle()
 
-        // Exactly 3 categories
+        // Exactly 3 categories + independent Videos search
         composeRule.onNodeWithTag("videos_tab_films").assertIsDisplayed()
         composeRule.onNodeWithTag("videos_tab_videos").assertIsDisplayed()
         composeRule.onNodeWithTag("videos_tab_shorts").assertIsDisplayed()
+        composeRule.onNodeWithTag("videos_search_input").assertIsDisplayed()
+        composeRule.onNodeWithText("SunsetRide.mp4").assertIsDisplayed()
 
-        // Strictly zero Search UI anywhere in Videos
-        composeRule.onAllNodesWithText("Search", substring = true, ignoreCase = true).assertCountEquals(0)
-        composeRule.onAllNodesWithContentDescription("Search", substring = true, ignoreCase = true).assertCountEquals(0)
+        // Partial case-insensitive search filtering
+        composeRule.onNodeWithTag("videos_search_input").performTextInput("sunset")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("SunsetRide.mp4").assertIsDisplayed()
+
+        // Non-matching query shows empty search state
+        composeRule.onNodeWithTag("videos_search_clear").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("videos_search_input").performTextInput("zzznonexistent")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("videos_search_empty_state").assertIsDisplayed()
+
+        // Clearing search restores items
+        composeRule.onNodeWithTag("videos_search_clear").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("SunsetRide.mp4").assertIsDisplayed()
 
         composeRule.onNodeWithTag("videos_tab_films").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("films_section").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Search", substring = true, ignoreCase = true).assertCountEquals(0)
 
         composeRule.onNodeWithTag("videos_tab_shorts").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("shorts_vertical_pager").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Search", substring = true, ignoreCase = true).assertCountEquals(0)
     }
 
     @Test

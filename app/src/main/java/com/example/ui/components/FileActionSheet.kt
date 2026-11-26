@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,6 +70,8 @@ fun FileActionSheet(
     onFavoriteToggle: (FileItem) -> Unit,
     onMoveToVault: (FileItem) -> Unit,
     onExtract: (FileItem) -> Unit,
+    onCompressToZip: (FileItem) -> Unit = {},
+    onHide: (FileItem) -> Unit = {},
     onCopy: (FileItem) -> Unit = {},
     onCut: (FileItem) -> Unit = {},
     onMoveToTrash: (FileItem) -> Unit = {},
@@ -198,14 +201,28 @@ fun FileActionSheet(
                 )
             }
 
+            SheetActionItem(
+                label = "Compress to ZIP",
+                icon = Icons.Default.FolderZip,
+                iconTint = Color(0xFF10B981),
+                onClick = { onDismiss(); onCompressToZip(fileItem) }
+            )
+
             if (fileItem.extension.lowercase() in listOf("zip", "rar", "7z", "tar", "gz")) {
                 SheetActionItem(
-                    label = "Extract Archive",
+                    label = "Extract ZIP",
                     icon = Icons.Default.FolderZip,
                     iconTint = Color(0xFF00A8FF),
                     onClick = { onDismiss(); onExtract(fileItem) }
                 )
             }
+
+            SheetActionItem(
+                label = "Hide",
+                icon = Icons.Default.VisibilityOff,
+                iconTint = Color(0xFF64748B),
+                onClick = { onDismiss(); onHide(fileItem) }
+            )
 
             SheetActionItem(
                 label = "File Properties",

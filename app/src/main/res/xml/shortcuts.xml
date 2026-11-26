@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_music"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_music"
+        android:shortcutShortLabel="@string/shortcut_music_short"
+        android:shortcutLongLabel="@string/shortcut_music_long">
+        <intent
+            android:action="com.example.action.OPEN_SHORTCUT"
+            android:targetPackage="com.aistudio.linkup.vtxmpq"
+            android:targetClass="com.example.MainActivity"
+            android:data="com.aistudio.linkup.vtxmpq://shortcut/quick_music">
+            <extra
+                android:name="extra_shortcut_route"
+                android:value="quick_music" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_videos"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_videos"
+        android:shortcutShortLabel="@string/shortcut_videos_short"
+        android:shortcutLongLabel="@string/shortcut_videos_long">
+        <intent
+            android:action="com.example.action.OPEN_SHORTCUT"
+            android:targetPackage="com.aistudio.linkup.vtxmpq"
+            android:targetClass="com.example.MainActivity"
+            android:data="com.aistudio.linkup.vtxmpq://shortcut/quick_videos">
+            <extra
+                android:name="extra_shortcut_route"
+                android:value="quick_videos" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_images"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_images"
+        android:shortcutShortLabel="@string/shortcut_images_short"
+        android:shortcutLongLabel="@string/shortcut_images_long">
+        <intent
+            android:action="com.example.action.OPEN_SHORTCUT"
+            android:targetPackage="com.aistudio.linkup.vtxmpq"
+            android:targetClass="com.example.MainActivity"
+            android:data="com.aistudio.linkup.vtxmpq://shortcut/quick_photos">
+            <extra
+                android:name="extra_shortcut_route"
+                android:value="quick_photos" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_documents"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_documents"
+        android:shortcutShortLabel="@string/shortcut_documents_short"
+        android:shortcutLongLabel="@string/shortcut_documents_long">
+        <intent
+            android:action="com.example.action.OPEN_SHORTCUT"
+            android:targetPackage="com.aistudio.linkup.vtxmpq"
+            android:targetClass="com.example.MainActivity"
+            android:data="com.aistudio.linkup.vtxmpq://shortcut/quick_documents">
+            <extra
+                android:name="extra_shortcut_route"
+                android:value="quick_documents" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_downloads"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_downloads"
+        android:shortcutShortLabel="@string/shortcut_downloads_short"
+        android:shortcutLongLabel="@string/shortcut_downloads_long">
+        <intent
+            android:action="com.example.action.OPEN_SHORTCUT"
+            android:targetPackage="com.aistudio.linkup.vtxmpq"
+            android:targetClass="com.example.MainActivity"
+            android:data="com.aistudio.linkup.vtxmpq://shortcut/quick_downloads">
+            <extra
+                android:name="extra_shortcut_route"
+                android:value="quick_downloads" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_favorites"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_favorites"
+        android:shortcutShortLabel="@string/shortcut_favorites_short"
+        android:shortcutLongLabel="@string/shortcut_favorites_long">
+        <intent
+            android:action="com.example.action.OPEN_SHORTCUT"
+            android:targetPackage="com.aistudio.linkup.vtxmpq"
+            android:targetClass="com.example.MainActivity"
+            android:data="com.aistudio.linkup.vtxmpq://shortcut/quick_favorite">
+            <extra
+                android:name="extra_shortcut_route"
+                android:value="quick_favorite" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_cloud_storage"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_cloud_storage"
+        android:shortcutShortLabel="@string/shortcut_cloud_storage_short"
+        android:shortcutLongLabel="@string/shortcut_cloud_storage_long">
+        <intent
+            android:action="com.example.action.OPEN_SHORTCUT"
+            android:targetPackage="com.aistudio.linkup.vtxmpq"
+            android:targetClass="com.example.MainActivity"
+            android:data="com.aistudio.linkup.vtxmpq://shortcut/quick_cloud_storage">
+            <extra
+                android:name="extra_shortcut_route"
+                android:value="quick_cloud_storage" />
+        </intent>
+    </shortcut>
+</shortcuts>

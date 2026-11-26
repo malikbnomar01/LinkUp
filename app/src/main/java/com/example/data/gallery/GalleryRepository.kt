@@ -436,6 +436,9 @@ class GalleryRepository(
         if (path.isBlank()) return false
         val lower = path.lowercase(Locale.ROOT)
         return lower.contains("/.linkup_trash/") ||
+            lower.endsWith("/.linkup_trash") ||
+            lower.contains("/.linkup_hidden/") ||
+            lower.endsWith("/.linkup_hidden") ||
             lower.contains("/secure_vault/") ||
             lower.contains("/.thumbnails/")
     }

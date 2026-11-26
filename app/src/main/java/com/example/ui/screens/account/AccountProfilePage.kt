@@ -61,7 +61,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -109,6 +111,7 @@ fun AccountProfilePage(
     connectedExternalCount: Int = 0
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryColor = LocalAppPreferences.current.accentColor
 
@@ -116,18 +119,13 @@ fun AccountProfilePage(
 
     val user = authManager?.currentUser?.collectAsState()?.value
     var fullName by remember(user) { mutableStateOf(user?.fullName ?: "Guest User") }
-    var email by remember(user) { mutableStateOf(user?.email ?: "Not signed in") }
+    val email = user?.email ?: "Not signed in"
     var username by remember(user) { mutableStateOf(user?.username ?: "guest") }
     val dateJoined = user?.dateJoined ?: "Not registered"
     val userUid = remember(user?.email) {
         user?.email?.let { "LK-${abs(it.hashCode()).toString().take(6)}" } ?: "GUEST"
     }
     var isEditingProfile by remember { mutableStateOf(false) }
-    var showChangePasswordDialog by remember { mutableStateOf(false) }
-    var currentPwInput by remember { mutableStateOf("") }
-    var newPwInput by remember { mutableStateOf("") }
-    var confirmPwInput by remember { mutableStateOf("") }
-    var pwDialogError by remember { mutableStateOf<String?>(null) }
 
     var currentSelectedPlan by remember { mutableStateOf(vaultManager.getSelectedPlanId()) }
     var activeDeviceSlots by remember { mutableStateOf(vaultManager.getDeviceSlotCount()) }
@@ -313,16 +311,16 @@ fun AccountProfilePage(
                                     shape = RoundedCornerShape(8.dp)
                                 )
                                 OutlinedTextField(
-                                    value = email,
-                                    onValueChange = { email = it },
-                                    label = { Text("Email", fontSize = 11.sp) },
+                                    value = username,
+                                    onValueChange = { username = it },
+                                    label = { Text("Username", fontSize = 11.sp) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(8.dp)
                                 )
                                 Button(
                                     onClick = {
-                                        val res = authManager?.updateProfile(fullName, email, username)
+                                        val res = authManager?.updateProfile(fullName, username)
                                         if (res == null || res.isSuccess) {
                                             isEditingProfile = false
                                             onShowMessage("Profile updated successfully")
@@ -882,131 +880,36 @@ fun AccountProfilePage(
                         }
 
                         if (user != null) {
-                            OutlinedButton(
+                            Button(
                                 onClick = {
-                                    currentPwInput = ""
-                                    newPwInput = ""
-                                    confirmPwInput = ""
-                                    pwDialogError = null
-                                    showChangePasswordDialog = true
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Change Account Password", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = onOpenLogin,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(if (user != null) "Switch Account" else "Sign In", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                            if (user != null) {
-                                Button(
-                                    onClick = {
+                                    coroutineScope.launch {
                                         authManager?.logout()
                                         onLogout()
                                         onShowMessage("Logged out successfully.")
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Log Out", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
-                                }
-                            } else {
-                                Button(
-                                    onClick = onOpenSignUp,
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Create Account", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
-                                }
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("account_profile_logout_button")
+                            ) {
+                                Text("Log Out", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Button(
+                                onClick = onOpenLogin,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Sign In", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
             }
         }
-    }
-
-    if (showChangePasswordDialog) {
-        AlertDialog(
-            onDismissRequest = { showChangePasswordDialog = false },
-            title = { Text("Change Password", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = currentPwInput,
-                        onValueChange = { currentPwInput = it },
-                        label = { Text("Current Password") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = newPwInput,
-                        onValueChange = { newPwInput = it },
-                        label = { Text("New Password (min 6 chars)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = confirmPwInput,
-                        onValueChange = { confirmPwInput = it },
-                        label = { Text("Confirm New Password") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (pwDialogError != null) {
-                        Text(
-                            text = pwDialogError ?: "",
-                            color = MaterialTheme.colorScheme.error,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        when {
-                            newPwInput.length < 6 -> pwDialogError = "New password must be at least 6 characters."
-                            newPwInput != confirmPwInput -> pwDialogError = "New passwords do not match."
-                            else -> {
-                                val res = authManager?.changePassword(currentPwInput, newPwInput)
-                                if (res == null || res.isSuccess) {
-                                    showChangePasswordDialog = false
-                                    onShowMessage("Password updated securely")
-                                } else {
-                                    pwDialogError = res.exceptionOrNull()?.message ?: "Could not update password"
-                                }
-                            }
-                        }
-                    }
-                ) {
-                    Text("Save", color = primaryColor, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showChangePasswordDialog = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
     }
 }
 

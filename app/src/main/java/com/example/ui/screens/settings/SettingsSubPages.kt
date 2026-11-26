@@ -29,6 +29,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
@@ -43,6 +45,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +76,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.local.AppLockAuthMethod
 import com.example.data.local.AppSettings
 import com.example.data.local.AuthManager
 import com.example.data.local.DevicePermissionAudit
@@ -92,6 +96,7 @@ enum class SettingsSubPage {
     NOTIFICATIONS,
     APPEARANCE,
     DATA_STORAGE,
+    HOME_SHORTCUTS,
     LANGUAGE,
     HELP_SUPPORT,
     ABOUT
@@ -115,10 +120,7 @@ fun AccountSettingsPage(
 
     var fullName by remember(user) { mutableStateOf(user?.fullName ?: "Guest User") }
     var username by remember(user) { mutableStateOf(user?.username ?: "guest") }
-    var email by remember(user) { mutableStateOf(user?.email ?: "") }
-    var currentPassword by remember { mutableStateOf("") }
-    var newPassword by remember { mutableStateOf("") }
-    var showPassword by remember { mutableStateOf(false) }
+    val email = user?.email ?: ""
 
     val initials = remember(fullName) {
         fullName.trim().split(" ")
@@ -132,7 +134,7 @@ fun AccountSettingsPage(
         title = stringResource(R.string.subpage_account_title),
         icon = Icons.Default.Person,
         iconBg = Color(0xFF0284C7),
-        subtitle = "Personal identity, email and credentials",
+        subtitle = "Personal identity and verified Gmail session",
         onBack = onBack
     ) {
         LazyColumn(
@@ -241,9 +243,9 @@ fun AccountSettingsPage(
 
                         OutlinedTextField(
                             value = email,
-                            onValueChange = { email = it },
-                            label = { Text("Email Address") },
-                            enabled = user != null,
+                            onValueChange = {},
+                            label = { Text("Verified Email Address") },
+                            enabled = false,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("account_input_email"),
@@ -257,7 +259,7 @@ fun AccountSettingsPage(
                                 if (mgr == null || user == null) {
                                     onShowMessage("Please sign in first to update your profile.")
                                 } else {
-                                    val res = mgr.updateProfile(fullName, email, username)
+                                    val res = mgr.updateProfile(fullName, username)
                                     res.onSuccess {
                                         onShowMessage("Profile changes saved successfully")
                                     }.onFailure { err ->
@@ -278,7 +280,7 @@ fun AccountSettingsPage(
                 }
             }
 
-            // Password & Security Card
+            // Verification Security Card
             item {
                 Card(
                     shape = RoundedCornerShape(16.dp),
@@ -294,67 +296,16 @@ fun AccountSettingsPage(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Change Password",
+                            text = "Email Verification Security",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = primaryColor
                         )
-
-                        OutlinedTextField(
-                            value = currentPassword,
-                            onValueChange = { currentPassword = it },
-                            label = { Text("Current Password") },
-                            enabled = user != null,
-                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp)
+                        Text(
+                            text = "Your account uses 8-digit Gmail verification codes with encrypted session tokens.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-
-                        OutlinedTextField(
-                            value = newPassword,
-                            onValueChange = { newPassword = it },
-                            label = { Text("New Password") },
-                            enabled = user != null,
-                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { showPassword = !showPassword }) {
-                                    Icon(
-                                        imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                        contentDescription = "Toggle password visibility"
-                                    )
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        Button(
-                            onClick = {
-                                val mgr = authManager
-                                if (mgr == null || user == null) {
-                                    onShowMessage("Please sign in to change password.")
-                                } else {
-                                    val res = mgr.changePassword(currentPassword, newPassword)
-                                    res.onSuccess {
-                                        currentPassword = ""
-                                        newPassword = ""
-                                        onShowMessage("Password updated securely")
-                                    }.onFailure { err ->
-                                        onShowMessage(err.message ?: "Password update failed.")
-                                    }
-                                }
-                            },
-                            enabled = user != null,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = primaryColor)
-                        ) {
-                            Text("Update Password", fontWeight = FontWeight.Bold)
-                        }
-
-                        Spacer(modifier = Modifier.height(4.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -448,12 +399,18 @@ fun PrivacySecuritySettingsPage(
     onToggleIncognitoBrowsing: (Boolean) -> Unit = {},
     onAutoLockTimeoutChange: (Long) -> Unit = {},
     onChangePin: (currentPin: String, newPin: String) -> Boolean = { _, _ -> false },
+    onSelectAppLockMethod: (AppLockAuthMethod) -> Unit = {},
+    onChangeAppLockCredential: (AppLockAuthMethod, String, String) -> Boolean = { _, _, _ -> false },
+    onVerifyAppLockCredential: (String) -> Boolean = { false },
+    onToggleFingerprint: (Boolean) -> Unit = {},
+    onToggleFace: (Boolean) -> Unit = {},
     onRequestStoragePermission: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryColor = LocalAppPreferences.current.accentColor
     val audit = permissionAudit ?: remember(context) { SettingsRepository(context).auditDevicePermissions() }
+    val bioCapabilities = remember(context) { BiometricAuthHelper.getHardwareCapabilities(context) }
 
     var showPinChangeDialog by remember { mutableStateOf(false) }
     var currentPinInput by remember { mutableStateOf("") }
@@ -547,29 +504,98 @@ fun PrivacySecuritySettingsPage(
                             color = primaryColor
                         )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Biometric Authentication", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Use Fingerprint or Biometrics to unlock vault & app", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(
-                                checked = isBiometricsEnabled,
-                                onCheckedChange = { enable ->
-                                    if (enable) {
-                                        when (val check = BiometricAuthHelper.checkAvailability(context)) {
-                                            BiometricCheckResult.Available -> onToggleBiometrics(true)
-                                            is BiometricCheckResult.Unavailable -> onShowMessage(check.reason)
-                                        }
-                                    } else {
-                                        onToggleBiometrics(false)
+                        if (bioCapabilities.hasFingerprintHardware) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Fingerprint, contentDescription = null, tint = primaryColor, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column {
+                                        Text("Fingerprint Authentication", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = if (bioCapabilities.isBiometricEnrolled) "Unlock LinkUp and Vault with Fingerprint"
+                                            else "Enroll a fingerprint in Android Settings",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
-                                },
-                                colors = SwitchDefaults.colors(checkedThumbColor = primaryColor),
-                                modifier = Modifier.testTag("toggle_biometrics_switch")
+                                }
+                                if (bioCapabilities.isBiometricEnrolled) {
+                                    Switch(
+                                        checked = appSettings.fingerprintEnabled,
+                                        onCheckedChange = { enable ->
+                                            if (isAppLockEnabled && !enable && !appSettings.faceEnabled) {
+                                                onShowMessage("Keep Fingerprint or Face ID enabled while App Lock is active.")
+                                            } else {
+                                                onToggleFingerprint(enable)
+                                                onToggleBiometrics(enable || appSettings.faceEnabled)
+                                            }
+                                        },
+                                        colors = SwitchDefaults.colors(checkedThumbColor = primaryColor),
+                                        modifier = Modifier.testTag("toggle_fingerprint_switch")
+                                    )
+                                } else {
+                                    TextButton(onClick = {
+                                        runCatching { context.startActivity(BiometricAuthHelper.createBiometricEnrollIntent()) }
+                                    }) {
+                                        Text("Enroll")
+                                    }
+                                }
+                            }
+                        }
+
+                        if (bioCapabilities.hasFaceHardware) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Face, contentDescription = null, tint = primaryColor, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column {
+                                        Text("Face ID Authentication", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = if (bioCapabilities.isBiometricEnrolled) "Unlock LinkUp and Vault with Face ID"
+                                            else "Enroll face unlock in Android Settings",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (bioCapabilities.isBiometricEnrolled) {
+                                    Switch(
+                                        checked = appSettings.faceEnabled,
+                                        onCheckedChange = { enable ->
+                                            if (isAppLockEnabled && !enable && !appSettings.fingerprintEnabled) {
+                                                onShowMessage("Keep Fingerprint or Face ID enabled while App Lock is active.")
+                                            } else {
+                                                onToggleFace(enable)
+                                                onToggleBiometrics(enable || appSettings.fingerprintEnabled)
+                                            }
+                                        },
+                                        colors = SwitchDefaults.colors(checkedThumbColor = primaryColor),
+                                        modifier = Modifier.testTag("toggle_face_switch")
+                                    )
+                                } else {
+                                    TextButton(onClick = {
+                                        runCatching { context.startActivity(BiometricAuthHelper.createBiometricEnrollIntent()) }
+                                    }) {
+                                        Text("Enroll")
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!bioCapabilities.hasFingerprintHardware && !bioCapabilities.hasFaceHardware) {
+                            Text(
+                                text = "Biometric unlock is unavailable because this device has no fingerprint or face sensor.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("privacy_no_biometrics_notice")
                             )
                         }
 
@@ -580,19 +606,44 @@ fun PrivacySecuritySettingsPage(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("App Lock on Launch", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Require PIN authentication when LinkUp opens or resumes", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = "Require Fingerprint or Face ID when LinkUp opens or resumes",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             Switch(
                                 checked = isAppLockEnabled,
                                 onCheckedChange = { enable ->
-                                    if (enable && !isPinSet) {
-                                        currentPinInput = ""
-                                        newPinInput = ""
-                                        confirmPinInput = ""
-                                        pinDialogError = "Set a Master PIN first to enable App Lock."
-                                        showPinChangeDialog = true
+                                    if (enable) {
+                                        if (!bioCapabilities.canUseAnyBiometric) {
+                                            val msg = if (bioCapabilities.hasAnyHardware) {
+                                                "Enroll Fingerprint or Face ID in Android Settings first."
+                                            } else {
+                                                "Fingerprint or Face ID hardware is required for App Lock."
+                                            }
+                                            onShowMessage(msg)
+                                        } else {
+                                            if (!appSettings.fingerprintEnabled && !appSettings.faceEnabled) {
+                                                if (bioCapabilities.canUseFingerprint) onToggleFingerprint(true)
+                                                if (bioCapabilities.canUseFace) onToggleFace(true)
+                                                onToggleBiometrics(true)
+                                            }
+                                            onToggleAppLock(true)
+                                        }
                                     } else {
-                                        onToggleAppLock(enable)
+                                        BiometricAuthHelper.authenticate(
+                                            context = context,
+                                            title = "Deactivate App Lock",
+                                            subtitle = "Confirm Fingerprint or Face ID to turn off App Lock",
+                                            negativeButtonText = "Cancel",
+                                            onSuccess = {
+                                                onToggleAppLock(false)
+                                                onShowMessage("App Lock deactivated")
+                                            },
+                                            onError = { err -> onShowMessage(err) },
+                                            onCancel = { onShowMessage("Authentication cancelled. App Lock remains active.") }
+                                        )
                                     }
                                 },
                                 colors = SwitchDefaults.colors(checkedThumbColor = primaryColor),
@@ -758,7 +809,7 @@ fun PrivacySecuritySettingsPage(
                             ) {
                                 Icon(Icons.Default.VpnKey, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isPinSet) "Change PIN" else "Set PIN", fontSize = 12.sp)
+                                Text(if (isPinSet) "Change Vault PIN" else "Set Vault PIN", fontSize = 12.sp)
                             }
                         }
                     }
@@ -834,14 +885,17 @@ fun PrivacySecuritySettingsPage(
     if (showPinChangeDialog) {
         AlertDialog(
             onDismissRequest = { showPinChangeDialog = false },
-            title = { Text(if (isPinSet) "Change Master PIN" else "Create Master PIN", fontWeight = FontWeight.Bold) },
+            title = { Text(if (isPinSet) "Change Vault PIN" else "Create Vault PIN", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (isPinSet) {
                         OutlinedTextField(
                             value = currentPinInput,
-                            onValueChange = { currentPinInput = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("Current PIN") },
+                            onValueChange = {
+                                currentPinInput = it.filter { ch -> ch.isDigit() }
+                                pinDialogError = null
+                            },
+                            label = { Text("Current Vault PIN") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
@@ -850,8 +904,11 @@ fun PrivacySecuritySettingsPage(
                     }
                     OutlinedTextField(
                         value = newPinInput,
-                        onValueChange = { newPinInput = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("New PIN (min 4 digits)") },
+                        onValueChange = {
+                            newPinInput = it.filter { ch -> ch.isDigit() }.take(12)
+                            pinDialogError = null
+                        },
+                        label = { Text("New Vault PIN (4-12 digits)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
@@ -859,8 +916,11 @@ fun PrivacySecuritySettingsPage(
                     )
                     OutlinedTextField(
                         value = confirmPinInput,
-                        onValueChange = { confirmPinInput = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Confirm New PIN") },
+                        onValueChange = {
+                            confirmPinInput = it.filter { ch -> ch.isDigit() }.take(12)
+                            pinDialogError = null
+                        },
+                        label = { Text("Confirm Vault PIN") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
@@ -879,16 +939,19 @@ fun PrivacySecuritySettingsPage(
                 TextButton(
                     onClick = {
                         when {
-                            newPinInput.length < 4 -> pinDialogError = "PIN must be at least 4 digits."
-                            newPinInput != confirmPinInput -> pinDialogError = "New PINs do not match."
+                            newPinInput.length < 4 -> {
+                                pinDialogError = "Vault PIN must be at least 4 digits."
+                            }
+                            newPinInput != confirmPinInput -> {
+                                pinDialogError = "Vault PINs do not match."
+                            }
                             else -> {
                                 val ok = onChangePin(currentPinInput, newPinInput)
                                 if (ok) {
-                                    if (!isPinSet) onToggleAppLock(true)
                                     showPinChangeDialog = false
-                                    onShowMessage("Master PIN saved securely")
+                                    onShowMessage("Vault PIN saved securely")
                                 } else {
-                                    pinDialogError = "Current PIN is incorrect."
+                                    pinDialogError = "Current Vault PIN is incorrect."
                                 }
                             }
                         }

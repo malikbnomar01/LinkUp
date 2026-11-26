@@ -5,7 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,10 +23,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
@@ -60,6 +64,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +76,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -1528,3 +1534,199 @@ private fun LegalRow(title: String, subtitle: String, onClick: () -> Unit) {
         GlassmorphicBadge(text = "VIEW", badgeColor = LocalAppPreferences.current.accentColor)
     }
 }
+
+/**
+ * ANDROID HOME SCREEN SHORTCUTS SETTINGS PAGE
+ */
+@Composable
+fun HomeShortcutsSettingsPage(
+    onBack: () -> Unit,
+    onShowMessage: (String) -> Unit = {}
+) {
+    val context = LocalContext.current
+    val primaryColor = LocalAppPreferences.current.accentColor
+    val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
+
+    val isPinSupported = remember(context) {
+        com.example.shortcuts.LinkUpShortcutManager.isRequestPinShortcutSupported(context)
+    }
+    var pinnedIds by remember {
+        mutableStateOf(com.example.shortcuts.LinkUpShortcutManager.getPinnedShortcutIds(context))
+    }
+
+    LaunchedEffect(Unit) {
+        com.example.shortcuts.PinnedShortcutEvents.events.collect { event ->
+            pinnedIds = pinnedIds + event.shortcutId +
+                com.example.shortcuts.LinkUpShortcutManager.getPinnedShortcutIds(context)
+            val display = event.label.ifBlank { "Shortcut" }
+            onShowMessage("$display added to your Android Home screen.")
+        }
+    }
+
+    ToolPageLayout(
+        title = stringResource(R.string.subpage_home_shortcuts_title),
+        icon = Icons.Default.AddToHomeScreen,
+        iconBg = primaryColor,
+        subtitle = "Pin separate icons to your phone's Android Home screen",
+        onBack = onBack
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("home_shortcuts_settings_page"),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.78f else 0.92f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            0.5.dp,
+                            primaryColor.copy(alpha = 0.25f),
+                            RoundedCornerShape(16.dp)
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = if (isPinSupported) {
+                                "System Confirmation Required"
+                            } else {
+                                "Launcher Pinning Unavailable"
+                            },
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (isPinSupported) {
+                                "Tap Add next to any category below and confirm Android's 'Add to Home screen' prompt. You can also drag all 7 shortcuts directly from your phone's Home screen Widgets drawer under LinkUp."
+                            } else {
+                                "Your current Android launcher does not support programmatic shortcut pinning. Open your phone's Home screen Widgets drawer under LinkUp (or long-press the LinkUp icon) to drag shortcuts onto your Home screen."
+                            },
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 17.sp
+                        )
+                    }
+                }
+            }
+
+            items(
+                items = com.example.shortcuts.LinkUpShortcutManager.shortcuts,
+                key = { it.id }
+            ) { spec ->
+                val isPinned = spec.id in pinnedIds
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.78f else 0.92f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("shortcut_install_card_${spec.id}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(id = spec.iconResId),
+                            contentDescription = spec.shortLabel,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = spec.shortLabel,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (isPinned) {
+                                    GlassmorphicBadge(
+                                        text = "PINNED",
+                                        badgeColor = Color(0xFF10B981)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = spec.description,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        if (isPinned) {
+                            OutlinedButton(
+                                onClick = {
+                                    when (val result = com.example.shortcuts.LinkUpShortcutManager.requestPinShortcut(context, spec)) {
+                                        is com.example.shortcuts.ShortcutPinRequestResult.ConfirmationPrompted -> {
+                                            onShowMessage("Confirm Android's prompt to add ${spec.shortLabel} to your Home screen.")
+                                        }
+                                        is com.example.shortcuts.ShortcutPinRequestResult.UnsupportedLauncher -> {
+                                            onShowMessage("Launcher pinning is not supported on this Home screen.")
+                                        }
+                                        is com.example.shortcuts.ShortcutPinRequestResult.Failed -> {
+                                            onShowMessage(result.reason)
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("shortcut_add_button_${spec.id}")
+                            ) {
+                                Text("Add Again", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    when (val result = com.example.shortcuts.LinkUpShortcutManager.requestPinShortcut(context, spec)) {
+                                        is com.example.shortcuts.ShortcutPinRequestResult.ConfirmationPrompted -> {
+                                            onShowMessage("Confirm Android's prompt to add ${spec.shortLabel} to your Home screen.")
+                                        }
+                                        is com.example.shortcuts.ShortcutPinRequestResult.UnsupportedLauncher -> {
+                                            onShowMessage("Your launcher does not support pinning shortcuts automatically. Long-press the LinkUp icon or check your launcher shortcuts tray.")
+                                        }
+                                        is com.example.shortcuts.ShortcutPinRequestResult.Failed -> {
+                                            onShowMessage(result.reason)
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("shortcut_add_button_${spec.id}")
+                            ) {
+                                Text("Add", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(36.dp)) }
+        }
+    }
+}
+

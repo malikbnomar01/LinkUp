@@ -40,7 +40,9 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -77,9 +79,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.local.StorageScannerEngine
 import com.example.data.model.DocumentClassifier
 import com.example.data.model.DocumentFilter
 import com.example.data.model.FileItem
+import com.example.ui.components.CategorySearchBar
+import com.example.ui.components.EmptySearchResultsState
 import com.example.ui.components.getFileIcon
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.theme.DarkPrimaryBackground
@@ -114,12 +119,15 @@ fun DocumentsScreen(
     listSubdirectories: suspend (String) -> List<File>,
     onCreateFolder: suspend (String, String) -> File?,
     onBack: () -> Unit,
+    favoritePaths: Set<String> = emptySet(),
+    onToggleFavorite: (FileItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val appPrefs = LocalAppPreferences.current
     val primaryAccent = appPrefs.accentColor
 
+    var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(DocumentFilter.ALL) }
     var docForRename by remember { mutableStateOf<FileItem?>(null) }
     var folderPickerRequest by remember { mutableStateOf<FolderPickerRequest?>(null) }
@@ -135,12 +143,19 @@ fun DocumentsScreen(
             .toList()
     }
 
-    val filteredDocuments = remember(documents, selectedFilter) {
-        documents.filter { DocumentClassifier.matchesFilter(it, selectedFilter) }
+    val filteredDocuments = remember(documents, selectedFilter, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        documents.filter { doc ->
+            DocumentClassifier.matchesFilter(doc, selectedFilter) &&
+                (q.isBlank() ||
+                    doc.name.lowercase().contains(q) ||
+                    doc.extension.lowercase().contains(q) ||
+                    doc.path.lowercase().contains(q))
+        }
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(selectedFilter) {
+    LaunchedEffect(selectedFilter, searchQuery) {
         listState.scrollToItem(0)
     }
 
@@ -156,6 +171,15 @@ fun DocumentsScreen(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // 0. Independent Documents-only search bar
+            CategorySearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = "Search documents...",
+                testTagPrefix = "documents_search",
+                accentColor = primaryAccent
+            )
+
             // 1. Filter bar at the top
             LazyRow(
                 modifier = Modifier
@@ -286,6 +310,17 @@ fun DocumentsScreen(
                     }
                 }
 
+                filteredDocuments.isEmpty() && searchQuery.isNotBlank() -> {
+                    EmptySearchResultsState(
+                        query = searchQuery,
+                        categoryLabel = "documents",
+                        accentColor = primaryAccent,
+                        onClearSearch = { searchQuery = "" },
+                        testTag = "documents_search_empty_state",
+                        modifier = Modifier.fillMaxSize().padding(bottom = 80.dp)
+                    )
+                }
+
                 filteredDocuments.isEmpty() -> {
                     Box(
                         modifier = Modifier
@@ -331,12 +366,17 @@ fun DocumentsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(filteredDocuments, key = { it.path }) { doc ->
+                            val isFav = doc.isFavorite ||
+                                favoritePaths.contains(StorageScannerEngine.safeCanonicalPath(File(doc.path))) ||
+                                favoritePaths.contains(doc.path)
                             DocumentListItemRow(
                                 item = doc,
+                                isFavorite = isFav,
                                 isDark = isDark,
                                 primaryAccent = primaryAccent,
                                 onOpen = { onOpenDocument(doc) },
                                 onShare = { onShareDocument(doc) },
+                                onToggleFavorite = { onToggleFavorite(doc) },
                                 onRename = { docForRename = doc },
                                 onMove = {
                                     folderPickerRequest = FolderPickerRequest(doc, FolderPickerMode.MOVE)
@@ -444,10 +484,12 @@ fun DocumentsScreen(
 @Composable
 private fun DocumentListItemRow(
     item: FileItem,
+    isFavorite: Boolean,
     isDark: Boolean,
     primaryAccent: Color,
     onOpen: () -> Unit,
     onShare: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
     onCopy: () -> Unit,
@@ -505,14 +547,28 @@ private fun DocumentListItemRow(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = displayName,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = displayName,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isFavorite) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = "Favorite",
+                            tint = Color(0xFFF59E0B),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -608,6 +664,26 @@ private fun DocumentListItemRow(
                             onMove()
                         },
                         modifier = Modifier.testTag("document_menu_move_${item.name}")
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                                fontWeight = FontWeight.Medium
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isFavorite) Icons.Default.Star else Icons.Outlined.StarBorder,
+                                contentDescription = null,
+                                tint = if (isFavorite) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onToggleFavorite()
+                        },
+                        modifier = Modifier.testTag("document_menu_favorite_${item.name}")
                     )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.documents_menu_copy), fontWeight = FontWeight.Medium) },

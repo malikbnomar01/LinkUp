@@ -25,13 +25,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
@@ -422,7 +428,11 @@ fun MusicTrackMenuSheet(
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onShare: () -> Unit,
-    onShowInfo: () -> Unit
+    onShowInfo: () -> Unit,
+    onRename: (() -> Unit)? = null,
+    onMove: (() -> Unit)? = null,
+    onCopy: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -432,6 +442,7 @@ fun MusicTrackMenuSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp)
         ) {
@@ -503,6 +514,48 @@ fun MusicTrackMenuSheet(
                 onShare()
                 onDismiss()
             }
+            onRename?.let { renameAction ->
+                SheetActionRow(
+                    icon = Icons.Default.DriveFileRenameOutline,
+                    label = "Rename",
+                    testTag = "music_menu_rename"
+                ) {
+                    onDismiss()
+                    renameAction()
+                }
+            }
+            onMove?.let { moveAction ->
+                SheetActionRow(
+                    icon = Icons.AutoMirrored.Filled.DriveFileMove,
+                    label = "Move",
+                    testTag = "music_menu_move"
+                ) {
+                    onDismiss()
+                    moveAction()
+                }
+            }
+            onCopy?.let { copyAction ->
+                SheetActionRow(
+                    icon = Icons.Default.ContentCopy,
+                    label = "Copy",
+                    testTag = "music_menu_copy"
+                ) {
+                    onDismiss()
+                    copyAction()
+                }
+            }
+            onDelete?.let { deleteAction ->
+                SheetActionRow(
+                    icon = Icons.Default.Delete,
+                    label = "Delete",
+                    iconTint = MaterialTheme.colorScheme.error,
+                    labelColor = MaterialTheme.colorScheme.error,
+                    testTag = "music_menu_delete"
+                ) {
+                    onDismiss()
+                    deleteAction()
+                }
+            }
             SheetActionRow(Icons.Default.Info, "Track Details") {
                 onDismiss()
                 onShowInfo()
@@ -516,6 +569,8 @@ private fun SheetActionRow(
     icon: ImageVector,
     label: String,
     iconTint: Color = MusicPalette.TextPrimary,
+    labelColor: Color = MusicPalette.TextPrimary,
+    testTag: String? = null,
     onClick: () -> Unit
 ) {
     Row(
@@ -523,12 +578,13 @@ private fun SheetActionRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
+            .let { mod -> if (testTag != null) mod.testTag(testTag) else mod }
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
         Spacer(modifier = Modifier.width(12.dp))
-        Text(label, color = MusicPalette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = labelColor, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }
 

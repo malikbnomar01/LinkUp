@@ -35,6 +35,10 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileCopy
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
@@ -88,6 +92,12 @@ import com.example.data.model.FavoriteFilter
 import com.example.data.model.FavoriteItem
 import com.example.data.model.FavoriteSortBy
 import com.example.data.model.FileCategory
+import com.example.ui.components.CategorySearchBar
+import com.example.ui.components.EmptySearchResultsState
+import com.example.ui.components.FileDestinationMode
+import com.example.ui.components.FileDestinationPickerDialog
+import com.example.ui.components.FileMoveToTrashConfirmDialog
+import com.example.ui.components.FileRenameDialog
 import com.example.ui.components.getFileIcon
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.theme.DarkPrimaryBackground
@@ -104,12 +114,20 @@ fun FavoritesScreen(
     onRemoveFavorite: (FavoriteItem) -> Unit,
     onRemoveSelected: (List<FavoriteItem>) -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRenameItem: (FavoriteItem, String) -> Unit = { _, _ -> },
+    onMoveItem: (FavoriteItem, String) -> Unit = { _, _ -> },
+    onCopyItem: (FavoriteItem, String) -> Unit = { _, _ -> },
+    onDeleteItem: (FavoriteItem) -> Unit = {},
+    getQuickFolders: () -> List<File> = { emptyList() },
+    listSubdirectories: suspend (String) -> List<File> = { emptyList() },
+    onCreateFolder: suspend (String, String) -> File? = { _, _ -> null }
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val appPrefs = LocalAppPreferences.current
     val primaryAccent = appPrefs.accentColor
 
+    var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(FavoriteFilter.ALL) }
     var sortBy by remember { mutableStateOf(FavoriteSortBy.NAME) }
     var sortAscending by remember { mutableStateOf(true) }
@@ -119,6 +137,9 @@ fun FavoritesScreen(
     var selectedKeys by remember { mutableStateOf(setOf<String>()) }
 
     var itemForDetails by remember { mutableStateOf<FavoriteItem?>(null) }
+    var itemToRename by remember { mutableStateOf<FavoriteItem?>(null) }
+    var itemToDelete by remember { mutableStateOf<FavoriteItem?>(null) }
+    var destinationTarget by remember { mutableStateOf<Pair<FavoriteItem, FileDestinationMode>?>(null) }
 
     // Keep selected keys synchronized with active items
     val existingKeySet = remember(favoriteItems) { favoriteItems.map { it.normalizedPath }.toSet() }
@@ -133,8 +154,12 @@ fun FavoritesScreen(
         selectedKeys = emptySet()
     }
 
-    val filteredSortedItems = remember(favoriteItems, selectedFilter, sortBy, sortAscending) {
-        val filtered = favoriteItems.filter { it.matchesFilter(selectedFilter) }
+    val filteredSortedItems = remember(favoriteItems, selectedFilter, searchQuery, sortBy, sortAscending) {
+        val trimmedQuery = searchQuery.trim()
+        val filtered = favoriteItems.filter { item ->
+            item.matchesFilter(selectedFilter) &&
+                (trimmedQuery.isEmpty() || item.name.contains(trimmedQuery, ignoreCase = true))
+        }
         val comparator = Comparator<FavoriteItem> { a, b ->
             val cmp = when (sortBy) {
                 FavoriteSortBy.NAME -> a.name.compareTo(b.name, ignoreCase = true)
@@ -157,7 +182,7 @@ fun FavoritesScreen(
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(selectedFilter, sortBy, sortAscending) {
+    LaunchedEffect(selectedFilter, searchQuery, sortBy, sortAscending) {
         listState.scrollToItem(0)
     }
 
@@ -266,7 +291,17 @@ fun FavoritesScreen(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Filter bar directly below the title
+            if (!isSelectionMode) {
+                CategorySearchBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Search favorites...",
+                    testTagPrefix = "favorites_search",
+                    accentColor = primaryAccent
+                )
+            }
+
+            // Filter bar directly below the search bar
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -363,6 +398,19 @@ fun FavoritesScreen(
                     }
                 }
 
+                filteredSortedItems.isEmpty() && searchQuery.isNotBlank() -> {
+                    EmptySearchResultsState(
+                        query = searchQuery.trim(),
+                        categoryLabel = "favorites",
+                        accentColor = primaryAccent,
+                        onClearSearch = { searchQuery = "" },
+                        testTag = "favorites_search_empty_state",
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = 80.dp)
+                    )
+                }
+
                 filteredSortedItems.isEmpty() -> {
                     Box(
                         modifier = Modifier
@@ -436,6 +484,10 @@ fun FavoritesScreen(
                                 },
                                 onOpen = { onOpenItem(item) },
                                 onShare = { onShareItem(item) },
+                                onRename = { itemToRename = item },
+                                onMove = { destinationTarget = item to FileDestinationMode.MOVE },
+                                onCopy = { destinationTarget = item to FileDestinationMode.COPY },
+                                onDelete = { itemToDelete = item },
                                 onRemoveFavorite = { onRemoveFavorite(item) },
                                 onDetails = { itemForDetails = item }
                             )
@@ -444,6 +496,52 @@ fun FavoritesScreen(
                 }
             }
         }
+    }
+
+    // Rename Dialog
+    itemToRename?.let { target ->
+        FileRenameDialog(
+            file = target.toFileItem(),
+            primaryAccent = primaryAccent,
+            titleText = "Rename Item",
+            onDismiss = { itemToRename = null },
+            onConfirmRename = { newName ->
+                onRenameItem(target, newName)
+                itemToRename = null
+            }
+        )
+    }
+
+    // Move / Copy Destination Picker
+    destinationTarget?.let { (target, mode) ->
+        FileDestinationPickerDialog(
+            file = target.toFileItem(),
+            mode = mode,
+            primaryAccent = primaryAccent,
+            getQuickFolders = getQuickFolders,
+            listSubdirectories = listSubdirectories,
+            onCreateFolder = onCreateFolder,
+            onDismiss = { destinationTarget = null },
+            onConfirmDestination = { destPath ->
+                when (mode) {
+                    FileDestinationMode.MOVE -> onMoveItem(target, destPath)
+                    FileDestinationMode.COPY -> onCopyItem(target, destPath)
+                }
+                destinationTarget = null
+            }
+        )
+    }
+
+    // Move to Trash Confirmation Dialog
+    itemToDelete?.let { target ->
+        FileMoveToTrashConfirmDialog(
+            item = target.toFileItem(),
+            onDismiss = { itemToDelete = null },
+            onConfirm = {
+                onDeleteItem(target)
+                itemToDelete = null
+            }
+        )
     }
 
     // Details Dialog (Name, File type, File size, Location)
@@ -651,6 +749,10 @@ private fun FavoriteItemRow(
     onClick: () -> Unit,
     onOpen: () -> Unit,
     onShare: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit,
     onRemoveFavorite: () -> Unit,
     onDetails: () -> Unit
 ) {
@@ -817,6 +919,74 @@ private fun FavoriteItemRow(
                         },
                         modifier = Modifier.testTag("favorite_menu_share_${item.name}")
                     )
+                    if (item.isAvailable) {
+                        DropdownMenuItem(
+                            text = { Text("Rename", fontWeight = FontWeight.Medium) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onRename()
+                            },
+                            modifier = Modifier.testTag("favorite_menu_rename_${item.name}")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Move", fontWeight = FontWeight.Medium) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.DriveFileMove,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onMove()
+                            },
+                            modifier = Modifier.testTag("favorite_menu_move_${item.name}")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Copy", fontWeight = FontWeight.Medium) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.FileCopy,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onCopy()
+                            },
+                            modifier = Modifier.testTag("favorite_menu_copy_${item.name}")
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "Delete",
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            },
+                            modifier = Modifier.testTag("favorite_menu_delete_${item.name}")
+                        )
+                    }
                     DropdownMenuItem(
                         text = {
                             Text(

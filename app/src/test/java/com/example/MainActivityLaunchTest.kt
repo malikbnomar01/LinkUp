@@ -2,12 +2,14 @@ package com.example
 
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,44 +72,49 @@ class MainActivityLaunchTest {
     }
 
     @Test
-    fun galleryAndMusicPreservePersistentToolBarsAndThemeToggle() {
+    fun homeSevenShortcutsOpenDedicatedPagesHideBottomNavAndRestoreOnBack() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home_screen").assertExists()
 
-        // Open Photos (Gallery) from Home shortcut
+        // Home screen has the 7-shortcut grid and Storage overview cards
         composeRule.onNodeWithTag("home_screen")
-            .performScrollToNode(hasTestTag("quick_access_row"))
-        composeRule.onNodeWithTag("quick_access_row")
-            .performScrollToNode(hasTestTag("quick_access_quick_photos"))
-        composeRule.onNodeWithTag("quick_access_quick_photos").performClick()
-        composeRule.waitForIdle()
+            .performScrollToNode(hasTestTag("quick_access_grid"))
+        composeRule.onNodeWithTag("quick_access_grid").assertExists()
 
-        // Gallery screen renders AND LinkUp's top + bottom bars are BOTH still visible
-        composeRule.onNodeWithTag("gallery_screen").assertExists()
-        composeRule.onNodeWithTag("topbar_theme_toggle_button").assertExists()
-        composeRule.onNodeWithTag("topbar_search_button").assertExists()
-        composeRule.onNodeWithTag("nav_tab_home").assertExists()
-        composeRule.onNodeWithTag("nav_tab_tools").assertExists()
+        val shortcutAssertions = listOf(
+            "quick_access_quick_music" to "music_main_screen",
+            "quick_access_quick_videos" to "videos_hub_screen",
+            "quick_access_quick_photos" to "gallery_screen",
+            "quick_access_quick_documents" to "documents_screen",
+            "quick_access_quick_downloads" to "downloads_screen",
+            "quick_access_quick_favorite" to "favorites_screen",
+            "quick_access_quick_cloud_storage" to "cloud_empty_accounts_card"
+        )
 
-        // Toggle app theme from Top Bar while staying in Gallery
-        composeRule.onNodeWithTag("topbar_theme_toggle_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.mainClock.advanceTimeBy(4500)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("gallery_screen").assertExists()
-        composeRule.onNodeWithTag("nav_tab_tools").performClick()
-        composeRule.waitForIdle()
+        shortcutAssertions.forEach { (shortcutTag, screenTag) ->
+            composeRule.onNodeWithTag("home_screen")
+                .performScrollToNode(hasTestTag("quick_access_grid"))
+            composeRule.onNodeWithTag(shortcutTag).performClick()
+            composeRule.waitForIdle()
 
-        // Open Music Player from Tools tab -> toolbars still exist
-        composeRule.onNodeWithTag("tools_screen")
-            .performScrollToNode(hasTestTag("tool_card_music_player"))
-        composeRule.onNodeWithTag("tool_card_music_player").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("music_main_screen").assertExists()
-        composeRule.onNodeWithTag("topbar_theme_toggle_button").assertExists()
-        composeRule.onNodeWithTag("nav_tab_home").assertExists()
-        composeRule.onNodeWithTag("topbar_theme_toggle_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("music_main_screen").assertExists()
+            // Dedicated screen opens and bottom navigation bar is hidden
+            composeRule.onNodeWithTag(screenTag).assertExists()
+            assertTrue(
+                "Bottom nav bar must be hidden on $screenTag",
+                composeRule.onAllNodesWithTag("nav_tab_home").fetchSemanticsNodes().isEmpty()
+            )
+            assertTrue(
+                "Bottom nav tools must be hidden on $screenTag",
+                composeRule.onAllNodesWithTag("nav_tab_tools").fetchSemanticsNodes().isEmpty()
+            )
+
+            // Back returns to Home with bottom navigation bar restored
+            composeRule.runOnUiThread {
+                composeRule.activity.onBackPressedDispatcher.onBackPressed()
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home_screen").assertExists()
+            composeRule.onNodeWithTag("nav_tab_home").assertExists()
+        }
     }
 }

@@ -102,7 +102,7 @@ class CloudStorageSystemTest {
         assertEquals("S256", authUri.getQueryParameter("code_challenge_method"))
         assertEquals(pkce.codeChallenge, authUri.getQueryParameter("code_challenge"))
         assertEquals("offline", authUri.getQueryParameter("access_type"))
-        assertEquals("consent", authUri.getQueryParameter("prompt"))
+        assertEquals("consent select_account", authUri.getQueryParameter("prompt"))
         assertEquals("alex@gmail.com", authUri.getQueryParameter("login_hint"))
 
         val successRedirect = Uri.parse(

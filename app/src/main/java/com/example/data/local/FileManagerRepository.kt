@@ -29,6 +29,9 @@ class FileManagerRepository(
     val archiveEngine = com.example.data.processing.ArchiveProcessingEngine()
     val utilityEngine = com.example.data.processing.FileUtilityEngine()
 
+    @Volatile
+    var hiddenPathsProvider: () -> Set<String> = { emptySet() }
+
     val realStorageRoot: File by lazy {
         scannerEngine.getPrimaryStorageRoot()
     }
@@ -60,10 +63,12 @@ class FileManagerRepository(
         includeMediaStore: Boolean = customRoots == null,
         onProgress: (StorageScanState) -> Unit = {}
     ): ScannedStorageResult = withContext(Dispatchers.IO) {
+        val hiddenPaths = hiddenPathsProvider()
         val result = scannerEngine.scanAllStorage(
             customRoots = customRoots,
             includeMediaStore = includeMediaStore,
             favoritesLookup = { path -> isFavorite(path) },
+            excludedPathsNormalized = hiddenPaths,
             onProgress = onProgress
         )
         indexedFileDao?.replaceIndex(result.items.map { IndexedFileEntity.fromFileItem(it) })
@@ -125,6 +130,8 @@ class FileManagerRepository(
             val items = mutableListOf<FileItem>()
             val seenKeys = HashSet<String>()
 
+            val hiddenPaths = hiddenPathsProvider()
+
             // 1. Direct physical storage listing
             if (targetDir.exists() && targetDir.isDirectory) {
                 val files = try {
@@ -136,9 +143,11 @@ class FileManagerRepository(
                 }
                 if (files != null) {
                     for (f in files) {
+                        if (f.name == ".linkup_trash" || f.name == ".linkup_hidden") continue
                         val hidden = f.name.startsWith(".")
                         if (hidden && !includeHidden) continue
                         val key = StorageScannerEngine.normalizePathKey(f.absolutePath)
+                        if (isPathHiddenNormalized(key, hiddenPaths)) continue
                         if (seenKeys.add(key)) {
                             items.add(mapToFileItem(f))
                         }
@@ -150,8 +159,11 @@ class FileManagerRepository(
             val normalizedTarget = StorageScannerEngine.normalizePathKey(targetDir.absolutePath)
             val persistedChildren = indexedFileDao?.getByParentDirectory(normalizedTarget) ?: emptyList()
             for (entity in persistedChildren) {
+                val name = File(entity.path).name
+                if (name == ".linkup_trash" || name == ".linkup_hidden") continue
                 if (entity.isHidden && !includeHidden) continue
                 val key = StorageScannerEngine.normalizePathKey(entity.path)
+                if (isPathHiddenNormalized(key, hiddenPaths)) continue
                 if (seenKeys.add(key)) {
                     items.add(entity.toFileItem(isFavorite(entity.path)))
                 }
@@ -196,6 +208,17 @@ class FileManagerRepository(
         return size
     }
 
+    private fun isPathHiddenNormalized(normalizedPath: String, hiddenPaths: Set<String>): Boolean {
+        if (normalizedPath.contains("/.linkup_hidden/") || normalizedPath.endsWith("/.linkup_hidden") ||
+            normalizedPath.contains("/.linkup_trash/") || normalizedPath.endsWith("/.linkup_trash")
+        ) {
+            return true
+        }
+        return hiddenPaths.any { hidden ->
+            normalizedPath == hidden || normalizedPath.startsWith("$hidden/")
+        }
+    }
+
     /**
      * Legacy helper retained for compatibility: delegates to complete scanner engine (no maxDepth cap).
      */
@@ -206,11 +229,13 @@ class FileManagerRepository(
         return scannerEngine.scanAllStorage(
             customRoots = listOf(dir to StorageSource.LOCAL),
             includeMediaStore = dir.absolutePath == realStorageRoot.absolutePath,
-            favoritesLookup = { path -> favoritesPrefs.getBoolean(path, false) }
+            favoritesLookup = { path -> favoritesPrefs.getBoolean(path, false) },
+            excludedPathsNormalized = hiddenPathsProvider()
         ).items
     }
 
     fun getRecentFiles(limit: Int = 20): List<FileItem> {
+        val hiddenPaths = hiddenPathsProvider()
         val indexed = kotlinx.coroutines.runBlocking {
             indexedFileDao?.getAllSnapshot()
         }
@@ -218,26 +243,35 @@ class FileManagerRepository(
             indexed
                 .asSequence()
                 .filter { !it.isDirectory }
+                .filter { !isPathHiddenNormalized(StorageScannerEngine.normalizePathKey(it.path), hiddenPaths) }
                 .sortedByDescending { it.modifiedTime }
                 .take(limit)
                 .map { it.toFileItem(isFavorite(it.path)) }
                 .toList()
         } else {
-            scannerEngine.queryAllMediaStoreEntries { isFavorite(it) }
+            scannerEngine.queryAllMediaStoreEntries(
+                favoritesLookup = { isFavorite(it) },
+                excludedPathsNormalized = hiddenPaths
+            )
                 .sortedByDescending { it.modifiedTime }
                 .take(limit)
         }
     }
 
     fun getFavoriteFiles(): List<FileItem> {
+        val hiddenPaths = hiddenPathsProvider()
         val indexed = kotlinx.coroutines.runBlocking { getPersistedIndex() }
         val pool = indexed.ifEmpty { getAllFilesRecursive() }
-        return pool.filter { it.isFavorite }
+        return pool.filter {
+            it.isFavorite && !isPathHiddenNormalized(StorageScannerEngine.normalizePathKey(it.path), hiddenPaths)
+        }
     }
 
     fun getFilesByCategory(category: FileCategory): List<FileItem> {
+        val hiddenPaths = hiddenPathsProvider()
         val indexed = kotlinx.coroutines.runBlocking { getPersistedIndex() }
         val pool = indexed.ifEmpty { getAllFilesRecursive() }
+            .filterNot { isPathHiddenNormalized(StorageScannerEngine.normalizePathKey(it.path), hiddenPaths) }
         return when (category) {
             FileCategory.ALL -> pool
             FileCategory.DOWNLOADS -> pool.filter {

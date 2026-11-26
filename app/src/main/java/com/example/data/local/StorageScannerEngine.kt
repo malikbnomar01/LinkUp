@@ -204,6 +204,7 @@ class StorageScannerEngine(private val context: Context) {
         customRoots: List<Pair<File, StorageSource>>? = null,
         includeMediaStore: Boolean = true,
         favoritesLookup: (String) -> Boolean = { false },
+        excludedPathsNormalized: Set<String> = emptySet(),
         onProgress: (StorageScanState) -> Unit = {}
     ): ScannedStorageResult {
         val permStatus = StoragePermissionHelper.getPermissionStatus(context)
@@ -276,11 +277,12 @@ class StorageScannerEngine(private val context: Context) {
 
                 for (child in children) {
                     try {
-                        if (child.name == ".linkup_trash") continue
+                        if (child.name == ".linkup_trash" || child.name == ".linkup_hidden") continue
                         val isHidden = parentHidden || child.name.startsWith(".")
                         val childPath = child.absolutePath
                         val childCanonical = safeCanonicalPath(child)
                         val dedupKey = normalizePathKey(childCanonical)
+                        if (isPathExcluded(dedupKey, excludedPathsNormalized)) continue
 
                         if (child.isDirectory) {
                             if (!itemsByNormalizedPath.containsKey(dedupKey)) {
@@ -343,12 +345,13 @@ class StorageScannerEngine(private val context: Context) {
 
         // 2. Scoped Storage & MediaStore Merge (no LIMIT caps; handles Android 11+ scoped storage too)
         if (includeMediaStore && permStatus.canQueryMediaStore) {
-            val mediaItems = queryAllMediaStoreEntries(favoritesLookup)
+            val mediaItems = queryAllMediaStoreEntries(favoritesLookup, excludedPathsNormalized)
             for (media in mediaItems) {
                 val mediaFile = File(media.path)
                 val canonicalKey = normalizePathKey(
                     if (mediaFile.exists()) safeCanonicalPath(mediaFile) else media.path
                 )
+                if (isPathExcluded(canonicalKey, excludedPathsNormalized)) continue
                 val existing = itemsByNormalizedPath[canonicalKey]
                 if (existing != null) {
                     // Enrich existing file entry with its MediaStore contentUri and mime if needed
@@ -392,7 +395,10 @@ class StorageScannerEngine(private val context: Context) {
     /**
      * Queries all accessible MediaStore collections without artificial LIMIT caps.
      */
-    fun queryAllMediaStoreEntries(favoritesLookup: (String) -> Boolean = { false }): List<FileItem> {
+    fun queryAllMediaStoreEntries(
+        favoritesLookup: (String) -> Boolean = { false },
+        excludedPathsNormalized: Set<String> = emptySet()
+    ): List<FileItem> {
         val result = ArrayList<FileItem>()
         val seenKeys = HashSet<String>()
         val rootPath = getPrimaryStorageRoot().absolutePath.trimEnd('/')
@@ -469,6 +475,7 @@ class StorageScannerEngine(private val context: Context) {
                         val contentUri = ContentUris.withAppendedId(collectionUri, id).toString()
 
                         val dedupKey = normalizePathKey(reconstructedPath)
+                        if (isPathExcluded(dedupKey, excludedPathsNormalized)) continue
                         if (seenKeys.add(dedupKey)) {
                             result.add(
                                 FileItem(
@@ -553,6 +560,17 @@ class StorageScannerEngine(private val context: Context) {
 
         fun normalizePathKey(path: String): String {
             return path.trimEnd('/').ifEmpty { "/" }
+        }
+
+        fun isPathExcluded(normalizedPath: String, excludedNormalized: Set<String>): Boolean {
+            if (normalizedPath.contains("/.linkup_hidden/") || normalizedPath.endsWith("/.linkup_hidden") ||
+                normalizedPath.contains("/.linkup_trash/") || normalizedPath.endsWith("/.linkup_trash")
+            ) {
+                return true
+            }
+            return excludedNormalized.any { ex ->
+                normalizedPath == ex || normalizedPath.startsWith("$ex/")
+            }
         }
 
         fun extractExtension(fileName: String): String {

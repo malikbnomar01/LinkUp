@@ -105,7 +105,10 @@ class SettingsRepository(
 
         val PRIVATE_VAULT_ENABLED = booleanPreferencesKey("private_vault_enabled")
         val BIOMETRICS_ENABLED = booleanPreferencesKey("biometrics_enabled")
+        val FINGERPRINT_ENABLED = booleanPreferencesKey("fingerprint_enabled")
+        val FACE_ENABLED = booleanPreferencesKey("face_enabled")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
+        val APP_LOCK_AUTH_METHOD = stringPreferencesKey("app_lock_auth_method")
         val AUTO_LOCK_TIMEOUT = longPreferencesKey("auto_lock_timeout_ms")
         val STEALTH_MODE = booleanPreferencesKey("stealth_privacy_mode")
         val INCOGNITO_BROWSING = booleanPreferencesKey("incognito_browsing")
@@ -180,7 +183,12 @@ class SettingsRepository(
 
             privateVaultEnabled = prefs[Keys.PRIVATE_VAULT_ENABLED] ?: true,
             biometricsEnabled = prefs[Keys.BIOMETRICS_ENABLED] ?: vaultManager.isBiometricsEnabled(),
+            fingerprintEnabled = prefs[Keys.FINGERPRINT_ENABLED] ?: vaultManager.isFingerprintEnabled(),
+            faceEnabled = prefs[Keys.FACE_ENABLED] ?: vaultManager.isFaceEnabled(),
             appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: vaultManager.isAppLockEnabled(),
+            appLockAuthMethod = runCatching {
+                AppLockAuthMethod.valueOf(prefs[Keys.APP_LOCK_AUTH_METHOD] ?: vaultManager.getAuthMethod().name)
+            }.getOrDefault(vaultManager.getAuthMethod()),
             autoLockTimeoutMs = prefs[Keys.AUTO_LOCK_TIMEOUT] ?: vaultManager.getAutoLockTimeoutMs(),
             stealthPrivacyMode = prefs[Keys.STEALTH_MODE] ?: false,
             incognitoBrowsing = prefs[Keys.INCOGNITO_BROWSING] ?: false,
@@ -320,12 +328,37 @@ class SettingsRepository(
 
     suspend fun setBiometricsEnabled(enabled: Boolean) {
         vaultManager.setBiometricsEnabled(enabled)
-        dataStore.edit { it[Keys.BIOMETRICS_ENABLED] = enabled }
+        dataStore.edit {
+            it[Keys.BIOMETRICS_ENABLED] = enabled
+            it[Keys.FINGERPRINT_ENABLED] = vaultManager.isFingerprintEnabled()
+            it[Keys.FACE_ENABLED] = vaultManager.isFaceEnabled()
+        }
+    }
+
+    suspend fun setFingerprintEnabled(enabled: Boolean) {
+        vaultManager.setFingerprintEnabled(enabled)
+        dataStore.edit {
+            it[Keys.FINGERPRINT_ENABLED] = enabled
+            it[Keys.BIOMETRICS_ENABLED] = vaultManager.isBiometricsEnabled()
+        }
+    }
+
+    suspend fun setFaceEnabled(enabled: Boolean) {
+        vaultManager.setFaceEnabled(enabled)
+        dataStore.edit {
+            it[Keys.FACE_ENABLED] = enabled
+            it[Keys.BIOMETRICS_ENABLED] = vaultManager.isBiometricsEnabled()
+        }
     }
 
     suspend fun setAppLockEnabled(enabled: Boolean) {
         vaultManager.setAppLockEnabled(enabled)
         dataStore.edit { it[Keys.APP_LOCK_ENABLED] = enabled }
+    }
+
+    suspend fun setAppLockAuthMethod(method: AppLockAuthMethod) {
+        vaultManager.setAuthMethod(method)
+        dataStore.edit { it[Keys.APP_LOCK_AUTH_METHOD] = method.name }
     }
 
     suspend fun setAutoLockTimeoutMs(timeoutMs: Long) {
@@ -398,7 +431,10 @@ class SettingsRepository(
     suspend fun resetAllPreferences() {
         legacyHiddenPrefs.edit().putBoolean("show_hidden_files", false).apply()
         vaultManager.setBiometricsEnabled(false)
+        vaultManager.setFingerprintEnabled(false)
+        vaultManager.setFaceEnabled(false)
         vaultManager.setAppLockEnabled(false)
+        vaultManager.setAuthMethod(AppLockAuthMethod.PIN)
         vaultManager.setAutoLockTimeoutMs(60_000L)
         dataStore.edit { it.clear() }
     }

@@ -1,8 +1,10 @@
 package com.example.ui.screens.toolpages
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
@@ -16,6 +18,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,36 +28,47 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -63,6 +77,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -89,8 +106,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -536,7 +555,9 @@ fun PrivateVaultPage(
             title = "Hardware Vault Authentication",
             subtitle = "Authenticate to decrypt sensitive files & notes in encrypted Room table",
             storedPinHash = vaultManager.getStoredPin(),
-            isBiometricsEnabled = vaultManager.isBiometricsEnabled(),
+            isBiometricsEnabled = vaultManager.isAnyBiometricEnabled(),
+            onPinCreated = { vaultManager.setPin(it) },
+            onVerifyCredential = { vaultManager.verifyCredential(it) },
             onSuccess = {
                 isUnlocked = true
                 showAuthPrompt = false
@@ -893,109 +914,300 @@ fun PrivateVaultPage(
     }
 }
 
-// 4. APP LOCK PAGE
+// 4. APP LOCK PAGE (Biometrics-Only: Fingerprint or Face ID)
 @Composable
 fun AppLockPage(
     isAppLockEnabled: Boolean,
-    isBiometricsEnabled: Boolean,
-    onSaveSettings: (Boolean, Boolean, String) -> Unit,
+    isFingerprintEnabled: Boolean = false,
+    isFaceEnabled: Boolean = false,
+    autoLockTimeoutMs: Long = 0L,
+    onToggleAppLock: (Boolean) -> Unit = {},
+    onToggleFingerprint: (Boolean) -> Unit = {},
+    onToggleFace: (Boolean) -> Unit = {},
+    onAutoLockTimeoutChange: (Long) -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var appLockOn by remember { mutableStateOf(isAppLockEnabled) }
-    var biometricsOn by remember { mutableStateOf(isBiometricsEnabled) }
-    var pinCode by remember { mutableStateOf("") }
-    var statusText by remember { mutableStateOf<String?>(null) }
-    var isError by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val bioCapabilities = remember(context) { com.example.util.BiometricAuthHelper.getHardwareCapabilities(context) }
 
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
 
+    val timeoutOptions = listOf(
+        0L to "Immediate",
+        60_000L to "1 min",
+        300_000L to "5 min",
+        900_000L to "15 min"
+    )
+
     ToolPageLayout(
         title = "App Lock",
-        subtitle = "Biometrics & Master Security PIN",
+        subtitle = "Fingerprint & Face ID Biometric Lock",
         icon = Icons.Default.Security,
         iconBg = Color(0xFF8B5CF6),
         onBack = onBack,
         modifier = modifier
     ) {
-        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("app_lock_page"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column {
-                            Text("Enable App Lock", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("Require authentication to unlock protected screens", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("Activate App Lock", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(
+                                    text = when {
+                                        isAppLockEnabled -> "LinkUp is locked with Fingerprint or Face ID"
+                                        bioCapabilities.canUseAnyBiometric -> "Require Fingerprint or Face ID to open LinkUp"
+                                        bioCapabilities.hasAnyHardware -> "Enroll Fingerprint or Face ID in Android Settings first"
+                                        else -> "Requires a device with Fingerprint or Face ID hardware"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = isAppLockEnabled,
+                                onCheckedChange = { enable ->
+                                    if (enable) {
+                                        if (!bioCapabilities.canUseAnyBiometric) {
+                                            val msg = if (bioCapabilities.hasAnyHardware) {
+                                                "Enroll Fingerprint or Face ID in Android Settings first."
+                                            } else {
+                                                "Fingerprint or Face ID hardware is required to enable App Lock."
+                                            }
+                                            onShowMessage(msg)
+                                        } else {
+                                            if (!isFingerprintEnabled && !isFaceEnabled) {
+                                                if (bioCapabilities.canUseFingerprint) onToggleFingerprint(true)
+                                                if (bioCapabilities.canUseFace) onToggleFace(true)
+                                            }
+                                            onToggleAppLock(true)
+                                        }
+                                    } else {
+                                        com.example.util.BiometricAuthHelper.authenticate(
+                                            context = context,
+                                            title = "Deactivate App Lock",
+                                            subtitle = "Confirm Fingerprint or Face ID to turn off App Lock",
+                                            negativeButtonText = "Cancel",
+                                            onSuccess = {
+                                                onToggleAppLock(false)
+                                                onShowMessage("App Lock deactivated")
+                                            },
+                                            onError = { err -> onShowMessage(err) },
+                                            onCancel = { onShowMessage("Authentication cancelled. App Lock remains active.") }
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.testTag("app_lock_activate_switch")
+                            )
                         }
-                        Switch(checked = appLockOn, onCheckedChange = { appLockOn = it })
-                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("Biometric Authentication", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("Unlock using Android BiometricPrompt", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!bioCapabilities.canUseAnyBiometric && bioCapabilities.hasAnyHardware) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(com.example.util.BiometricAuthHelper.createBiometricEnrollIntent())
+                                    }.onFailure {
+                                        onShowMessage("Open Android Security Settings to enroll biometrics.")
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("app_lock_enroll_biometrics_button")
+                            ) {
+                                Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Enroll Fingerprint or Face ID", fontWeight = FontWeight.SemiBold)
+                            }
                         }
-                        Switch(checked = biometricsOn, onCheckedChange = { biometricsOn = it })
                     }
-
-                    OutlinedTextField(
-                        value = pinCode,
-                        onValueChange = { if (it.length <= 6 && it.all { c -> c.isDigit() }) pinCode = it },
-                        label = { Text("New 4-6 Digit Master PIN") },
-                        placeholder = { Text("Enter 4-6 digits to update PIN") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
                 }
             }
 
-            statusText?.let {
-                Text(
-                    text = it,
-                    color = if (isError) Color(0xFFEF4444) else primaryAccent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
+            // Hardware-gated Biometric Options (Fingerprint & Face ID only)
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Biometric Unlock", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = primaryAccent)
+
+                        if (bioCapabilities.hasFingerprintHardware) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("app_lock_fingerprint_row"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Fingerprint, contentDescription = null, tint = primaryAccent, modifier = Modifier.size(22.dp))
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text("Fingerprint Authentication", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                        Text(
+                                            text = if (bioCapabilities.isBiometricEnrolled) "Unlock with device fingerprint"
+                                            else "Enroll a fingerprint in device settings first",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (bioCapabilities.isBiometricEnrolled) {
+                                    Switch(
+                                        checked = isFingerprintEnabled,
+                                        onCheckedChange = { enable ->
+                                            if (isAppLockEnabled && !enable && !isFaceEnabled) {
+                                                onShowMessage("Keep Fingerprint or Face ID enabled while App Lock is active.")
+                                            } else {
+                                                onToggleFingerprint(enable)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("app_lock_fingerprint_switch")
+                                    )
+                                } else {
+                                    TextButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(com.example.util.BiometricAuthHelper.createBiometricEnrollIntent())
+                                            }.onFailure {
+                                                onShowMessage("Open Android Security Settings to enroll a fingerprint.")
+                                            }
+                                        },
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text("Enroll")
+                                    }
+                                }
+                            }
+                        }
+
+                        if (bioCapabilities.hasFaceHardware) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("app_lock_face_row"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Face, contentDescription = null, tint = primaryAccent, modifier = Modifier.size(22.dp))
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text("Face ID Authentication", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                        Text(
+                                            text = if (bioCapabilities.isBiometricEnrolled) "Unlock with device Face ID"
+                                            else "Enroll face unlock in device settings first",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (bioCapabilities.isBiometricEnrolled) {
+                                    Switch(
+                                        checked = isFaceEnabled,
+                                        onCheckedChange = { enable ->
+                                            if (isAppLockEnabled && !enable && !isFingerprintEnabled) {
+                                                onShowMessage("Keep Fingerprint or Face ID enabled while App Lock is active.")
+                                            } else {
+                                                onToggleFace(enable)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("app_lock_face_switch")
+                                    )
+                                } else {
+                                    TextButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(com.example.util.BiometricAuthHelper.createBiometricEnrollIntent())
+                                            }.onFailure {
+                                                onShowMessage("Open Android Security Settings to enroll Face ID.")
+                                            }
+                                        },
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text("Enroll")
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!bioCapabilities.hasFingerprintHardware && !bioCapabilities.hasFaceHardware) {
+                            Text(
+                                text = "This device has no fingerprint or face biometric sensor available.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("app_lock_no_biometrics_notice")
+                            )
+                        }
+                    }
+                }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
-
-            Button(
-                onClick = {
-                    if (pinCode.isNotEmpty() && pinCode.length < 4) {
-                        isError = true
-                        statusText = "PIN must be 4 to 6 digits."
-                    } else {
-                        isError = false
-                        onSaveSettings(appLockOn, biometricsOn, pinCode)
-                        statusText = "App Lock settings saved successfully!"
+            // Auto-Lock Timing
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Auto-Lock Delay", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = primaryAccent)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            timeoutOptions.forEach { (ms, label) ->
+                                val selected = autoLockTimeoutMs == ms
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onAutoLockTimeoutChange(ms) },
+                                    label = { Text(label, fontSize = 11.sp) }
+                                )
+                            }
+                        }
                     }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = primaryAccent),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            ) {
-                Text("Save Security Preferences", fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
 }
+
 
 // 5. SECURE TRANSFER PAGE (Real AES-256 ZIP encryption + SHA-256 + Share Sheet)
 @Composable
@@ -1146,70 +1358,345 @@ fun SecureTransferPage(
     }
 }
 
-// 6. HIDDEN FILES PAGE
+// 6. HIDDEN ITEMS PAGE
+private enum class HiddenItemsFilter(val label: String) {
+    ALL("All"),
+    FILES("Files"),
+    FOLDERS("Folders"),
+    IMAGES("Images"),
+    VIDEOS("Videos"),
+    DOCUMENTS("Documents")
+}
+
 @Composable
 fun HiddenFilesPage(
-    hiddenFiles: List<FileItem> = emptyList(),
-    showHidden: Boolean = false,
-    onToggleShowHidden: (Boolean) -> Unit = {},
-    onFileClick: (FileItem) -> Unit = {},
+    hiddenRecords: List<com.example.data.local.HiddenItemRecord> = emptyList(),
+    quickFolders: List<Pair<String, File>> = emptyList(),
+    listSubdirectories: suspend (String) -> List<File> = { emptyList() },
+    onCreateFolder: suspend (String, String) -> Boolean = { _, _ -> false },
+    onOpenRecord: (com.example.data.local.HiddenItemRecord) -> Unit = {},
+    onUnhideRecord: (com.example.data.local.HiddenItemRecord) -> Unit = {},
+    onRenameRecord: (com.example.data.local.HiddenItemRecord, String) -> Unit = { _, _ -> },
+    onMoveRecord: (com.example.data.local.HiddenItemRecord, File, Boolean) -> Unit = { _, _, _ -> },
+    onShareRecord: (com.example.data.local.HiddenItemRecord) -> Unit = {},
+    onDeleteRecord: (com.example.data.local.HiddenItemRecord) -> Unit = {},
+    listFolderChildren: (com.example.data.local.HiddenItemRecord) -> List<FileItem> = { emptyList() },
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
 
+    var searchQuery by remember { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf(HiddenItemsFilter.ALL) }
+
+    var folderInspectRecord by remember { mutableStateOf<com.example.data.local.HiddenItemRecord?>(null) }
+    var renameRecord by remember { mutableStateOf<com.example.data.local.HiddenItemRecord?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var moveRecord by remember { mutableStateOf<com.example.data.local.HiddenItemRecord?>(null) }
+    var keepHiddenAfterMove by remember { mutableStateOf(false) }
+    var showMovePicker by remember { mutableStateOf(false) }
+    var deleteRecord by remember { mutableStateOf<com.example.data.local.HiddenItemRecord?>(null) }
+
+    val filteredRecords = remember(hiddenRecords, searchQuery, activeFilter) {
+        val q = searchQuery.trim().lowercase()
+        hiddenRecords.filter { rec ->
+            val matchesFilter = when (activeFilter) {
+                HiddenItemsFilter.ALL -> true
+                HiddenItemsFilter.FILES -> !rec.isDirectory
+                HiddenItemsFilter.FOLDERS -> rec.isDirectory
+                HiddenItemsFilter.IMAGES -> !rec.isDirectory && rec.categoryName == FileCategory.IMAGES.name
+                HiddenItemsFilter.VIDEOS -> !rec.isDirectory && rec.categoryName == FileCategory.VIDEOS.name
+                HiddenItemsFilter.DOCUMENTS -> !rec.isDirectory &&
+                    (rec.categoryName == FileCategory.DOCUMENTS.name || rec.categoryName == FileCategory.PDF.name)
+            }
+            val matchesSearch = q.isEmpty() ||
+                rec.displayName.lowercase().contains(q) ||
+                rec.originalPath.lowercase().contains(q) ||
+                rec.itemTypeLabel.lowercase().contains(q)
+            matchesFilter && matchesSearch
+        }
+    }
+
+    folderInspectRecord?.let { folderRec ->
+        val children = remember(folderRec.id, hiddenRecords) { listFolderChildren(folderRec) }
+        AlertDialog(
+            onDismissRequest = { folderInspectRecord = null },
+            shape = RoundedCornerShape(20.dp),
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Folder, contentDescription = null, tint = Color(0xFFF59E0B))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(folderRec.displayName, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Original path: ${folderRec.originalPath}",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (children.isEmpty()) {
+                        Text("This hidden folder is empty.", fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(children, key = { it.path }) { child ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (child.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
+                                        contentDescription = null,
+                                        tint = if (child.isDirectory) Color(0xFFF59E0B) else primaryAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = child.name,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (!child.isDirectory) {
+                                        Text(child.formattedSize, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        folderInspectRecord = null
+                        onUnhideRecord(folderRec)
+                    },
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("Unhide")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { folderInspectRecord = null }, modifier = Modifier.height(48.dp)) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
+    renameRecord?.let { rec ->
+        AlertDialog(
+            onDismissRequest = { renameRecord = null },
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("Rename Hidden Item", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    label = { Text("Name") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("rename_hidden_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = renameText.trim()
+                        renameRecord = null
+                        if (trimmed.isNotEmpty()) {
+                            onRenameRecord(rec, trimmed)
+                        }
+                    },
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("Rename")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameRecord = null }, modifier = Modifier.height(48.dp)) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    moveRecord?.let { rec ->
+        if (showMovePicker) {
+            com.example.ui.components.FolderPickerDialog(
+                title = "Choose Target Folder",
+                initialDir = File(rec.originalParentPath).takeIf { it.exists() && it.isDirectory }
+                    ?: quickFolders.firstOrNull()?.second
+                    ?: File("/"),
+                quickFolders = quickFolders,
+                listSubdirectories = listSubdirectories,
+                onCreateFolder = onCreateFolder,
+                onConfirm = { pickedDir ->
+                    showMovePicker = false
+                    moveRecord = null
+                    onMoveRecord(rec, pickedDir, keepHiddenAfterMove)
+                },
+                onDismiss = {
+                    showMovePicker = false
+                    moveRecord = null
+                }
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { moveRecord = null },
+                shape = RoundedCornerShape(20.dp),
+                title = { Text("Move '${rec.displayName}'", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Choose how to move this hidden item:",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { keepHiddenAfterMove = !keepHiddenAfterMove }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = keepHiddenAfterMove,
+                                onCheckedChange = { keepHiddenAfterMove = it }
+                            )
+                            Text("Keep hidden & update restore location", fontSize = 13.sp)
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { showMovePicker = true },
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("Choose Folder")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { moveRecord = null }, modifier = Modifier.height(48.dp)) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+    }
+
+    deleteRecord?.let { rec ->
+        AlertDialog(
+            onDismissRequest = { deleteRecord = null },
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("Delete Permanently?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Permanently delete '${rec.displayName}'? This cannot be undone.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        deleteRecord = null
+                        onDeleteRecord(rec)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteRecord = null }, modifier = Modifier.height(48.dp)) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     ToolPageLayout(
-        title = "Hidden Files Manager",
-        subtitle = "Dotfiles & Hidden System Folders",
+        title = "Hidden Items",
+        subtitle = "${hiddenRecords.size} hidden item${if (hiddenRecords.size == 1) "" else "s"}",
         icon = Icons.Default.VisibilityOff,
         iconBg = Color(0xFF64748B),
         onBack = onBack,
         modifier = modifier
     ) {
-        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("Show Hidden Files Everywhere", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text("Display dotfiles and hidden folders in browser lists", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("hidden_files_page"),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search hidden files & folders...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                        }
                     }
-                    Switch(checked = showHidden, onCheckedChange = onToggleShowHidden)
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("hidden_files_search_input")
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                HiddenItemsFilter.entries.forEach { filter ->
+                    FilterChip(
+                        selected = activeFilter == filter,
+                        onClick = { activeFilter = filter },
+                        label = { Text(filter.label, fontSize = 11.sp) }
+                    )
                 }
             }
 
-            Text("Detected Hidden Files & Folders (${hiddenFiles.size}):", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-
-            if (hiddenFiles.isEmpty()) {
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier.fillMaxWidth()
+            if (filteredRecords.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(36.dp))
-                        Text("No hidden files indexed", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Icon(
+                            imageVector = Icons.Default.VisibilityOff,
+                            contentDescription = null,
+                            tint = Color.Gray,
+                            modifier = Modifier.size(44.dp)
+                        )
                         Text(
-                            "Grant All Files Access or run a rescan to discover dotfiles in accessible directories.",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
+                            text = if (hiddenRecords.isEmpty()) "No hidden items" else "No matching hidden items",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -1220,31 +1707,147 @@ fun HiddenFilesPage(
                         .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(hiddenFiles, key = { it.id }) { item ->
+                    items(filteredRecords, key = { it.id }) { rec ->
+                        var menuExpanded by remember { mutableStateOf(false) }
                         Card(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onFileClick(item) }
+                                .clickable {
+                                    if (rec.isDirectory) folderInspectRecord = rec
+                                    else onOpenRecord(rec)
+                                }
+                                .testTag("hidden_item_card_${rec.displayName}")
                         ) {
-                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = if (item.isDirectory) Icons.Default.Folder else Icons.Default.VisibilityOff,
-                                    contentDescription = item.name,
-                                    tint = primaryAccent,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            (if (rec.isDirectory) Color(0xFFF59E0B) else primaryAccent).copy(alpha = 0.14f)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (rec.isDirectory) Icons.Default.Folder else Icons.Default.VisibilityOff,
+                                        contentDescription = rec.displayName,
+                                        tint = if (rec.isDirectory) Color(0xFFF59E0B) else primaryAccent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(item.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
-                                        text = "${item.formattedSize} • ${item.parentDirectory.ifEmpty { item.path }}",
+                                        text = rec.displayName,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${rec.itemTypeLabel} • ${rec.formattedSize}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = primaryAccent
+                                    )
+                                    Text(
+                                        text = rec.originalPath,
                                         fontSize = 10.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                }
+
+                                IconButton(
+                                    onClick = { onUnhideRecord(rec) },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("unhide_item_button_${rec.displayName}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Visibility,
+                                        contentDescription = "Unhide ${rec.displayName}",
+                                        tint = Color(0xFF10B981)
+                                    )
+                                }
+
+                                Box {
+                                    IconButton(
+                                        onClick = { menuExpanded = true },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "More actions")
+                                    }
+                                    DropdownMenu(
+                                        expanded = menuExpanded,
+                                        onDismissRequest = { menuExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Open") },
+                                            leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                                            onClick = {
+                                                menuExpanded = false
+                                                if (rec.isDirectory) folderInspectRecord = rec
+                                                else onOpenRecord(rec)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Unhide") },
+                                            leadingIcon = { Icon(Icons.Default.Visibility, contentDescription = null) },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onUnhideRecord(rec)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Rename") },
+                                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                            onClick = {
+                                                menuExpanded = false
+                                                renameText = rec.displayName
+                                                renameRecord = rec
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Move") },
+                                            leadingIcon = { Icon(Icons.Default.DriveFileMove, contentDescription = null) },
+                                            onClick = {
+                                                menuExpanded = false
+                                                keepHiddenAfterMove = false
+                                                moveRecord = rec
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Share") },
+                                            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onShareRecord(rec)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Delete Permanently", color = MaterialTheme.colorScheme.error) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.Delete,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            },
+                                            onClick = {
+                                                menuExpanded = false
+                                                deleteRecord = rec
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -269,7 +269,9 @@ fun MusicAllSongsTab(
                 if (searchQuery.isNotEmpty()) {
                     IconButton(
                         onClick = { searchQuery = "" },
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("music_search_clear")
                     ) {
                         Icon(
                             Icons.Default.Close,

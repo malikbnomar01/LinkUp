@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,19 +21,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ContentPaste
@@ -41,31 +41,35 @@ import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,24 +81,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.cloud.CloudAccount
+import com.example.data.cloud.CloudBrowserUiState
+import com.example.data.cloud.CloudFileItem
+import com.example.data.cloud.CloudTransferTask
 import com.example.data.local.StorageScannerEngine
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
 import com.example.data.model.StorageScanState
 import com.example.data.model.StorageSource
-import com.example.ui.components.FileItemGrid
 import com.example.ui.components.FileItemRow
-import com.example.ui.components.GlassmorphicLabel
-import com.example.ui.components.GlassmorphicBadge
-import com.example.ui.components.glassmorphicSurface
-import com.example.ui.theme.DarkCyan
-import com.example.ui.theme.DarkElectricBlue
+import com.example.ui.screens.cloud.CloudBrowserBody
 import com.example.ui.theme.DarkPrimaryBackground
-import com.example.ui.theme.LightCyan
-import com.example.ui.theme.LightPrimaryBlue
 import com.example.ui.viewmodel.FileSortBy
 import com.example.ui.viewmodel.ViewMode
 import com.example.util.LocalAppPreferences
@@ -102,6 +105,7 @@ import com.example.util.LocalAppPreferences
 @Composable
 fun FilesScreen(
     currentSource: StorageSource,
+    availableSources: List<StorageSource> = listOf(StorageSource.LOCAL),
     currentPath: String,
     files: List<FileItem>,
     viewMode: ViewMode,
@@ -128,6 +132,9 @@ fun FilesScreen(
     onCutSelected: () -> Unit,
     onPasteClipboard: () -> Unit,
     onCompressSelected: () -> Unit,
+    onExtractSelected: () -> Unit = {},
+    canExtractSelected: Boolean = false,
+    onHideSelected: () -> Unit = {},
     onCreateFolder: (String) -> Unit,
     onCreateTextFile: (String, String) -> Unit,
     hasStoragePermission: Boolean = true,
@@ -140,13 +147,35 @@ fun FilesScreen(
     onRescan: () -> Unit = onRefresh,
     folderFirstSorting: Boolean = true,
     confirmBeforeDelete: Boolean = true,
+    cloudAccounts: List<CloudAccount> = emptyList(),
+    cloudBrowserState: CloudBrowserUiState = CloudBrowserUiState(),
+    cloudTransfers: List<CloudTransferTask> = emptyList(),
+    onOpenCloudConnect: () -> Unit = {},
+    onSelectCloudAccount: (CloudAccount) -> Unit = {},
+    onNavigateIntoCloudFolder: (CloudFileItem) -> Unit = {},
+    onNavigateBackCloudFolder: () -> Boolean = { false },
+    onNavigateToCloudBreadcrumb: (Int) -> Unit = {},
+    onRefreshCloudFolder: () -> Unit = {},
+    onReconnectCloudAccount: (CloudAccount) -> Unit = {},
+    onOpenCloudFile: (CloudFileItem) -> Unit = {},
+    onDownloadCloudFile: (CloudFileItem) -> Unit = {},
+    onShareCloudFile: (CloudFileItem) -> Unit = {},
+    onUploadCloudUri: (String, Uri, String) -> Unit = { _, _, _ -> },
+    onCreateCloudFolder: (String) -> Unit = {},
+    onRenameCloudItem: (CloudFileItem, String) -> Unit = { _, _ -> },
+    onMoveCloudItem: (CloudFileItem, String) -> Unit = { _, _ -> },
+    onCopyCloudItem: (CloudFileItem, String) -> Unit = { _, _ -> },
+    onDeleteCloudItem: (CloudFileItem) -> Unit = {},
+    onListCloudSubfoldersForPicker: suspend (String, String) -> List<CloudFileItem> = { _, _ -> emptyList() },
+    onCancelCloudTransfer: (String) -> Unit = {},
+    onDismissCloudTransfer: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val visualPrefs = LocalAppPreferences.current
     val primaryAccent = visualPrefs.accentColor
-    val cyanAccent = if (isDark) DarkCyan else LightCyan
 
+    var isCloudTabSelected by remember { mutableStateOf(currentSource == StorageSource.GOOGLE_DRIVE) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var showNewFileDialog by remember { mutableStateOf(false) }
@@ -154,6 +183,47 @@ fun FilesScreen(
     var newFileContent by remember { mutableStateOf("") }
     var showSortMenu by remember { mutableStateOf(false) }
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentSource) {
+        isCloudTabSelected = currentSource == StorageSource.GOOGLE_DRIVE
+    }
+
+    val localSources = remember(availableSources) {
+        availableSources
+            .filter {
+                it == StorageSource.LOCAL ||
+                    it == StorageSource.SD_CARD ||
+                    it == StorageSource.USB
+            }
+            .ifEmpty { listOf(StorageSource.LOCAL) }
+            .distinct()
+    }
+
+    LaunchedEffect(localSources, currentSource) {
+        if (currentSource != StorageSource.LOCAL &&
+            currentSource != StorageSource.GOOGLE_DRIVE &&
+            currentSource !in localSources
+        ) {
+            onSourceChange(localSources.first())
+        }
+    }
+
+    val activeCloudAccount = remember(cloudAccounts, cloudBrowserState.activeAccountId) {
+        cloudBrowserState.activeAccountId?.let { accId ->
+            cloudAccounts.firstOrNull { it.id == accId }
+        } ?: cloudAccounts.firstOrNull()
+    }
+
+    LaunchedEffect(isCloudTabSelected, activeCloudAccount?.id) {
+        val targetAcc = activeCloudAccount
+        if (isCloudTabSelected && targetAcc != null && cloudBrowserState.activeAccountId != targetAcc.id) {
+            onSelectCloudAccount(targetAcc)
+        }
+    }
+
+    BackHandler(enabled = isCloudTabSelected && cloudBrowserState.breadcrumbs.size > 1) {
+        onNavigateBackCloudFolder()
+    }
 
     val baseList = remember(selectedCategory, files, indexedFiles, showHiddenFiles) {
         val raw = if (selectedCategory == FileCategory.ALL) {
@@ -192,95 +262,143 @@ fun FilesScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            if (!hasStoragePermission) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(
-                                text = "Storage Permission Required",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            Text(
-                                text = "Grant full storage access to manage all files and folders on your phone.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
-                            )
-                        }
-                        Button(
-                            onClick = onRequestStoragePermission,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = primaryAccent,
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(stringResource(R.string.action_grant), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-            // A. Storage Source Selector Tabs
-            StorageSourceSelector(
-                currentSource = currentSource,
-                onSourceChange = onSourceChange,
+            // Compact Local Storage | Cloud Storage switcher
+            StorageModeSwitcher(
+                isCloudSelected = isCloudTabSelected,
+                onSelectLocal = {
+                    isCloudTabSelected = false
+                    val targetLocal = if (currentSource in localSources) currentSource else localSources.first()
+                    onSourceChange(targetLocal)
+                },
+                onSelectCloud = {
+                    isCloudTabSelected = true
+                    onSourceChange(StorageSource.GOOGLE_DRIVE)
+                },
                 primaryAccent = primaryAccent
             )
 
-            // Category Filter Chips Bar
-            val filterCategories = listOf(
-                FileCategory.ALL,
-                FileCategory.IMAGES,
-                FileCategory.VIDEOS,
-                FileCategory.AUDIO,
-                FileCategory.DOCUMENTS,
-                FileCategory.PDF,
-                FileCategory.APK,
-                FileCategory.ARCHIVES,
-                FileCategory.APPLICATIONS,
-                FileCategory.DOWNLOADS,
-                FileCategory.OTHER
-            )
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                items(filterCategories) { cat ->
-                    val isSelected = selectedCategory == cat
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { onCategoryChange(cat) },
-                        label = {
-                            Text(
-                                text = cat.displayName,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
+            if (!isCloudTabSelected && localSources.size > 1) {
+                SecondaryLocalMountSelector(
+                    currentSource = if (currentSource in localSources) currentSource else localSources.first(),
+                    localSources = localSources,
+                    onSourceChange = onSourceChange,
+                    primaryAccent = primaryAccent
+                )
+            }
+
+            if (isCloudTabSelected) {
+                if (cloudAccounts.isEmpty()) {
+                    CloudConnectPromptCard(
+                        onConnectClick = onOpenCloudConnect,
+                        primaryAccent = primaryAccent
+                    )
+                } else {
+                    if (cloudAccounts.size > 1) {
+                        LazyRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(cloudAccounts, key = { it.id }) { acc ->
+                                val selected = acc.id == activeCloudAccount?.id
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) primaryAccent.copy(alpha = 0.16f)
+                                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                                    border = BorderStroke(
+                                        width = 0.8.dp,
+                                        color = if (selected) primaryAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                    ),
+                                    modifier = Modifier
+                                        .clickable { onSelectCloudAccount(acc) }
+                                        .testTag("files_cloud_account_chip_${acc.id}")
+                                ) {
+                                    Text(
+                                        text = acc.emailOrUsername.ifBlank { acc.storageName },
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) primaryAccent else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val targetAcc = activeCloudAccount ?: cloudAccounts.first()
+                    CloudBrowserBody(
+                        account = targetAcc,
+                        browserState = cloudBrowserState,
+                        activeTransfers = cloudTransfers,
+                        onNavigateIntoFolder = onNavigateIntoCloudFolder,
+                        onNavigateToBreadcrumb = onNavigateToCloudBreadcrumb,
+                        onRefresh = onRefreshCloudFolder,
+                        onReconnectAccount = onReconnectCloudAccount,
+                        onOpenFile = onOpenCloudFile,
+                        onDownloadFile = onDownloadCloudFile,
+                        onShareFile = onShareCloudFile,
+                        onUploadSelectedUri = { uri, folderId ->
+                            onUploadCloudUri(targetAcc.id, uri, folderId)
                         },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = primaryAccent,
-                            selectedLabelColor = Color.White
-                        ),
-                        modifier = Modifier.testTag("category_chip_${cat.name.lowercase()}")
+                        onCreateFolder = onCreateCloudFolder,
+                        onRenameItem = onRenameCloudItem,
+                        onMoveItem = onMoveCloudItem,
+                        onCopyItem = onCopyCloudItem,
+                        onDeleteItem = onDeleteCloudItem,
+                        onListSubfoldersForPicker = onListCloudSubfoldersForPicker,
+                        onCancelTransfer = onCancelCloudTransfer,
+                        onDismissTransfer = onDismissCloudTransfer,
+                        showInlineToolbar = true,
+                        onNavigateUpFolder = onNavigateBackCloudFolder,
+                        modifier = Modifier.weight(1f)
                     )
                 }
-            }
+            } else {
+                if (!hasStoragePermission) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Storage Permission Required",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = "Grant full storage access to manage all files and folders on your phone.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
+                                )
+                            }
+                            Button(
+                                onClick = onRequestStoragePermission,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = primaryAccent,
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(stringResource(R.string.action_grant), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
 
             if (scanState.isScanning) {
                 Column(
@@ -332,6 +450,9 @@ fun FilesScreen(
                     onCopySelected = onCopySelected,
                     onCutSelected = onCutSelected,
                     onCompressSelected = onCompressSelected,
+                    onExtractSelected = onExtractSelected,
+                    canExtractSelected = canExtractSelected,
+                    onHideSelected = onHideSelected,
                     primaryAccent = primaryAccent
                 )
             } else {
@@ -479,48 +600,51 @@ fun FilesScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+            }
         }
 
-        // Floating Action Buttons (New Folder & Paste if clipboard present)
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 96.dp),
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (hasClipboard) {
-                ExtendedFloatingActionButton(
-                    text = { Text(stringResource(R.string.files_paste_here), fontWeight = FontWeight.Bold) },
-                    icon = { Icon(Icons.Default.ContentPaste, contentDescription = stringResource(R.string.files_paste_here)) },
-                    onClick = onPasteClipboard,
-                    containerColor = primaryAccent,
-                    contentColor = Color.White,
-                    modifier = Modifier.testTag("fab_paste")
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FloatingActionButton(
-                    onClick = { showNewFileDialog = true },
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = primaryAccent,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("fab_new_file")
-                ) {
-                    Icon(Icons.Default.NoteAdd, contentDescription = "New Text File", modifier = Modifier.size(22.dp))
+        // Floating Action Buttons (Local Storage only: New Folder & Paste if clipboard present)
+        if (!isCloudTabSelected) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 96.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (hasClipboard) {
+                    ExtendedFloatingActionButton(
+                        text = { Text(stringResource(R.string.files_paste_here), fontWeight = FontWeight.Bold) },
+                        icon = { Icon(Icons.Default.ContentPaste, contentDescription = stringResource(R.string.files_paste_here)) },
+                        onClick = onPasteClipboard,
+                        containerColor = primaryAccent,
+                        contentColor = Color.White,
+                        modifier = Modifier.testTag("fab_paste")
+                    )
                 }
 
-                FloatingActionButton(
-                    onClick = { showNewFolderDialog = true },
-                    containerColor = primaryAccent,
-                    contentColor = Color.White,
-                    modifier = Modifier
-                        .size(54.dp)
-                        .testTag("fab_new_folder")
-                ) {
-                    Icon(Icons.Default.CreateNewFolder, contentDescription = "New Folder", modifier = Modifier.size(26.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FloatingActionButton(
+                        onClick = { showNewFileDialog = true },
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = primaryAccent,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("fab_new_file")
+                    ) {
+                        Icon(Icons.Default.NoteAdd, contentDescription = "New Text File", modifier = Modifier.size(22.dp))
+                    }
+
+                    FloatingActionButton(
+                        onClick = { showNewFolderDialog = true },
+                        containerColor = primaryAccent,
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .size(54.dp)
+                            .testTag("fab_new_folder")
+                    ) {
+                        Icon(Icons.Default.CreateNewFolder, contentDescription = "New Folder", modifier = Modifier.size(26.dp))
+                    }
                 }
             }
         }
@@ -634,45 +758,219 @@ fun FilesScreen(
 }
 
 @Composable
-private fun StorageSourceSelector(
-    currentSource: StorageSource,
-    onSourceChange: (StorageSource) -> Unit,
+private fun StorageModeSwitcher(
+    isCloudSelected: Boolean,
+    onSelectLocal: () -> Unit,
+    onSelectCloud: () -> Unit,
     primaryAccent: Color
 ) {
-    val sources = listOf(
-        StorageSource.LOCAL,
-        StorageSource.SD_CARD,
-        StorageSource.GOOGLE_DRIVE,
-        StorageSource.USB
-    )
-
-    LazyRow(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(sources) { source ->
-            val isSelected = currentSource == source
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (isSelected) primaryAccent else MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
-                modifier = Modifier
-                    .border(
-                        width = 0.5.dp,
-                        color = if (isSelected) primaryAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
-                        shape = RoundedCornerShape(10.dp)
-                    )
-                    .clickable { onSourceChange(source) }
-                    .testTag("source_tab_${source.name.lowercase()}")
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = if (!isCloudSelected) primaryAccent else MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+            border = BorderStroke(
+                width = 0.8.dp,
+                color = if (!isCloudSelected) primaryAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .clickable(onClick = onSelectLocal)
+                .testTag("source_tab_local")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
             ) {
-                Text(
-                    text = source.displayName,
-                    fontSize = 12.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                Icon(
+                    imageVector = Icons.Default.Storage,
+                    contentDescription = null,
+                    tint = if (!isCloudSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
                 )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Local Storage",
+                    fontSize = 12.sp,
+                    fontWeight = if (!isCloudSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (!isCloudSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = if (isCloudSelected) primaryAccent else MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+            border = BorderStroke(
+                width = 0.8.dp,
+                color = if (isCloudSelected) primaryAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .clickable(onClick = onSelectCloud)
+                .testTag("source_tab_cloud_storage")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Cloud,
+                    contentDescription = null,
+                    tint = if (isCloudSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Cloud Storage",
+                    fontSize = 12.sp,
+                    fontWeight = if (isCloudSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isCloudSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecondaryLocalMountSelector(
+    currentSource: StorageSource,
+    localSources: List<StorageSource>,
+    onSourceChange: (StorageSource) -> Unit,
+    primaryAccent: Color
+) {
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(localSources) { source ->
+            val isSelected = currentSource == source
+            val label = when (source) {
+                StorageSource.LOCAL -> "Internal"
+                StorageSource.SD_CARD -> "SD Card"
+                StorageSource.USB -> "USB / OTG"
+                else -> source.displayName
+            }
+            val icon = when (source) {
+                StorageSource.SD_CARD -> Icons.Default.SdStorage
+                StorageSource.USB -> Icons.Default.Usb
+                else -> Icons.Default.Storage
+            }
+            val tag = if (source == StorageSource.LOCAL) "source_tab_local_internal" else "source_tab_${source.name.lowercase()}"
+            Surface(
+                shape = RoundedCornerShape(9.dp),
+                color = if (isSelected) primaryAccent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                border = BorderStroke(
+                    width = 0.7.dp,
+                    color = if (isSelected) primaryAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                ),
+                modifier = Modifier
+                    .clickable { onSourceChange(source) }
+                    .testTag(tag)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (isSelected) primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = label,
+                        fontSize = 11.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) primaryAccent else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudConnectPromptCard(
+    onConnectClick: () -> Unit,
+    primaryAccent: Color
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = 24.dp)
+            .padding(bottom = 84.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            ),
+            border = BorderStroke(1.dp, primaryAccent.copy(alpha = 0.25f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("files_cloud_connect_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(primaryAccent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CloudQueue,
+                        contentDescription = null,
+                        tint = primaryAccent,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Text(
+                    text = "Connect a cloud account",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Sign in with Google Drive to browse, upload, rename, move, and download your cloud files right from Files.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Button(
+                    onClick = onConnectClick,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = primaryAccent,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .testTag("files_cloud_connect_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Cloud,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Connect Google Drive", fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
@@ -799,6 +1097,9 @@ private fun MultiSelectActionBar(
     onCopySelected: () -> Unit,
     onCutSelected: () -> Unit,
     onCompressSelected: () -> Unit,
+    onExtractSelected: () -> Unit,
+    canExtractSelected: Boolean,
+    onHideSelected: () -> Unit,
     primaryAccent: Color
 ) {
     Surface(
@@ -838,8 +1139,36 @@ private fun MultiSelectActionBar(
                 IconButton(onClick = onCutSelected, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.Default.ContentCut, contentDescription = "Cut", modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = onCompressSelected, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.FolderZip, contentDescription = "Compress into Zip", modifier = Modifier.size(18.dp))
+                IconButton(
+                    onClick = onCompressSelected,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("multi_zip_button")
+                ) {
+                    Icon(Icons.Default.FolderZip, contentDescription = "Compress to ZIP", modifier = Modifier.size(18.dp))
+                }
+                if (canExtractSelected) {
+                    IconButton(
+                        onClick = onExtractSelected,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("multi_extract_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Unarchive,
+                            contentDescription = "Extract ZIP",
+                            tint = Color(0xFF00A8FF),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onHideSelected,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("multi_hide_button")
+                ) {
+                    Icon(Icons.Default.VisibilityOff, contentDescription = "Hide", modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = onDeleteSelected, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))

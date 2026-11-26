@@ -95,6 +95,8 @@ import com.example.data.cloud.CloudBrowserError
 import com.example.data.cloud.CloudBrowserUiState
 import com.example.data.cloud.CloudFileItem
 import com.example.data.cloud.CloudTransferTask
+import com.example.ui.components.CategorySearchBar
+import com.example.ui.components.EmptySearchResultsState
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.theme.DarkPrimaryBackground
@@ -125,14 +127,10 @@ fun CloudFileBrowserScreen(
     onCancelTransfer: (String) -> Unit,
     onDismissTransfer: (String) -> Unit
 ) {
-    val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val accentColor = LocalAppPreferences.current.accentColor
     val brandColor = Color(account.provider.brandColorHex)
 
     var showCreateFolderDialog by remember { mutableStateOf(false) }
-    var renameTarget by remember { mutableStateOf<CloudFileItem?>(null) }
-    var deleteTarget by remember { mutableStateOf<CloudFileItem?>(null) }
-    var moveOrCopyTarget by remember { mutableStateOf<Pair<CloudFileItem, Boolean>?>(null) }
 
     val uploadPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -144,10 +142,6 @@ fun CloudFileBrowserScreen(
 
     BackHandler {
         onNavigateBackFolderOrClose()
-    }
-
-    val accountTransfers = remember(activeTransfers, account.id) {
-        activeTransfers.filter { it.accountId == account.id }
     }
 
     ToolPageLayout(
@@ -189,7 +183,99 @@ fun CloudFileBrowserScreen(
             }
         }
     ) {
-        // Account / remote indicator + status
+        CloudBrowserBody(
+            account = account,
+            browserState = browserState,
+            activeTransfers = activeTransfers,
+            onNavigateIntoFolder = onNavigateIntoFolder,
+            onNavigateToBreadcrumb = onNavigateToBreadcrumb,
+            onRefresh = onRefresh,
+            onReconnectAccount = onReconnectAccount,
+            onOpenFile = onOpenFile,
+            onDownloadFile = onDownloadFile,
+            onShareFile = onShareFile,
+            onUploadSelectedUri = onUploadSelectedUri,
+            onCreateFolder = onCreateFolder,
+            onRenameItem = onRenameItem,
+            onMoveItem = onMoveItem,
+            onCopyItem = onCopyItem,
+            onDeleteItem = onDeleteItem,
+            onListSubfoldersForPicker = onListSubfoldersForPicker,
+            onCancelTransfer = onCancelTransfer,
+            onDismissTransfer = onDismissTransfer,
+            showInlineToolbar = false,
+            externalShowCreateFolderDialog = showCreateFolderDialog,
+            onExternalDismissCreateFolderDialog = { showCreateFolderDialog = false },
+            externalTriggerUpload = { uploadPickerLauncher.launch(arrayOf("*/*")) },
+            externalTriggerCreateFolder = { showCreateFolderDialog = true }
+        )
+    }
+}
+
+@Composable
+fun CloudBrowserBody(
+    account: CloudAccount,
+    browserState: CloudBrowserUiState,
+    activeTransfers: List<CloudTransferTask>,
+    onNavigateIntoFolder: (CloudFileItem) -> Unit,
+    onNavigateToBreadcrumb: (Int) -> Unit,
+    onRefresh: () -> Unit,
+    onReconnectAccount: (CloudAccount) -> Unit,
+    onOpenFile: (CloudFileItem) -> Unit,
+    onDownloadFile: (CloudFileItem) -> Unit,
+    onShareFile: (CloudFileItem) -> Unit,
+    onUploadSelectedUri: (Uri, String) -> Unit,
+    onCreateFolder: (String) -> Unit,
+    onRenameItem: (CloudFileItem, String) -> Unit,
+    onMoveItem: (CloudFileItem, String) -> Unit,
+    onCopyItem: (CloudFileItem, String) -> Unit,
+    onDeleteItem: (CloudFileItem) -> Unit,
+    onListSubfoldersForPicker: suspend (String, String) -> List<CloudFileItem>,
+    onCancelTransfer: (String) -> Unit,
+    onDismissTransfer: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    showInlineToolbar: Boolean = true,
+    onNavigateUpFolder: (() -> Boolean)? = null,
+    externalShowCreateFolderDialog: Boolean = false,
+    onExternalDismissCreateFolderDialog: () -> Unit = {},
+    externalTriggerUpload: (() -> Unit)? = null,
+    externalTriggerCreateFolder: (() -> Unit)? = null
+) {
+    val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
+    val accentColor = LocalAppPreferences.current.accentColor
+    val brandColor = Color(account.provider.brandColorHex)
+
+    var searchQuery by remember(account.id, browserState.currentFolderId) { mutableStateOf("") }
+    var internalCreateFolderDialog by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<CloudFileItem?>(null) }
+    var deleteTarget by remember { mutableStateOf<CloudFileItem?>(null) }
+    var moveOrCopyTarget by remember { mutableStateOf<Pair<CloudFileItem, Boolean>?>(null) }
+
+    val uploadPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onUploadSelectedUri(uri, browserState.currentFolderId)
+        }
+    }
+
+    val openUploadPicker = externalTriggerUpload ?: { uploadPickerLauncher.launch(arrayOf("*/*")) }
+    val openCreateFolder = externalTriggerCreateFolder ?: { internalCreateFolderDialog = true }
+
+    val accountTransfers = remember(activeTransfers, account.id) {
+        activeTransfers.filter { it.accountId == account.id }
+    }
+
+    val filteredCloudItems = remember(browserState.items, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) browserState.items
+        else browserState.items.filter { item ->
+            item.name.contains(q, ignoreCase = true)
+        }
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Account / remote indicator + status + optional inline actions
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -199,7 +285,8 @@ fun CloudFileBrowserScreen(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
             ) {
                 GlassmorphicBadge(
                     text = "CLOUD • ${account.provider.shortName.uppercase(Locale.US)}",
@@ -207,7 +294,64 @@ fun CloudFileBrowserScreen(
                 )
                 CloudStatusBadge(status = account.status)
             }
-            if (account.quotaTotalBytes > 0L || account.quotaUsedBytes > 0L) {
+            if (showInlineToolbar) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (browserState.breadcrumbs.size > 1 && onNavigateUpFolder != null) {
+                        IconButton(
+                            onClick = { onNavigateUpFolder() },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("cloud_inline_up_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Up Folder",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = openCreateFolder,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("cloud_browser_new_folder_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CreateNewFolder,
+                            contentDescription = "New Folder",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = openUploadPicker,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("cloud_browser_upload_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CloudUpload,
+                            contentDescription = "Upload from Device",
+                            tint = accentColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onRefresh,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("cloud_browser_refresh_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            } else if (account.quotaTotalBytes > 0L || account.quotaUsedBytes > 0L) {
                 Text(
                     text = account.quotaSummary,
                     fontSize = 11.sp,
@@ -215,6 +359,16 @@ fun CloudFileBrowserScreen(
                 )
             }
         }
+
+        // Independent Cloud-only search bar
+        CategorySearchBar(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            placeholder = "Search in ${account.storageName}...",
+            testTagPrefix = "cloud_search",
+            accentColor = accentColor,
+            modifier = Modifier.padding(bottom = 6.dp)
+        )
 
         // Breadcrumb bar
         if (browserState.breadcrumbs.isNotEmpty()) {
@@ -357,7 +511,7 @@ fun CloudFileBrowserScreen(
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(
-                                    onClick = { uploadPickerLauncher.launch(arrayOf("*/*")) },
+                                    onClick = openUploadPicker,
                                     shape = RoundedCornerShape(10.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = brandColor)
                                 ) {
@@ -366,7 +520,7 @@ fun CloudFileBrowserScreen(
                                     Text("Upload", fontWeight = FontWeight.Bold)
                                 }
                                 OutlinedButton(
-                                    onClick = { showCreateFolderDialog = true },
+                                    onClick = openCreateFolder,
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -379,6 +533,17 @@ fun CloudFileBrowserScreen(
                 }
             }
 
+            filteredCloudItems.isEmpty() && searchQuery.isNotBlank() -> {
+                EmptySearchResultsState(
+                    query = searchQuery.trim(),
+                    categoryLabel = "cloud files",
+                    accentColor = brandColor,
+                    onClearSearch = { searchQuery = "" },
+                    testTag = "cloud_search_empty_state",
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
             else -> {
                 LazyColumn(
                     modifier = Modifier
@@ -387,7 +552,7 @@ fun CloudFileBrowserScreen(
                     contentPadding = PaddingValues(bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(browserState.items, key = { it.id }) { item ->
+                    items(filteredCloudItems, key = { it.id }) { item ->
                         CloudFileItemRow(
                             item = item,
                             provider = account.provider,
@@ -411,7 +576,7 @@ fun CloudFileBrowserScreen(
         }
     }
 
-    if (showCreateFolderDialog) {
+    if (externalShowCreateFolderDialog || internalCreateFolderDialog) {
         CloudTextInputDialog(
             title = "New Cloud Folder",
             label = "Folder name",
@@ -419,10 +584,14 @@ fun CloudFileBrowserScreen(
             confirmLabel = "Create",
             accentColor = brandColor,
             testTagPrefix = "cloud_create_folder",
-            onDismiss = { showCreateFolderDialog = false },
+            onDismiss = {
+                internalCreateFolderDialog = false
+                onExternalDismissCreateFolderDialog()
+            },
             onConfirm = { name ->
                 onCreateFolder(name)
-                showCreateFolderDialog = false
+                internalCreateFolderDialog = false
+                onExternalDismissCreateFolderDialog()
             }
         )
     }

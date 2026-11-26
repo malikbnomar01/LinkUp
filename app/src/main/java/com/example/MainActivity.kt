@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
@@ -53,9 +54,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
@@ -63,6 +66,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,15 +75,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
+import com.example.data.local.AppLockAuthMethod
+import com.example.data.local.HideActionOutcome
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
 import com.example.data.model.NoteItem
 import com.example.data.model.SecureVaultItem
 import com.example.data.model.StorageSource
+import com.example.data.processing.ToolResult
+import com.example.ui.components.ArchiveProgressOverlayDialog
 import com.example.ui.components.BackgroundAtmosphere
+import com.example.ui.components.CreateZipDialog
+import com.example.ui.components.ExtractZipDialog
 import com.example.ui.components.FileActionSheet
 import com.example.ui.components.LinkUpBottomNav
 import com.example.ui.components.LinkUpTopBar
+import com.example.ui.components.ScopedStorageRestrictionDialog
 import com.example.ui.modals.*
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.FileListScreen
@@ -105,24 +116,32 @@ import com.example.ui.screens.music.FullScreenMusicPlayer
 import com.example.ui.screens.music.MusicMainScreen
 import com.example.ui.screens.music.MusicMiniPlayer
 import com.example.util.BiometricAuthHelper
+import com.example.util.ShareActionResult
+import com.example.util.ShareHelper
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
 class MainActivity : FragmentActivity() {
 
     private val viewModel: LinkUpViewModel by viewModels()
+    private val widgetOpenHomeCounter = mutableStateOf(0)
     private val widgetOpenMusicCounter = mutableStateOf(0)
     private var widgetOpenFullPlayer = mutableStateOf(false)
     private val widgetOpenVideoCounter = mutableStateOf(0)
     private val pendingCloudOAuthRedirectUri = mutableStateOf<Uri?>(null)
+    private val launcherShortcutCounter = mutableStateOf(0)
+    private val pendingLauncherShortcutRoute = mutableStateOf<String?>(null)
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        com.example.shortcuts.LinkUpShortcutManager.registerDynamicShortcuts(this)
+        com.example.widget.LinkUpWidgetScreenMonitor.ensureMonitoring(this)
         handleWidgetLaunchIntent(intent)
 
         setContent {
@@ -131,11 +150,15 @@ class MainActivity : FragmentActivity() {
             LinkUpTheme(themeMode = appSettings.themeMode, appSettings = appSettings) {
                 MainAppContent(
                     viewModel = viewModel,
+                    widgetOpenHomeCounter = widgetOpenHomeCounter.value,
                     widgetOpenMusicCounter = widgetOpenMusicCounter.value,
                     widgetOpenFullPlayer = widgetOpenFullPlayer.value,
                     widgetOpenVideoCounter = widgetOpenVideoCounter.value,
                     pendingCloudOAuthRedirectUri = pendingCloudOAuthRedirectUri.value,
-                    onConsumeCloudOAuthRedirect = { pendingCloudOAuthRedirectUri.value = null }
+                    onConsumeCloudOAuthRedirect = { pendingCloudOAuthRedirectUri.value = null },
+                    launcherShortcutCounter = launcherShortcutCounter.value,
+                    pendingLauncherShortcutRoute = pendingLauncherShortcutRoute.value,
+                    onConsumeLauncherShortcut = { pendingLauncherShortcutRoute.value = null }
                 )
             }
         }
@@ -148,6 +171,23 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleWidgetLaunchIntent(launchIntent: Intent?) {
+        if (launchIntent?.getBooleanExtra(com.example.widget.LinkUpHomeWidgetUpdater.EXTRA_OPEN_HOME_SCREEN, false) == true ||
+            launchIntent?.action == com.example.widget.LinkUpHomeWidgetUpdater.ACTION_OPEN_HOME_FROM_WIDGET
+        ) {
+            widgetOpenHomeCounter.value++
+            launchIntent.removeExtra(com.example.widget.LinkUpHomeWidgetUpdater.EXTRA_OPEN_HOME_SCREEN)
+            if (launchIntent.action == com.example.widget.LinkUpHomeWidgetUpdater.ACTION_OPEN_HOME_FROM_WIDGET) {
+                launchIntent.action = null
+            }
+            return
+        }
+        val shortcutRoute = com.example.shortcuts.LinkUpShortcutManager.extractShortcutRoute(launchIntent)
+        if (shortcutRoute != null) {
+            pendingLauncherShortcutRoute.value = shortcutRoute
+            launcherShortcutCounter.value++
+            com.example.shortcuts.LinkUpShortcutManager.clearShortcutExtras(launchIntent)
+            return
+        }
         val dataUri = launchIntent?.data
         if (launchIntent?.action == Intent.ACTION_VIEW &&
             dataUri != null &&
@@ -176,11 +216,15 @@ class MainActivity : FragmentActivity() {
 @Composable
 fun MainAppContent(
     viewModel: LinkUpViewModel,
+    widgetOpenHomeCounter: Int = 0,
     widgetOpenMusicCounter: Int = 0,
     widgetOpenFullPlayer: Boolean = false,
     widgetOpenVideoCounter: Int = 0,
     pendingCloudOAuthRedirectUri: Uri? = null,
-    onConsumeCloudOAuthRedirect: () -> Unit = {}
+    onConsumeCloudOAuthRedirect: () -> Unit = {},
+    launcherShortcutCounter: Int = 0,
+    pendingLauncherShortcutRoute: String? = null,
+    onConsumeLauncherShortcut: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -220,12 +264,15 @@ fun MainAppContent(
     val videoUiState by viewModel.videoUiState.collectAsState()
     val videoPlaybackState by viewModel.videoPlaybackState.collectAsState()
     val videoCastState by viewModel.videoCastState.collectAsState()
+    val hiddenItems by viewModel.hiddenItems.collectAsState()
+    val zipFiles by viewModel.zipFiles.collectAsState()
+    val archiveProgress by viewModel.archiveProgress.collectAsState()
 
     val allIndexedOrLoadedFiles = remember(indexedFiles, filesInCurrentDir, recentFiles) {
         (indexedFiles + filesInCurrentDir + recentFiles).distinctBy { it.path }
     }
 
-    // Modals
+    // Modals & Archive / Hidden Action State
     val isSearchOpen by viewModel.isSearchOpen.collectAsState()
     val isNotificationCenterOpen by viewModel.isNotificationCenterOpen.collectAsState()
     val isProfileOpen by viewModel.isProfileOpen.collectAsState()
@@ -235,10 +282,15 @@ fun MainAppContent(
     val activePdfFile by viewModel.activePdfFile.collectAsState()
     val isStorageAnalyzerOpen by viewModel.isStorageAnalyzerOpen.collectAsState()
     var isNearbyDevicesOpen by remember { mutableStateOf(false) }
-    var activeToolId by remember { mutableStateOf<String?>(null) }
+    var activeToolId by remember { mutableStateOf<String?>(pendingLauncherShortcutRoute) }
+    var isLauncherShortcutSession by remember { mutableStateOf(pendingLauncherShortcutRoute != null) }
     var activeGalleryInitialPath by remember { mutableStateOf<String?>(null) }
     var standaloneVideoPlayerLaunched by remember { mutableStateOf(false) }
     var initialSearchQuery by remember { mutableStateOf("") }
+    var pendingZipSelectionItems by remember { mutableStateOf<List<FileItem>?>(null) }
+    var pendingExtractArchiveItem by remember { mutableStateOf<FileItem?>(null) }
+    var pendingExtractEncrypted by remember { mutableStateOf(false) }
+    var pendingRestrictedHideItems by remember { mutableStateOf<List<HideActionOutcome.ScopedStorageRestricted>?>(null) }
 
     val currentUser by viewModel.currentUser.collectAsState()
     val isIntroCompleted by viewModel.isIntroCompleted.collectAsState()
@@ -257,12 +309,75 @@ fun MainAppContent(
     var sheetFileItem by remember { mutableStateOf<FileItem?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    val hiddenConsentLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.refreshStorage()
+            viewModel.showSnackbar("Permission granted. Retry hiding the selected item.")
+        }
+    }
+
     // Snackbar listener
     LaunchedEffect(snackbarMessage) {
         snackbarMessage?.let {
             snackbarHostState.showSnackbar(it)
             viewModel.clearSnackbar()
         }
+    }
+
+    LaunchedEffect(activeToolId) {
+        if (activeToolId == null) {
+            isLauncherShortcutSession = false
+        }
+    }
+
+    LaunchedEffect(widgetOpenHomeCounter) {
+        if (widgetOpenHomeCounter > 0) {
+            if (videoPlaybackState.isFullscreen) {
+                viewModel.videoController.setFullscreen(false)
+            }
+            if (videoPlaybackState.isPlayerOpen && !videoPlaybackState.isBackgroundAudioActive) {
+                viewModel.videoController.exitPlayerWithoutBackground()
+            }
+            if (musicState.isFullPlayerOpen) {
+                viewModel.musicController.closeFullPlayer()
+            }
+            viewModel.closeProfile()
+            viewModel.closeNotificationCenter()
+            viewModel.closeSearch()
+            viewModel.closePremium()
+            viewModel.closeVaultDialog()
+            viewModel.closeStorageAnalyzer()
+            sheetFileItem = null
+            standaloneVideoPlayerLaunched = false
+            activeGalleryInitialPath = null
+            isLauncherShortcutSession = false
+            activeToolId = null
+            viewModel.selectTab(2)
+        }
+    }
+
+    LaunchedEffect(launcherShortcutCounter, pendingLauncherShortcutRoute) {
+        val route = pendingLauncherShortcutRoute ?: return@LaunchedEffect
+        if (videoPlaybackState.isFullscreen) {
+            viewModel.videoController.setFullscreen(false)
+        }
+        if (videoPlaybackState.isPlayerOpen && route != "quick_videos") {
+            viewModel.videoController.exitPlayerWithoutBackground()
+        }
+        if (musicState.isFullPlayerOpen && route != "quick_music") {
+            viewModel.musicController.closeFullPlayer()
+        }
+        viewModel.closeProfile()
+        viewModel.closeNotificationCenter()
+        viewModel.closeSearch()
+        sheetFileItem = null
+        standaloneVideoPlayerLaunched = false
+        activeGalleryInitialPath = null
+        isLauncherShortcutSession = true
+        activeToolId = route
+        onConsumeLauncherShortcut()
     }
 
     LaunchedEffect(pendingCloudOAuthRedirectUri) {
@@ -506,7 +621,12 @@ fun MainAppContent(
         }
     }
 
-    var isAppLocked by remember { mutableStateOf(appSettings.appLockEnabled && viewModel.vaultManager.isPinSet()) }
+    var isAppLocked by remember { mutableStateOf(viewModel.vaultManager.shouldAutoLock(isColdLaunch = true)) }
+    LaunchedEffect(appSettings.appLockEnabled) {
+        if (!appSettings.appLockEnabled) {
+            isAppLocked = false
+        }
+    }
     val latestSettings by rememberUpdatedState(appSettings)
 
     // Enforce Stealth Mode (FLAG_SECURE blocks screenshots and hides recents thumbnail)
@@ -612,13 +732,14 @@ fun MainAppContent(
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshStorage()
                 viewModel.musicController.refreshAudioConnectionStatus()
+                com.example.widget.LinkUpWidgetScreenMonitor.ensureMonitoring(context)
                 if (latestSettings.appLockEnabled &&
-                    viewModel.vaultManager.isPinSet() &&
-                    viewModel.vaultManager.shouldAutoLock()
+                    viewModel.vaultManager.shouldAutoLock(isColdLaunch = false)
                 ) {
                     isAppLocked = true
                 }
             } else if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                viewModel.vaultManager.recordBackgrounded()
                 viewModel.musicController.onAppBackgrounded()
                 val curMusic = viewModel.musicController.state.value
                 if (curMusic.isPlaying && curMusic.settings.backgroundPlaybackEnabled) {
@@ -653,6 +774,7 @@ fun MainAppContent(
         } else if (activeToolId != null) {
             activeGalleryInitialPath = null
             standaloneVideoPlayerLaunched = false
+            isLauncherShortcutSession = false
             activeToolId = null
         } else if (viewModel.isMultiSelectMode) {
             viewModel.clearSelection()
@@ -673,6 +795,8 @@ fun MainAppContent(
             }
         }
     }
+
+    val hideBottomNavForShortcut = isLauncherShortcutSession && activeToolId != null
 
     CompositionLocalProvider(LocalHapticFeedback provides effectiveHaptic) {
     Scaffold(
@@ -721,17 +845,20 @@ fun MainAppContent(
                         onSkipNext = { viewModel.musicController.skipNext() }
                     )
                 }
-                LinkUpBottomNav(
-                    selectedTab = selectedTab,
-                    onTabSelected = { tab ->
-                        if (videoPlaybackState.isPlayerOpen && !videoPlaybackState.isBackgroundAudioActive) {
-                            viewModel.videoController.exitPlayerWithoutBackground()
+                if (!hideBottomNavForShortcut) {
+                    LinkUpBottomNav(
+                        selectedTab = selectedTab,
+                        onTabSelected = { tab ->
+                            if (videoPlaybackState.isPlayerOpen && !videoPlaybackState.isBackgroundAudioActive) {
+                                viewModel.videoController.exitPlayerWithoutBackground()
+                            }
+                            standaloneVideoPlayerLaunched = false
+                            isLauncherShortcutSession = false
+                            activeToolId = null
+                            viewModel.selectTab(tab)
                         }
-                        standaloneVideoPlayerLaunched = false
-                        activeToolId = null
-                        viewModel.selectTab(tab)
-                    }
-                )
+                    )
+                }
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -995,22 +1122,32 @@ fun MainAppContent(
                             onShowMessage = { msg -> viewModel.showSnackbar(msg) }
                         )
                     }
-                    "compress_zip" -> {
-                        ZipCompressPage(
-                            allFiles = allIndexedOrLoadedFiles,
-                            onCompress = { list, name, pw -> viewModel.compressToZipOp(list, name, pw) },
-                            onBack = { activeToolId = null },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
-                        )
-                    }
-                    "extract_archive" -> {
-                        val archives = allIndexedOrLoadedFiles.filter {
-                            !it.isDirectory && (it.category == FileCategory.ARCHIVES || it.extension.equals("zip", true))
-                        }
-                        ZipExtractPage(
-                            archives = archives,
+                    "compress_zip", "extract_archive" -> {
+                        ZipToolScreen(
+                            initialTab = if (activeToolId == "extract_archive") 1 else 0,
+                            zipFiles = zipFiles,
+                            initialBrowsePath = currentPath,
+                            quickFolders = viewModel.getLabeledQuickDestinationFolders(),
+                            listDirectoryItems = { path -> viewModel.listBrowseItemsForZipTool(path) },
+                            listSubdirectories = { path -> viewModel.listSubdirectories(path) },
+                            onCreateFolder = { parent, name -> viewModel.createFolderAndReturnSuccess(parent, name) },
+                            onCreateZip = { sources, destDir, name, pw, level, policy ->
+                                viewModel.createZipToDestination(sources, destDir, name, pw, level, policy)
+                            },
                             onInspectZip = { file, pw -> viewModel.inspectZipOp(file, pw) },
-                            onExtract = { file, pw -> viewModel.extractZipOp(file, pw) },
+                            onExtractZip = { archive, destDir, createSub, pw, policy ->
+                                viewModel.extractZipToDestination(archive, destDir, createSub, pw, policy)
+                            },
+                            onRenameZip = { item, newName -> viewModel.renameZipFile(item, newName) },
+                            onShareZip = { item ->
+                                when (val res = ShareHelper.shareFiles(context, listOf(item))) {
+                                    is ShareActionResult.Launched -> viewModel.showSnackbar(res.message)
+                                    is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                                }
+                            },
+                            onDeleteZip = { item -> viewModel.deleteZipFilePermanently(item) },
+                            archiveProgress = archiveProgress,
+                            onRefreshZipList = { viewModel.refreshZipFilesList() },
                             onBack = { activeToolId = null },
                             onShowMessage = { msg -> viewModel.showSnackbar(msg) }
                         )
@@ -1127,13 +1264,23 @@ fun MainAppContent(
                     "app_lock" -> {
                         AppLockPage(
                             isAppLockEnabled = appSettings.appLockEnabled,
-                            isBiometricsEnabled = appSettings.biometricsEnabled,
-                            onSaveSettings = { lock, bio, pin ->
-                                viewModel.setAppLockEnabled(lock)
-                                viewModel.setBiometricsEnabled(bio)
-                                viewModel.vaultManager.setPin(pin)
-                                viewModel.showSnackbar("Security preferences updated")
+                            isFingerprintEnabled = appSettings.fingerprintEnabled,
+                            isFaceEnabled = appSettings.faceEnabled,
+                            autoLockTimeoutMs = appSettings.autoLockTimeoutMs,
+                            onToggleAppLock = { enable ->
+                                viewModel.setAppLockEnabled(enable)
+                                viewModel.showSnackbar(if (enable) "App Lock activated" else "App Lock deactivated")
                             },
+                            onToggleFingerprint = { enabled ->
+                                viewModel.setFingerprintEnabled(enabled)
+                                viewModel.showSnackbar(if (enabled) "Fingerprint unlock enabled" else "Fingerprint unlock disabled")
+                            },
+                            onToggleFace = { enabled ->
+                                viewModel.setFaceEnabled(enabled)
+                                viewModel.showSnackbar(if (enabled) "Face ID unlock enabled" else "Face ID unlock disabled")
+                            },
+                            onAutoLockTimeoutChange = { ms -> viewModel.setAutoLockTimeoutMs(ms) },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
                             onBack = { activeToolId = null }
                         )
                     }
@@ -1147,10 +1294,26 @@ fun MainAppContent(
                     }
                     "hidden_files" -> {
                         HiddenFilesPage(
-                            hiddenFiles = indexedFiles.filter { it.isHidden },
-                            showHidden = showHiddenFiles,
-                            onToggleShowHidden = { viewModel.toggleShowHiddenFiles(it) },
-                            onFileClick = openFileItem,
+                            hiddenRecords = hiddenItems,
+                            quickFolders = viewModel.getLabeledQuickDestinationFolders(),
+                            listSubdirectories = { path -> viewModel.listSubdirectories(path) },
+                            onCreateFolder = { parent, name -> viewModel.createFolderAndReturnSuccess(parent, name) },
+                            onOpenRecord = { rec -> openFileItem(rec.toFileItem()) },
+                            onUnhideRecord = { rec -> viewModel.unhideItem(rec) },
+                            onRenameRecord = { rec, newName -> viewModel.renameHiddenItem(rec, newName) },
+                            onMoveRecord = { rec, targetDir, keepHidden -> viewModel.moveHiddenItem(rec, targetDir, keepHidden) },
+                            onShareRecord = { rec ->
+                                if (rec.isDirectory) {
+                                    viewModel.showSnackbar("Folders cannot be shared directly. ZIP or unhide first.")
+                                } else {
+                                    when (val res = ShareHelper.shareFiles(context, listOf(rec.toFileItem()))) {
+                                        is ShareActionResult.Launched -> viewModel.showSnackbar(res.message)
+                                        is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                                    }
+                                }
+                            },
+                            onDeleteRecord = { rec -> viewModel.deleteHiddenItemPermanently(rec) },
+                            listFolderChildren = { rec -> viewModel.listHiddenFolderChildren(rec) },
                             onBack = { activeToolId = null }
                         )
                     }
@@ -1707,6 +1870,7 @@ fun MainAppContent(
                             onDismissMissingLocation = {
                                 viewModel.dismissMissingLocationPrompt()
                             },
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
                             onBack = { activeToolId = null }
                         )
                     }
@@ -1881,18 +2045,58 @@ fun MainAppContent(
                             onMusicNext = { viewModel.musicController.skipNext() }
                         )
 
-                        1 -> FilesScreen(
-                            currentSource = currentSource,
-                            currentPath = currentPath,
-                            files = filesInCurrentDir,
-                            viewMode = viewMode,
-                            sortBy = sortBy,
-                            sortAscending = sortAscending,
-                            selectedCategory = selectedCategory,
-                            selectedFiles = selectedFiles,
-                            isMultiSelectMode = viewModel.isMultiSelectMode,
-                            hasClipboard = viewModel.hasClipboardContent,
-                            onSourceChange = { source -> viewModel.setSource(source) },
+                        1 -> {
+                            val availableFileSources = remember(storageDevices, cloudAccounts) {
+                                val physical = storageDevices
+                                    .filter { it.isConnected && it.totalBytes > 0L }
+                                    .map { it.source }
+                                    .distinct()
+                                val base = if (physical.isNotEmpty()) physical else listOf(StorageSource.LOCAL)
+                                val hasConnectedDrive = cloudAccounts.any {
+                                    it.provider == com.example.data.cloud.CloudProvider.GOOGLE_DRIVE &&
+                                        it.status == com.example.data.cloud.CloudConnectionStatus.CONNECTED
+                                }
+                                if (hasConnectedDrive && StorageSource.GOOGLE_DRIVE !in base) {
+                                    base + StorageSource.GOOGLE_DRIVE
+                                } else {
+                                    base
+                                }
+                            }
+                            val selectedItemsForBar = remember(selectedFiles, filesInCurrentDir, indexedFiles) {
+                                (filesInCurrentDir + indexedFiles)
+                                    .filter { selectedFiles.contains(it.id) }
+                                    .distinctBy { it.path }
+                            }
+                            FilesScreen(
+                                currentSource = currentSource,
+                                availableSources = availableFileSources,
+                                currentPath = currentPath,
+                                files = filesInCurrentDir,
+                                viewMode = viewMode,
+                                sortBy = sortBy,
+                                sortAscending = sortAscending,
+                                selectedCategory = selectedCategory,
+                                selectedFiles = selectedFiles,
+                                isMultiSelectMode = viewModel.isMultiSelectMode,
+                                hasClipboard = viewModel.hasClipboardContent,
+                                onSourceChange = { source ->
+                                    if (source == StorageSource.GOOGLE_DRIVE) {
+                                        val match = cloudAccounts.firstOrNull {
+                                            it.provider == com.example.data.cloud.CloudProvider.GOOGLE_DRIVE &&
+                                                it.status == com.example.data.cloud.CloudConnectionStatus.CONNECTED
+                                        } ?: cloudAccounts.firstOrNull {
+                                            it.provider == com.example.data.cloud.CloudProvider.GOOGLE_DRIVE
+                                        }
+                                        if (match != null) {
+                                            viewModel.cloudController.openAccountFolder(match)
+                                            activeToolId = "quick_cloud_storage"
+                                        } else {
+                                            viewModel.setSource(source)
+                                        }
+                                    } else {
+                                        viewModel.setSource(source)
+                                    }
+                                },
                             onNavigateTo = { path -> viewModel.loadDirectory(path) },
                             onNavigateUp = { viewModel.navigateUp() },
                             onToggleViewMode = {
@@ -1913,7 +2117,28 @@ fun MainAppContent(
                             onCopySelected = { viewModel.copySelected() },
                             onCutSelected = { viewModel.cutSelected() },
                             onPasteClipboard = { viewModel.pasteClipboard() },
-                            onCompressSelected = { viewModel.compressSelected() },
+                            onCompressSelected = {
+                                if (selectedItemsForBar.isNotEmpty()) {
+                                    pendingZipSelectionItems = selectedItemsForBar
+                                }
+                            },
+                            canExtractSelected = selectedItemsForBar.size == 1 &&
+                                !selectedItemsForBar.first().isDirectory &&
+                                selectedItemsForBar.first().extension.equals("zip", ignoreCase = true),
+                            onExtractSelected = {
+                                val target = selectedItemsForBar.firstOrNull()
+                                if (target != null) {
+                                    coroutineScope.launch {
+                                        pendingExtractEncrypted = (viewModel.inspectZipOp(target, null) as? ToolResult.Success)?.data?.isEncrypted == true
+                                        pendingExtractArchiveItem = target
+                                    }
+                                }
+                            },
+                            onHideSelected = {
+                                viewModel.hideFiles(selectedItemsForBar) { restricted ->
+                                    pendingRestrictedHideItems = restricted
+                                }
+                            },
                             onCreateFolder = { name -> viewModel.createFolder(name) },
                             onCreateTextFile = { name, content -> viewModel.createNewTextFile(name, content) },
                             hasStoragePermission = viewModel.hasStoragePermission(),
@@ -1927,6 +2152,7 @@ fun MainAppContent(
                             folderFirstSorting = appSettings.folderFirstSorting,
                             confirmBeforeDelete = appSettings.confirmBeforeDelete
                         )
+                        }
 
                         2 -> HomeScreen(
                             devices = storageDevices,
@@ -2024,7 +2250,7 @@ fun MainAppContent(
                             scanState = scanState,
                             categoryBreakdown = viewModel.getCategoryStorageBreakdown(),
                             externalAccountsCount = externalAccounts.size,
-                            isPinSet = viewModel.vaultManager.isPinSet(),
+                            isPinSet = viewModel.vaultManager.hasCredentialSet(),
                             onAccentColorChange = { argb -> viewModel.setAccentColor(argb) },
                             onToggleFrostedGlass = { enabled -> viewModel.setFrostedGlassEnabled(enabled) },
                             onToggleAnimatedWaves = { enabled -> viewModel.setAnimatedWavesEnabled(enabled) },
@@ -2062,6 +2288,19 @@ fun MainAppContent(
                             onToggleIncognitoBrowsing = { enabled -> viewModel.setIncognitoBrowsing(enabled) },
                             onAutoLockTimeoutChange = { ms -> viewModel.setAutoLockTimeoutMs(ms) },
                             onChangePin = { cur, newPin -> viewModel.changeMasterPin(cur, newPin) },
+                            onSelectAppLockMethod = { method -> viewModel.setAppLockAuthMethod(method) },
+                            onChangeAppLockCredential = { method, cur, newSecret ->
+                                viewModel.changeAppLockCredential(method, cur, newSecret)
+                            },
+                            onVerifyAppLockCredential = { secret -> viewModel.verifyAppLockCredential(secret) },
+                            onToggleFingerprint = { enabled ->
+                                viewModel.setFingerprintEnabled(enabled)
+                                viewModel.showSnackbar(if (enabled) "Fingerprint enabled" else "Fingerprint disabled")
+                            },
+                            onToggleFace = { enabled ->
+                                viewModel.setFaceEnabled(enabled)
+                                viewModel.showSnackbar(if (enabled) "Face unlock enabled" else "Face unlock disabled")
+                            },
                             onRequestStoragePermission = requestStorageAccess,
                             onToggleTwoFactor = { enabled -> viewModel.setTwoFactorEnabled(enabled) },
                             onToggleNotificationsMaster = { enabled -> viewModel.setNotificationsEnabled(enabled) },
@@ -2127,7 +2366,20 @@ fun MainAppContent(
             onDelete = { file -> viewModel.moveToTrash(file) },
             onFavoriteToggle = { file -> viewModel.toggleFavorite(file) },
             onMoveToVault = { file -> viewModel.moveToVault(file) },
-            onExtract = { file -> viewModel.extractArchive(file) },
+            onExtract = { file ->
+                coroutineScope.launch {
+                    pendingExtractEncrypted = (viewModel.inspectZipOp(file, null) as? ToolResult.Success)?.data?.isEncrypted == true
+                    pendingExtractArchiveItem = file
+                }
+            },
+            onCompressToZip = { file ->
+                pendingZipSelectionItems = listOf(file)
+            },
+            onHide = { file ->
+                viewModel.hideFiles(listOf(file)) { restricted ->
+                    pendingRestrictedHideItems = restricted
+                }
+            },
             onUploadToCloud = { file ->
                 when {
                     cloudAccounts.isEmpty() -> {
@@ -2424,51 +2676,149 @@ fun MainAppContent(
         )
     }
 
-    if (isAppLocked) {
-        AppLockGateOverlay(
-            biometricsEnabled = appSettings.biometricsEnabled,
-            accentColor = Color(appSettings.accentColorArgb),
-            onVerifyPin = { pin -> viewModel.verifyAppLockPin(pin) },
-            onBiometricUnlock = {
-                BiometricAuthHelper.authenticate(
-                    context = context,
-                    title = "Unlock LinkUp",
-                    subtitle = "Confirm biometrics to continue",
-                    onSuccess = {
-                        viewModel.vaultManager.recordUnlock()
-                        isAppLocked = false
-                    },
-                    onError = { err ->
-                        viewModel.showSnackbar(err)
-                    }
+    pendingZipSelectionItems?.let { itemsToZip ->
+        val defaultDest = remember(currentPath, itemsToZip) {
+            File(itemsToZip.firstOrNull()?.path ?: currentPath).parentFile
+                ?.takeIf { it.exists() && it.canWrite() }
+                ?: File(currentPath)
+        }
+        CreateZipDialog(
+            selectedItems = itemsToZip,
+            defaultDestinationDir = defaultDest,
+            quickFolders = viewModel.getLabeledQuickDestinationFolders(),
+            listSubdirectories = { path -> viewModel.listSubdirectories(path) },
+            onCreateFolder = { parent, name -> viewModel.createFolderAndReturnSuccess(parent, name) },
+            onConfirm = { archiveName, destDir, password, compressionLevel, policy ->
+                pendingZipSelectionItems = null
+                viewModel.compressToZipFromSelection(
+                    sources = itemsToZip,
+                    destinationDir = destDir,
+                    archiveName = archiveName,
+                    password = password,
+                    compressionLevel = compressionLevel,
+                    duplicatePolicy = policy
                 )
             },
-            onUnlocked = {
-                viewModel.vaultManager.recordUnlock()
-                isAppLocked = false
-            }
+            onDismiss = { pendingZipSelectionItems = null }
+        )
+    }
+
+    pendingExtractArchiveItem?.let { archiveToExtract ->
+        val defaultExtractDir = remember(archiveToExtract, currentPath) {
+            File(archiveToExtract.path).parentFile?.takeIf { it.exists() && it.canWrite() }
+                ?: File(currentPath)
+        }
+        ExtractZipDialog(
+            archive = archiveToExtract,
+            defaultDestinationDir = defaultExtractDir,
+            isEncrypted = pendingExtractEncrypted,
+            quickFolders = viewModel.getLabeledQuickDestinationFolders(),
+            listSubdirectories = { path -> viewModel.listSubdirectories(path) },
+            onCreateFolder = { parent, name -> viewModel.createFolderAndReturnSuccess(parent, name) },
+            onConfirm = { destDir, createSubfolder, password, policy ->
+                pendingExtractArchiveItem = null
+                viewModel.extractZipFromSelection(
+                    archive = archiveToExtract,
+                    destinationDir = destDir,
+                    createSubfolder = createSubfolder,
+                    password = password,
+                    duplicatePolicy = policy
+                )
+            },
+            onDismiss = { pendingExtractArchiveItem = null }
+        )
+    }
+
+    archiveProgress?.takeIf { activeToolId != "compress_zip" && activeToolId != "extract_archive" }?.let { progress ->
+        ArchiveProgressOverlayDialog(progress = progress)
+    }
+
+    pendingRestrictedHideItems?.let { restricted ->
+        ScopedStorageRestrictionDialog(
+            restrictedItems = restricted,
+            onOpenAllFilesAccess = {
+                if (com.example.util.StoragePermissionHelper.needsAllFilesAccess()) {
+                    try {
+                        context.startActivity(com.example.util.StoragePermissionHelper.createAllFilesAccessIntent(context))
+                    } catch (_: Exception) {
+                        requestStorageAccess()
+                    }
+                } else {
+                    requestStorageAccess()
+                }
+            },
+            onLaunchSystemConsent = { sender ->
+                try {
+                    hiddenConsentLauncher.launch(
+                        androidx.activity.result.IntentSenderRequest.Builder(sender).build()
+                    )
+                } catch (_: Exception) {
+                    viewModel.showSnackbar("Unable to launch Android media consent dialog.")
+                }
+            },
+            onDismiss = { pendingRestrictedHideItems = null }
+        )
+    }
+
+    if (isAppLocked) {
+        var lockFeedback by remember { mutableStateOf<String?>(null) }
+        val triggerBiometricUnlock: () -> Unit = {
+            BiometricAuthHelper.authenticate(
+                context = context,
+                title = "Unlock LinkUp",
+                subtitle = "Confirm with Fingerprint or Face ID to open LinkUp",
+                negativeButtonText = "Cancel",
+                onSuccess = {
+                    lockFeedback = null
+                    viewModel.vaultManager.recordUnlock()
+                    isAppLocked = false
+                },
+                onError = { err ->
+                    lockFeedback = err
+                },
+                onCancel = {
+                    lockFeedback = "Authentication cancelled. Use Fingerprint or Face ID to unlock."
+                }
+            )
+        }
+        AppLockGateOverlay(
+            fingerprintEnabled = appSettings.fingerprintEnabled,
+            faceEnabled = appSettings.faceEnabled,
+            accentColor = Color(appSettings.accentColorArgb),
+            authError = lockFeedback,
+            onBiometricUnlock = triggerBiometricUnlock
         )
     }
     }
 }
 
 @Composable
-private fun AppLockGateOverlay(
-    biometricsEnabled: Boolean,
+internal fun AppLockGateOverlay(
+    fingerprintEnabled: Boolean,
+    faceEnabled: Boolean,
     accentColor: Color,
-    onVerifyPin: (String) -> Boolean,
-    onBiometricUnlock: () -> Unit,
-    onUnlocked: () -> Unit
+    authError: String? = null,
+    onBiometricUnlock: () -> Unit
 ) {
-    var pinInput by remember { mutableStateOf("") }
-    var pinError by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    var bioCapabilities by remember(context) { mutableStateOf(BiometricAuthHelper.getHardwareCapabilities(context)) }
+    val canUseFingerprint = fingerprintEnabled && bioCapabilities.canUseFingerprint
+    val canUseFace = faceEnabled && bioCapabilities.canUseFace
+
+    LaunchedEffect(Unit) {
+        if (bioCapabilities.canUseAnyBiometric) {
+            onBiometricUnlock()
+        }
+    }
 
     BackHandler(enabled = true) {
         // Block back press while locked
     }
 
     Surface(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("app_lock_gate_overlay"),
         color = MaterialTheme.colorScheme.background
     ) {
         Column(
@@ -2493,58 +2843,125 @@ private fun AppLockGateOverlay(
             Text("LinkUp Locked", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Enter your Master PIN to access your files",
+                text = "Verify with Fingerprint or Face ID to access LinkUp",
                 fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(20.dp))
-
-            OutlinedTextField(
-                value = pinInput,
-                onValueChange = {
-                    pinInput = it.filter { ch -> ch.isDigit() }
-                    pinError = null
-                },
-                label = { Text("Master PIN") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            if (pinError != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(pinError ?: "", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+            if (!authError.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = authError,
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("app_lock_gate_error")
+                )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-            Button(
-                onClick = {
-                    if (onVerifyPin(pinInput)) {
-                        onUnlocked()
-                    } else {
-                        pinError = "Incorrect PIN. Try again."
+            if (canUseFingerprint) {
+                Button(
+                    onClick = {
+                        bioCapabilities = BiometricAuthHelper.getHardwareCapabilities(context)
+                        onBiometricUnlock()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("app_lock_gate_fingerprint_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                ) {
+                    Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Unlock with Fingerprint", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (canUseFace) {
+                if (canUseFingerprint) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+                Button(
+                    onClick = {
+                        bioCapabilities = BiometricAuthHelper.getHardwareCapabilities(context)
+                        onBiometricUnlock()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("app_lock_gate_face_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                ) {
+                    Icon(Icons.Default.Face, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Unlock with Face ID", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (!canUseFingerprint && !canUseFace && bioCapabilities.canUseAnyBiometric) {
+                Button(
+                    onClick = {
+                        bioCapabilities = BiometricAuthHelper.getHardwareCapabilities(context)
+                        onBiometricUnlock()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("app_lock_gate_biometric_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                ) {
+                    Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Unlock with Biometrics", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (!bioCapabilities.canUseAnyBiometric) {
+                Text(
+                    text = bioCapabilities.statusMessage,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                if (bioCapabilities.hasAnyHardware && !bioCapabilities.isBiometricEnrolled) {
+                    Button(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(BiometricAuthHelper.createBiometricEnrollIntent())
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("app_lock_gate_enroll_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                    ) {
+                        Text("Enroll Fingerprint or Face ID", fontWeight = FontWeight.Bold)
                     }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = accentColor)
-            ) {
-                Text("Unlock", fontWeight = FontWeight.Bold)
-            }
-
-            if (biometricsEnabled) {
-                Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
                 OutlinedButton(
-                    onClick = onBiometricUnlock,
-                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        bioCapabilities = BiometricAuthHelper.getHardwareCapabilities(context)
+                        if (bioCapabilities.canUseAnyBiometric) {
+                            onBiometricUnlock()
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("app_lock_gate_retry_button"),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Use Biometrics", fontWeight = FontWeight.Bold)
+                    Text("Retry Biometric Check", fontWeight = FontWeight.Bold)
                 }
             }
         }

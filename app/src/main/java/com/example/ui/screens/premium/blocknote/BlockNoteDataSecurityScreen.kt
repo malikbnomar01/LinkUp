@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -75,6 +76,7 @@ fun BlockNoteDataSecurityScreen(
     onBack: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var selectedTab by remember { mutableStateOf(0) }
@@ -303,9 +305,19 @@ fun BlockNoteDataSecurityScreen(
                                                 Icon(Icons.Default.Restore, contentDescription = "Restore", tint = Color(0xFF10B981))
                                             }
                                             IconButton(onClick = {
-                                                ShareSoundManager.playTransferError()
-                                                scope.launch { noteRepository.deleteNote(note) }
-                                                onShowMessage("Permanently deleted")
+                                                com.example.util.BiometricAuthHelper.authenticate(
+                                                    context = context,
+                                                    title = "Delete Note Permanently",
+                                                    subtitle = "Confirm with Fingerprint or Face ID to delete from Trash",
+                                                    negativeButtonText = "Cancel",
+                                                    onSuccess = {
+                                                        ShareSoundManager.playTransferError()
+                                                        scope.launch { noteRepository.deleteNote(note) }
+                                                        onShowMessage("Permanently deleted")
+                                                    },
+                                                    onError = { err -> onShowMessage(err) },
+                                                    onCancel = { onShowMessage("Fingerprint or Face ID authentication required.") }
+                                                )
                                             }) {
                                                 Icon(Icons.Default.DeleteForever, contentDescription = "Delete", tint = Color(0xFFEF4444))
                                             }
@@ -445,14 +457,29 @@ fun BlockNoteDataSecurityScreen(
         AlertDialog(
             onDismissRequest = { showEmptyTrashDialog = false },
             title = { Text("Empty Trash", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
-            text = { Text("Permanently delete all items in Trash? This action cannot be undone.", fontSize = 13.sp) },
+            text = {
+                Text(
+                    "Permanently delete all items in Trash? This action cannot be undone and requires Fingerprint or Face ID authentication.",
+                    fontSize = 13.sp
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
-                        ShareSoundManager.playTransferError()
-                        scope.launch { noteRepository.emptyTrash() }
                         showEmptyTrashDialog = false
-                        onShowMessage("Trash emptied")
+                        com.example.util.BiometricAuthHelper.authenticate(
+                            context = context,
+                            title = "Empty Notes Trash",
+                            subtitle = "Confirm with Fingerprint or Face ID to permanently delete all notes",
+                            negativeButtonText = "Cancel",
+                            onSuccess = {
+                                ShareSoundManager.playTransferError()
+                                scope.launch { noteRepository.emptyTrash() }
+                                onShowMessage("Trash emptied")
+                            },
+                            onError = { err -> onShowMessage(err) },
+                            onCancel = { onShowMessage("Fingerprint or Face ID authentication required.") }
+                        )
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
                     shape = RoundedCornerShape(8.dp)

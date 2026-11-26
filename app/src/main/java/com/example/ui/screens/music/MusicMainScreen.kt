@@ -57,9 +57,14 @@ import com.example.data.music.MusicSection
 import com.example.data.music.MusicSettingsState
 import com.example.data.music.MusicTrack
 import com.example.data.music.MusicUiState
+import com.example.ui.components.FileDestinationMode
+import com.example.ui.components.FileDestinationPickerDialog
+import com.example.ui.components.FileMoveToTrashConfirmDialog
+import com.example.ui.components.FileRenameDialog
 import com.example.util.ShareActionResult
 import com.example.util.ShareHelper
 import com.example.widget.MusicWidgetUpdater
+import java.io.File
 
 @Composable
 fun MusicMainScreen(
@@ -88,7 +93,15 @@ fun MusicMainScreen(
     onOpenFullPlayer: () -> Unit,
     onShowMessage: (String) -> Unit,
     useTransparentBackground: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    confirmBeforeDelete: Boolean = true,
+    onRenameTrack: (MusicTrack, String) -> Unit = { _, _ -> },
+    onMoveTrack: (MusicTrack, String) -> Unit = { _, _ -> },
+    onCopyTrack: (MusicTrack, String) -> Unit = { _, _ -> },
+    onDeleteTrack: (MusicTrack) -> Unit = {},
+    getQuickFolders: () -> List<File> = { emptyList() },
+    listSubdirectories: suspend (String) -> List<File> = { emptyList() },
+    onCreateFolder: suspend (String, String) -> File? = { _, _ -> null }
 ) {
     val context = LocalContext.current
     var selectedSection by remember(initialSection) { mutableStateOf(initialSection) }
@@ -96,6 +109,9 @@ fun MusicMainScreen(
     var menuSourcePlaylist by remember { mutableStateOf<MusicPlaylist?>(null) }
     var addToPlaylistTrack by remember { mutableStateOf<MusicTrack?>(null) }
     var infoTrack by remember { mutableStateOf<MusicTrack?>(null) }
+    var renameTrack by remember { mutableStateOf<MusicTrack?>(null) }
+    var destinationTarget by remember { mutableStateOf<Pair<MusicTrack, FileDestinationMode>?>(null) }
+    var deleteConfirmTrack by remember { mutableStateOf<MusicTrack?>(null) }
 
     BackHandler(enabled = true) {
         if (selectedSection != MusicSection.ALL_SONGS) {
@@ -398,7 +414,17 @@ fun MusicMainScreen(
                     is ShareActionResult.Failure -> onShowMessage(res.error)
                 }
             },
-            onShowInfo = { infoTrack = trk }
+            onShowInfo = { infoTrack = trk },
+            onRename = { renameTrack = trk },
+            onMove = { destinationTarget = trk to FileDestinationMode.MOVE },
+            onCopy = { destinationTarget = trk to FileDestinationMode.COPY },
+            onDelete = {
+                if (confirmBeforeDelete) {
+                    deleteConfirmTrack = trk
+                } else {
+                    onDeleteTrack(trk)
+                }
+            }
         )
     }
 
@@ -422,6 +448,49 @@ fun MusicMainScreen(
         MusicTrackInfoDialog(
             track = trk,
             onDismiss = { infoTrack = null }
+        )
+    }
+
+    renameTrack?.let { trk ->
+        FileRenameDialog(
+            file = trk.toFileItem(),
+            primaryAccent = MusicPalette.RedAccent,
+            titleText = "Rename Audio",
+            onDismiss = { renameTrack = null },
+            onConfirmRename = { newName ->
+                onRenameTrack(trk, newName)
+                renameTrack = null
+            }
+        )
+    }
+
+    destinationTarget?.let { (trk, mode) ->
+        FileDestinationPickerDialog(
+            file = trk.toFileItem(),
+            mode = mode,
+            primaryAccent = MusicPalette.RedAccent,
+            getQuickFolders = getQuickFolders,
+            listSubdirectories = listSubdirectories,
+            onCreateFolder = onCreateFolder,
+            onDismiss = { destinationTarget = null },
+            onConfirmDestination = { destPath ->
+                when (mode) {
+                    FileDestinationMode.MOVE -> onMoveTrack(trk, destPath)
+                    FileDestinationMode.COPY -> onCopyTrack(trk, destPath)
+                }
+                destinationTarget = null
+            }
+        )
+    }
+
+    deleteConfirmTrack?.let { trk ->
+        FileMoveToTrashConfirmDialog(
+            item = trk.toFileItem(),
+            onDismiss = { deleteConfirmTrack = null },
+            onConfirm = {
+                onDeleteTrack(trk)
+                deleteConfirmTrack = null
+            }
         )
     }
 }

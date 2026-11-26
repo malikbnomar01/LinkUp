@@ -77,6 +77,9 @@ import com.example.data.gallery.GalleryLibraryStore
 import com.example.data.gallery.GalleryPermissionState
 import com.example.data.gallery.GalleryTopTab
 import com.example.data.gallery.GalleryUiState
+import com.example.ui.components.CategorySearchBar
+import com.example.ui.components.EmptySearchResultsState
+import java.io.File
 
 /**
  * Minimalist dark-grey & red-accent Image Gallery integrated into LinkUp.
@@ -96,8 +99,15 @@ fun GalleryScreen(
     initialImagePath: String? = null,
     applySystemBarInsets: Boolean = false,
     useTransparentBackground: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRenameImage: (GalleryImage, String) -> Unit = { _, _ -> },
+    onMoveImage: (GalleryImage, String) -> Unit = { _, _ -> },
+    onCopyImage: (GalleryImage, String) -> Unit = { _, _ -> },
+    getQuickFolders: () -> List<File> = { emptyList() },
+    listSubdirectories: suspend (String) -> List<File> = { emptyList() },
+    onCreateFolder: suspend (String, String) -> File? = { _, _ -> null }
 ) {
+    var searchQuery by remember { mutableStateOf("") }
     var bottomSection by remember { mutableStateOf(GalleryBottomSection.PHOTOS) }
     var topTab by remember { mutableStateOf(GalleryTopTab.PHOTOS) }
     var selectedAlbumId by remember { mutableStateOf<String?>(null) }
@@ -129,8 +139,52 @@ fun GalleryScreen(
     val favoritesGridState = rememberLazyGridState()
     val albumDetailGridState = remember(selectedAlbumId) { LazyGridState() }
 
-    val activeAlbum: GalleryAlbum? = remember(state.albums, selectedAlbumId) {
-        selectedAlbumId?.let { id -> state.albums.firstOrNull { it.id == id } }
+    val filteredAllImages = remember(state.allImages, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) state.allImages
+        else state.allImages.filter {
+            it.name.contains(q, ignoreCase = true) ||
+                it.bucketName.contains(q, ignoreCase = true)
+        }
+    }
+
+    val baseDateGroups = remember(state.dateGroups, state.allImages) {
+        if (state.dateGroups.isNotEmpty()) state.dateGroups
+        else GalleryLibraryStore.groupImagesByDate(state.allImages)
+    }
+
+    val filteredDateGroups = remember(baseDateGroups, filteredAllImages, searchQuery) {
+        if (searchQuery.isBlank()) baseDateGroups
+        else GalleryLibraryStore.groupImagesByDate(filteredAllImages)
+    }
+
+    val filteredAlbums = remember(state.albums, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) {
+            state.albums
+        } else {
+            state.albums.mapNotNull { album ->
+                val matchingImages = if (album.name.contains(q, ignoreCase = true)) {
+                    album.images
+                } else {
+                    album.images.filter { it.name.contains(q, ignoreCase = true) }
+                }
+                if (matchingImages.isEmpty()) null else album.copy(images = matchingImages)
+            }
+        }
+    }
+
+    val filteredFavoriteImages = remember(state.favoriteImages, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) state.favoriteImages
+        else state.favoriteImages.filter {
+            it.name.contains(q, ignoreCase = true) ||
+                it.bucketName.contains(q, ignoreCase = true)
+        }
+    }
+
+    val activeAlbum: GalleryAlbum? = remember(filteredAlbums, selectedAlbumId) {
+        selectedAlbumId?.let { id -> filteredAlbums.firstOrNull { it.id == id } }
     }
 
     // Resolve the current visible flat image list for "Select All" and Multi-Select actions
@@ -138,14 +192,14 @@ fun GalleryScreen(
         bottomSection,
         topTab,
         activeAlbum,
-        state.allImages,
-        state.favoriteImages
+        filteredAllImages,
+        filteredFavoriteImages
     ) {
         when (bottomSection) {
-            GalleryBottomSection.FAVORITES -> state.favoriteImages
+            GalleryBottomSection.FAVORITES -> filteredFavoriteImages
             GalleryBottomSection.PHOTOS -> when {
                 activeAlbum != null -> activeAlbum.images
-                topTab == GalleryTopTab.PHOTOS -> state.allImages
+                topTab == GalleryTopTab.PHOTOS -> filteredAllImages
                 else -> emptyList()
             }
         }
@@ -499,6 +553,22 @@ fun GalleryScreen(
                         onOpenSettings = onOpenAppSettings
                     )
                 } else {
+                    if (!isSelectionMode) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            CategorySearchBar(
+                                query = searchQuery,
+                                onQueryChange = { searchQuery = it },
+                                placeholder = "Search images...",
+                                testTagPrefix = "gallery_search",
+                                accentColor = GalleryPalette.RedAccent
+                            )
+                        }
+                    }
+
                     AnimatedContent(
                         targetState = Triple(bottomSection, topTab, activeAlbum?.id),
                         transitionSpec = {
@@ -509,121 +579,173 @@ fun GalleryScreen(
                     ) { (section, tab, albumId) ->
                         when (section) {
                             GalleryBottomSection.FAVORITES -> {
-                                if (state.favoriteImages.isEmpty()) {
-                                    GalleryEmptyState(
-                                        icon = Icons.Default.FavoriteBorder,
-                                        title = "No Favorites Yet",
-                                        subtitle = "Tap the heart button while viewing any photo to save it to Favorites.",
-                                        modifier = Modifier.testTag("gallery_favorites_empty")
-                                    )
-                                } else {
-                                    FlatImageThreeColumnGrid(
-                                        images = state.favoriteImages,
-                                        gridState = favoritesGridState,
-                                        isSelectionMode = isSelectionMode,
-                                        selectedKeys = selectedKeys,
-                                        onImageClick = { img ->
-                                            if (isSelectionMode) toggleImageSelection(img)
-                                            else openImageInViewer(img, state.favoriteImages)
-                                        },
-                                        onImageLongClick = { img ->
-                                            isSelectionMode = true
-                                            toggleImageSelection(img)
-                                        },
-                                        modifier = Modifier.testTag("gallery_favorites_grid")
-                                    )
+                                when {
+                                    state.favoriteImages.isEmpty() -> {
+                                        GalleryEmptyState(
+                                            icon = Icons.Default.FavoriteBorder,
+                                            title = "No Favorites Yet",
+                                            subtitle = "Tap the heart button while viewing any photo to save it to Favorites.",
+                                            modifier = Modifier.testTag("gallery_favorites_empty")
+                                        )
+                                    }
+                                    filteredFavoriteImages.isEmpty() && searchQuery.isNotBlank() -> {
+                                        EmptySearchResultsState(
+                                            query = searchQuery.trim(),
+                                            categoryLabel = "favorite images",
+                                            accentColor = GalleryPalette.RedAccent,
+                                            onClearSearch = { searchQuery = "" },
+                                            testTag = "gallery_search_empty_state",
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    else -> {
+                                        FlatImageThreeColumnGrid(
+                                            images = filteredFavoriteImages,
+                                            gridState = favoritesGridState,
+                                            isSelectionMode = isSelectionMode,
+                                            selectedKeys = selectedKeys,
+                                            onImageClick = { img ->
+                                                if (isSelectionMode) toggleImageSelection(img)
+                                                else openImageInViewer(img, filteredFavoriteImages)
+                                            },
+                                            onImageLongClick = { img ->
+                                                isSelectionMode = true
+                                                toggleImageSelection(img)
+                                            },
+                                            modifier = Modifier.testTag("gallery_favorites_grid")
+                                        )
+                                    }
                                 }
                             }
 
                             GalleryBottomSection.PHOTOS -> {
                                 if (albumId != null) {
-                                    val album = state.albums.firstOrNull { it.id == albumId }
-                                    if (album == null || album.images.isEmpty()) {
-                                        GalleryEmptyState(
-                                            icon = Icons.Default.FolderOpen,
-                                            title = "Album Empty",
-                                            subtitle = "No images remain in this folder.",
-                                            actionLabel = "Back to Albums",
-                                            onAction = { selectedAlbumId = null }
-                                        )
-                                    } else {
-                                        val albumDateGroups = remember(album.images) {
-                                            GalleryLibraryStore.groupImagesByDate(album.images)
+                                    val album = filteredAlbums.firstOrNull { it.id == albumId }
+                                    when {
+                                        (album == null || album.images.isEmpty()) && searchQuery.isNotBlank() -> {
+                                            EmptySearchResultsState(
+                                                query = searchQuery.trim(),
+                                                categoryLabel = "images",
+                                                accentColor = GalleryPalette.RedAccent,
+                                                onClearSearch = { searchQuery = "" },
+                                                testTag = "gallery_search_empty_state",
+                                                modifier = Modifier.fillMaxSize()
+                                            )
                                         }
-                                        DateGroupedThreeColumnGrid(
-                                            dateGroups = albumDateGroups,
-                                            gridState = albumDetailGridState,
-                                            isSelectionMode = isSelectionMode,
-                                            selectedKeys = selectedKeys,
-                                            onImageClick = { img ->
-                                                if (isSelectionMode) toggleImageSelection(img)
-                                                else openImageInViewer(img, album.images)
-                                            },
-                                            onImageLongClick = { img ->
-                                                isSelectionMode = true
-                                                toggleImageSelection(img)
-                                            },
-                                            modifier = Modifier.testTag("gallery_album_detail_grid")
-                                        )
+                                        album == null || album.images.isEmpty() -> {
+                                            GalleryEmptyState(
+                                                icon = Icons.Default.FolderOpen,
+                                                title = "Album Empty",
+                                                subtitle = "No images remain in this folder.",
+                                                actionLabel = "Back to Albums",
+                                                onAction = { selectedAlbumId = null }
+                                            )
+                                        }
+                                        else -> {
+                                            val albumDateGroups = remember(album.images) {
+                                                GalleryLibraryStore.groupImagesByDate(album.images)
+                                            }
+                                            DateGroupedThreeColumnGrid(
+                                                dateGroups = albumDateGroups,
+                                                gridState = albumDetailGridState,
+                                                isSelectionMode = isSelectionMode,
+                                                selectedKeys = selectedKeys,
+                                                onImageClick = { img ->
+                                                    if (isSelectionMode) toggleImageSelection(img)
+                                                    else openImageInViewer(img, album.images)
+                                                },
+                                                onImageLongClick = { img ->
+                                                    isSelectionMode = true
+                                                    toggleImageSelection(img)
+                                                },
+                                                modifier = Modifier.testTag("gallery_album_detail_grid")
+                                            )
+                                        }
                                     }
                                 } else if (tab == GalleryTopTab.ALBUMS) {
-                                    if (state.albums.isEmpty()) {
-                                        GalleryEmptyState(
-                                            icon = Icons.Default.FolderOpen,
-                                            title = "No Albums Found",
-                                            subtitle = "Image folders on your device will appear here automatically.",
-                                            actionLabel = "Refresh",
-                                            onAction = onRefresh,
-                                            modifier = Modifier.testTag("gallery_albums_empty")
-                                        )
-                                    } else {
-                                        LazyVerticalGrid(
-                                            columns = GridCells.Fixed(2),
-                                            state = albumsGridState,
-                                            contentPadding = PaddingValues(12.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .testTag("gallery_albums_grid")
-                                        ) {
-                                            items(
-                                                items = state.albums,
-                                                key = { it.id }
-                                            ) { album ->
-                                                GalleryAlbumCard(
-                                                    album = album,
-                                                    onClick = { selectedAlbumId = album.id }
-                                                )
+                                    when {
+                                        state.albums.isEmpty() -> {
+                                            GalleryEmptyState(
+                                                icon = Icons.Default.FolderOpen,
+                                                title = "No Albums Found",
+                                                subtitle = "Image folders on your device will appear here automatically.",
+                                                actionLabel = "Refresh",
+                                                onAction = onRefresh,
+                                                modifier = Modifier.testTag("gallery_albums_empty")
+                                            )
+                                        }
+                                        filteredAlbums.isEmpty() && searchQuery.isNotBlank() -> {
+                                            EmptySearchResultsState(
+                                                query = searchQuery.trim(),
+                                                categoryLabel = "albums",
+                                                accentColor = GalleryPalette.RedAccent,
+                                                onClearSearch = { searchQuery = "" },
+                                                testTag = "gallery_search_empty_state",
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                        else -> {
+                                            LazyVerticalGrid(
+                                                columns = GridCells.Fixed(2),
+                                                state = albumsGridState,
+                                                contentPadding = PaddingValues(12.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .testTag("gallery_albums_grid")
+                                            ) {
+                                                items(
+                                                    items = filteredAlbums,
+                                                    key = { it.id }
+                                                ) { album ->
+                                                    GalleryAlbumCard(
+                                                        album = album,
+                                                        onClick = { selectedAlbumId = album.id }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 } else {
-                                    if (state.dateGroups.isEmpty()) {
-                                        GalleryEmptyState(
-                                            icon = Icons.Outlined.PhotoLibrary,
-                                            title = "No Photos Found",
-                                            subtitle = "Photos stored on your device will appear here once scanned.",
-                                            actionLabel = "Refresh",
-                                            onAction = onRefresh,
-                                            modifier = Modifier.testTag("gallery_photos_empty")
-                                        )
-                                    } else {
-                                        DateGroupedThreeColumnGrid(
-                                            dateGroups = state.dateGroups,
-                                            gridState = photosGridState,
-                                            isSelectionMode = isSelectionMode,
-                                            selectedKeys = selectedKeys,
-                                            onImageClick = { img ->
-                                                if (isSelectionMode) toggleImageSelection(img)
-                                                else openImageInViewer(img, state.allImages)
-                                            },
-                                            onImageLongClick = { img ->
-                                                isSelectionMode = true
-                                                toggleImageSelection(img)
-                                            },
-                                            modifier = Modifier.testTag("gallery_photos_grid")
-                                        )
+                                    when {
+                                        baseDateGroups.isEmpty() -> {
+                                            GalleryEmptyState(
+                                                icon = Icons.Outlined.PhotoLibrary,
+                                                title = "No Photos Found",
+                                                subtitle = "Photos stored on your device will appear here once scanned.",
+                                                actionLabel = "Refresh",
+                                                onAction = onRefresh,
+                                                modifier = Modifier.testTag("gallery_photos_empty")
+                                            )
+                                        }
+                                        filteredDateGroups.isEmpty() && searchQuery.isNotBlank() -> {
+                                            EmptySearchResultsState(
+                                                query = searchQuery.trim(),
+                                                categoryLabel = "images",
+                                                accentColor = GalleryPalette.RedAccent,
+                                                onClearSearch = { searchQuery = "" },
+                                                testTag = "gallery_search_empty_state",
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                        else -> {
+                                            DateGroupedThreeColumnGrid(
+                                                dateGroups = filteredDateGroups,
+                                                gridState = photosGridState,
+                                                isSelectionMode = isSelectionMode,
+                                                selectedKeys = selectedKeys,
+                                                onImageClick = { img ->
+                                                    if (isSelectionMode) toggleImageSelection(img)
+                                                    else openImageInViewer(img, filteredAllImages)
+                                                },
+                                                onImageLongClick = { img ->
+                                                    isSelectionMode = true
+                                                    toggleImageSelection(img)
+                                                },
+                                                modifier = Modifier.testTag("gallery_photos_grid")
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -667,7 +789,25 @@ fun GalleryScreen(
                         }
                     },
                     onResolveInfo = onResolveImageInfo,
-                    applySystemBarInsets = applySystemBarInsets
+                    applySystemBarInsets = applySystemBarInsets,
+                    onRename = { img, newName ->
+                        onRenameImage(img, newName)
+                        val newKey = GalleryImage.normalizeGalleryKey(
+                            File(img.parentPath, newName).absolutePath
+                        )
+                        viewerImageKeys = activeKeys.map { k -> if (k == img.selectionKey) newKey else k }
+                    },
+                    onMove = { img, destPath ->
+                        onMoveImage(img, destPath)
+                        val newKey = GalleryImage.normalizeGalleryKey(
+                            File(destPath, img.name).absolutePath
+                        )
+                        viewerImageKeys = activeKeys.map { k -> if (k == img.selectionKey) newKey else k }
+                    },
+                    onCopy = onCopyImage,
+                    getQuickFolders = getQuickFolders,
+                    listSubdirectories = listSubdirectories,
+                    onCreateFolder = onCreateFolder
                 )
             } else if (viewerImageKeys != null) {
                 viewerImageKeys = null

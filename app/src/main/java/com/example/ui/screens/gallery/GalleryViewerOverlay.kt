@@ -29,8 +29,11 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.BrokenImage
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
@@ -69,6 +72,10 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.data.gallery.GalleryImage
 import com.example.data.gallery.GalleryImageInfo
+import com.example.ui.components.FileDestinationMode
+import com.example.ui.components.FileDestinationPickerDialog
+import com.example.ui.components.FileRenameDialog
+import java.io.File
 import kotlin.math.abs
 
 /**
@@ -85,7 +92,13 @@ fun GalleryViewerOverlay(
     onDelete: (GalleryImage) -> Unit,
     onResolveInfo: (GalleryImage) -> GalleryImageInfo,
     applySystemBarInsets: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRename: (GalleryImage, String) -> Unit = { _, _ -> },
+    onMove: (GalleryImage, String) -> Unit = { _, _ -> },
+    onCopy: (GalleryImage, String) -> Unit = { _, _ -> },
+    getQuickFolders: () -> List<File> = { emptyList() },
+    listSubdirectories: suspend (String) -> List<File> = { emptyList() },
+    onCreateFolder: suspend (String, String) -> File? = { _, _ -> null }
 ) {
     if (images.isEmpty()) {
         LaunchedEffect(Unit) { onClose() }
@@ -101,6 +114,8 @@ fun GalleryViewerOverlay(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var activeInfo by remember { mutableStateOf<GalleryImageInfo?>(null) }
     var pendingDeleteImage by remember { mutableStateOf<GalleryImage?>(null) }
+    var pendingRenameImage by remember { mutableStateOf<GalleryImage?>(null) }
+    var pendingDestinationTarget by remember { mutableStateOf<Pair<GalleryImage, FileDestinationMode>?>(null) }
 
     LaunchedEffect(pagerState.currentPage) {
         isCurrentZoomed = false
@@ -110,6 +125,8 @@ fun GalleryViewerOverlay(
         when {
             activeInfo != null -> activeInfo = null
             pendingDeleteImage != null -> pendingDeleteImage = null
+            pendingRenameImage != null -> pendingRenameImage = null
+            pendingDestinationTarget != null -> pendingDestinationTarget = null
             else -> onClose()
         }
     }
@@ -229,6 +246,69 @@ fun GalleryViewerOverlay(
                         DropdownMenuItem(
                             text = {
                                 Text(
+                                    text = "Rename",
+                                    color = GalleryPalette.TextPrimary,
+                                    fontSize = 14.sp
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.DriveFileRenameOutline,
+                                    contentDescription = null,
+                                    tint = GalleryPalette.TextSecondary
+                                )
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                pendingRenameImage = currentImage
+                            },
+                            modifier = Modifier.testTag("viewer_rename_menu_item")
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Move",
+                                    color = GalleryPalette.TextPrimary,
+                                    fontSize = 14.sp
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
+                                    contentDescription = null,
+                                    tint = GalleryPalette.TextSecondary
+                                )
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                pendingDestinationTarget = currentImage to FileDestinationMode.MOVE
+                            },
+                            modifier = Modifier.testTag("viewer_move_menu_item")
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Copy",
+                                    color = GalleryPalette.TextPrimary,
+                                    fontSize = 14.sp
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = null,
+                                    tint = GalleryPalette.TextSecondary
+                                )
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                pendingDestinationTarget = currentImage to FileDestinationMode.COPY
+                            },
+                            modifier = Modifier.testTag("viewer_copy_menu_item")
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
                                     text = "Image information",
                                     color = GalleryPalette.TextPrimary,
                                     fontSize = 14.sp
@@ -315,6 +395,38 @@ fun GalleryViewerOverlay(
                 onDelete(target)
             },
             onDismiss = { pendingDeleteImage = null }
+        )
+    }
+
+    pendingRenameImage?.let { target ->
+        FileRenameDialog(
+            file = target.toFileItem(),
+            primaryAccent = GalleryPalette.RedAccent,
+            titleText = "Rename Image",
+            onDismiss = { pendingRenameImage = null },
+            onConfirmRename = { newName ->
+                onRename(target, newName)
+                pendingRenameImage = null
+            }
+        )
+    }
+
+    pendingDestinationTarget?.let { (target, mode) ->
+        FileDestinationPickerDialog(
+            file = target.toFileItem(),
+            mode = mode,
+            primaryAccent = GalleryPalette.RedAccent,
+            getQuickFolders = getQuickFolders,
+            listSubdirectories = listSubdirectories,
+            onCreateFolder = onCreateFolder,
+            onDismiss = { pendingDestinationTarget = null },
+            onConfirmDestination = { destPath ->
+                when (mode) {
+                    FileDestinationMode.MOVE -> onMove(target, destPath)
+                    FileDestinationMode.COPY -> onCopy(target, destPath)
+                }
+                pendingDestinationTarget = null
+            }
         )
     }
 }

@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import androidx.biometric.BiometricManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,6 +28,8 @@ import com.example.data.model.TrashOpResult
 import com.example.data.model.TrashRestoreResult
 import com.example.ui.screens.quickaccess.TrashScreen
 import com.example.ui.theme.LinkUpTheme
+import com.example.util.BiometricAuthHelper
+import com.example.util.BiometricHardwareCapabilities
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -76,6 +79,8 @@ class TrashSystemTest {
 
     @After
     fun tearDown() {
+        BiometricAuthHelper.testCapabilitiesOverride = null
+        BiometricAuthHelper.testAuthenticateOverride = null
         runBlocking {
             trashRepository.emptyTrash()
             database.trashDao().clearAll()
@@ -278,6 +283,16 @@ class TrashSystemTest {
 
     @Test
     fun `trash screen filters sorting menu actions selection mode and missing location prompt work end to end`() {
+        BiometricAuthHelper.testCapabilitiesOverride = BiometricHardwareCapabilities(
+            hasFingerprintHardware = true,
+            hasFaceHardware = true,
+            isBiometricEnrolled = true,
+            statusMessage = "Biometric credentials ready",
+            rawCanAuthenticateResult = BiometricManager.BIOMETRIC_SUCCESS
+        )
+        BiometricAuthHelper.testAuthenticateOverride = { _, _, onSuccess, _, _ ->
+            onSuccess()
+        }
         val sampleItems = listOf(
             TrashItem(
                 id = "1",
@@ -458,5 +473,115 @@ class TrashSystemTest {
         composeRule.onNodeWithText("Original Location Unavailable").assertIsDisplayed()
         composeRule.onNodeWithTag("restore_safe_default_button").performClick()
         assertTrue(safeDefaultUsed)
+    }
+
+    @Test
+    fun `permanent delete batch delete and empty trash are blocked unless fingerprint or face authentication succeeds`() {
+        BiometricAuthHelper.testCapabilitiesOverride = BiometricHardwareCapabilities(
+            hasFingerprintHardware = true,
+            hasFaceHardware = true,
+            isBiometricEnrolled = true,
+            statusMessage = "Biometric credentials ready",
+            rawCanAuthenticateResult = BiometricManager.BIOMETRIC_SUCCESS
+        )
+        var shouldAuthenticate = false
+        var authAttemptCount = 0
+        BiometricAuthHelper.testAuthenticateOverride = { _, _, onSuccess, onError, _ ->
+            authAttemptCount++
+            if (shouldAuthenticate) {
+                onSuccess()
+            } else {
+                onError("Fingerprint or Face ID not recognized.")
+            }
+        }
+
+        val itemA = TrashItem(
+            id = "a1",
+            name = "secret_contract.pdf",
+            originalPath = "/storage/emulated/0/Documents/secret_contract.pdf",
+            originalParentPath = "/storage/emulated/0/Documents",
+            trashedPath = File(testRoot, "secret_contract.pdf").absolutePath,
+            isDirectory = false,
+            sizeBytes = 50_000,
+            deletedAt = 2000L,
+            extension = "pdf",
+            mimeType = "application/pdf",
+            category = FileCategory.PDF
+        )
+        val itemB = TrashItem(
+            id = "b2",
+            name = "photo_vault.jpg",
+            originalPath = "/storage/emulated/0/Pictures/photo_vault.jpg",
+            originalParentPath = "/storage/emulated/0/Pictures",
+            trashedPath = File(testRoot, "photo_vault.jpg").absolutePath,
+            isDirectory = false,
+            sizeBytes = 120_000,
+            deletedAt = 1000L,
+            extension = "jpg",
+            mimeType = "image/jpeg",
+            category = FileCategory.IMAGES
+        )
+
+        var itemsState by mutableStateOf(listOf(itemA, itemB))
+        var singleDeleteCount = 0
+        var batchDeleteCount = 0
+        var emptyTrashCount = 0
+
+        composeRule.setContent {
+            LinkUpTheme {
+                TrashScreen(
+                    trashItems = itemsState,
+                    onRestoreItem = {},
+                    onRestoreSelected = {},
+                    onPermanentDeleteItem = { target ->
+                        singleDeleteCount++
+                        itemsState = itemsState.filterNot { it.id == target.id }
+                    },
+                    onPermanentDeleteSelected = { list ->
+                        batchDeleteCount++
+                        val ids = list.map { it.id }.toSet()
+                        itemsState = itemsState.filterNot { it.id in ids }
+                    },
+                    onEmptyTrash = {
+                        emptyTrashCount++
+                        itemsState = emptyList()
+                    },
+                    onBack = {}
+                )
+            }
+        }
+
+        // 1) Single permanent delete blocked when biometric fails
+        composeRule.onNodeWithTag("trash_more_secret_contract.pdf").performClick()
+        composeRule.onNodeWithTag("trash_menu_delete_secret_contract.pdf").performClick()
+        composeRule.onNodeWithTag("confirm_permanent_delete_button").performClick()
+        assertEquals(1, authAttemptCount)
+        assertEquals(0, singleDeleteCount)
+        assertEquals(2, itemsState.size)
+        composeRule.onNodeWithTag("trash_biometric_error_banner").assertIsDisplayed()
+
+        // 2) Batch permanent delete blocked when biometric fails
+        composeRule.onNodeWithTag("trash_enter_select_button").performClick()
+        composeRule.onNodeWithTag("trash_select_all_button").performClick()
+        composeRule.onNodeWithTag("trash_delete_selected_button").performClick()
+        composeRule.onNodeWithTag("confirm_batch_permanent_delete_button").performClick()
+        assertEquals(2, authAttemptCount)
+        assertEquals(0, batchDeleteCount)
+        assertEquals(2, itemsState.size)
+
+        // 3) Empty Trash blocked when biometric fails
+        composeRule.onNodeWithTag("trash_empty_button").performClick()
+        composeRule.onNodeWithTag("confirm_empty_trash_button").performClick()
+        assertEquals(3, authAttemptCount)
+        assertEquals(0, emptyTrashCount)
+        assertEquals(2, itemsState.size)
+
+        // 4) Once biometric authentication succeeds, permanent delete proceeds
+        shouldAuthenticate = true
+        composeRule.onNodeWithTag("trash_empty_button").performClick()
+        composeRule.onNodeWithTag("confirm_empty_trash_button").performClick()
+        assertEquals(4, authAttemptCount)
+        assertEquals(1, emptyTrashCount)
+        assertTrue(itemsState.isEmpty())
     }
 }

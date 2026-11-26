@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import android.app.Application
 import android.database.ContentObserver
 import android.net.Uri
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -13,17 +14,29 @@ import com.example.data.gallery.GalleryDeletePromptRequest
 import com.example.data.gallery.GalleryImage
 import com.example.data.gallery.GalleryUiState
 import com.example.data.local.AppDatabase
+import com.example.data.local.AppLockAuthMethod
 import com.example.data.local.AppSettings
 import com.example.data.local.DevicePermissionAudit
 import com.example.data.local.DiagnosticReport
 import com.example.data.local.FavoriteRepository
 import com.example.data.local.FileManagerRepository
+import com.example.data.local.HiddenItemRecord
+import com.example.data.local.HiddenItemsRepository
+import com.example.data.local.HideActionOutcome
 import com.example.data.local.NoteRepository
 import com.example.data.local.SecureVaultRepository
 import com.example.data.local.SettingsRepository
 import com.example.data.local.StorageScanWorker
+import com.example.data.local.StorageScannerEngine
 import com.example.data.local.TrashRepository
+import com.example.data.local.UnhideActionOutcome
 import com.example.data.local.VaultManager
+import com.example.data.processing.ArchiveDuplicatePolicy
+import com.example.data.processing.ArchiveExtractResult
+import com.example.data.processing.ArchiveInspection
+import com.example.data.processing.ArchiveProgress
+import com.example.data.processing.StorageOutputHelper
+import com.example.data.processing.ToolResult
 import com.example.data.model.ExternalStorageAccount
 import com.example.data.model.FavoriteItem
 import com.example.data.model.FileCategory
@@ -125,8 +138,26 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         favoriteDao = favoriteDao
     )
 
+    val hiddenRepository = HiddenItemsRepository(
+        context = application,
+        indexedFileDao = indexedFileDao,
+        fileRepository = repository
+    ).also { hiddenRepo ->
+        repository.hiddenPathsProvider = { hiddenRepo.getHiddenOriginalPathsNormalized() }
+    }
+
+    val hiddenItems: StateFlow<List<HiddenItemRecord>> = hiddenRepository.hiddenItems
+        .stateIn(viewModelScope, SharingStarted.Eagerly, hiddenRepository.getHiddenSnapshot())
+
+    private val _archiveProgress = MutableStateFlow<ArchiveProgress?>(null)
+    val archiveProgress: StateFlow<ArchiveProgress?> = _archiveProgress.asStateFlow()
+
     val favoriteItems: StateFlow<List<FavoriteItem>> = favoriteRepository.observeFavorites()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val favoritePaths: StateFlow<Set<String>> = favoriteItems
+        .map { list -> list.map { it.normalizedPath }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
     val authManager = com.example.data.local.AuthManager(application)
     val currentUser = authManager.currentUser
@@ -185,11 +216,34 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     private var initialSettingsApplied = false
 
     // Persistent Indexed Files from Room DB (survives restarts immediately)
-    val indexedFiles: StateFlow<List<FileItem>> = indexedFileDao.observeAll()
-        .map { entities ->
-            entities.map { it.toFileItem(isFavorite = repository.isFavorite(it.path)) }
+    val indexedFiles: StateFlow<List<FileItem>> = combine(
+        indexedFileDao.observeAll(),
+        hiddenItems
+    ) { entities, _ ->
+        entities
+            .filter { !hiddenRepository.isPathHidden(it.path) }
+            .map { it.toFileItem(isFavorite = repository.isFavorite(it.path)) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _scannedZipFiles = MutableStateFlow<List<FileItem>>(emptyList())
+
+    val zipFiles: StateFlow<List<FileItem>> = combine(
+        indexedFiles,
+        _scannedZipFiles,
+        hiddenItems
+    ) { indexed, scanned, _ ->
+        val merged = LinkedHashMap<String, FileItem>()
+        (indexed + scanned).forEach { item ->
+            if (!item.isDirectory &&
+                item.extension.equals("zip", ignoreCase = true) &&
+                !hiddenRepository.isPathHidden(item.path) &&
+                File(item.path).exists()
+            ) {
+                merged.putIfAbsent(StorageScannerEngine.normalizePathKey(item.path), item)
+            }
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        merged.values.sortedByDescending { it.modifiedTime }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     // Dashboard Statistics derived directly from StorageDevices + Indexed Files
     val dashboardStats: StateFlow<StorageDashboardStats> = combine(
@@ -208,6 +262,23 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _filesInCurrentDir = MutableStateFlow<List<FileItem>>(emptyList())
     val filesInCurrentDir: StateFlow<List<FileItem>> = _filesInCurrentDir.asStateFlow()
+
+    val downloadsRootPath: String = run {
+        val publicDl = android.os.Environment.getExternalStoragePublicDirectory(
+            android.os.Environment.DIRECTORY_DOWNLOADS
+        )
+        if (publicDl != null && (publicDl.exists() || publicDl.parentFile?.canWrite() == true)) {
+            publicDl.absolutePath
+        } else {
+            File(repository.getRootPath(), android.os.Environment.DIRECTORY_DOWNLOADS).absolutePath
+        }
+    }
+
+    private val _downloadsCurrentPath = MutableStateFlow(downloadsRootPath)
+    val downloadsCurrentPath: StateFlow<String> = _downloadsCurrentPath.asStateFlow()
+
+    private val _downloadsItems = MutableStateFlow<List<FileItem>>(emptyList())
+    val downloadsItems: StateFlow<List<FileItem>> = _downloadsItems.asStateFlow()
 
     private val _recentFiles = MutableStateFlow<List<FileItem>>(emptyList())
     val recentFiles: StateFlow<List<FileItem>> = _recentFiles.asStateFlow()
@@ -336,8 +407,10 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         refreshStorageDevices()
         refreshTrashItems()
         viewModelScope.launch(Dispatchers.IO) {
+            hiddenRepository.reloadAndReconcile()
             favoriteRepository.reconcileAndMigrateLegacyFavorites()
         }
+        refreshZipFilesList()
         galleryController.refresh(showIndicator = false)
         videoController.refreshLibrary(showLoading = false)
         refreshCacheSize()
@@ -512,7 +585,11 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val fromIndex = indexedFiles.value
-            .filter { !it.isDirectory && (_showHiddenFiles.value || !it.isHidden) }
+            .filter {
+                !it.isDirectory &&
+                    (_showHiddenFiles.value || !it.isHidden) &&
+                    !hiddenRepository.isPathHidden(it.path)
+            }
             .sortedByDescending { it.modifiedTime }
             .take(20)
         if (fromIndex.isNotEmpty()) {
@@ -520,6 +597,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             viewModelScope.launch(Dispatchers.IO) {
                 val recent = repository.getRecentFiles(20)
+                    .filterNot { hiddenRepository.isPathHidden(it.path) }
                 val latest = appSettings.value
                 _recentFiles.value = if (latest.incognitoBrowsing || !latest.trackRecentFiles) emptyList() else recent
             }
@@ -572,12 +650,17 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     result.items
                         .asSequence()
-                        .filter { !it.isDirectory && (_showHiddenFiles.value || !it.isHidden) }
+                        .filter {
+                            !it.isDirectory &&
+                                (_showHiddenFiles.value || !it.isHidden) &&
+                                !hiddenRepository.isPathHidden(it.path)
+                        }
                         .sortedByDescending { it.modifiedTime }
                         .take(20)
                         .toList()
                 }
                 loadDirectory(_currentPath.value)
+                refreshZipFilesList()
                 refreshCacheSize()
 
                 val primary = result.devices.firstOrNull { it.source == StorageSource.LOCAL }
@@ -648,12 +731,66 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             else -> sourceList.filter { !it.isDirectory && it.category == category }
         }
         return filtered
-            .filter { _showHiddenFiles.value || !it.isHidden }
+            .filter { (_showHiddenFiles.value || !it.isHidden) && !hiddenRepository.isPathHidden(it.path) }
             .sortedByDescending { it.modifiedTime }
     }
 
     fun getDownloadFiles(): List<FileItem> {
         return getCategoryFiles(FileCategory.DOWNLOADS)
+    }
+
+    fun loadDownloadsDirectory(path: String = _downloadsCurrentPath.value) {
+        val targetPath = path.ifBlank { downloadsRootPath }
+        val normalizedRoot = StorageScannerEngine.safeCanonicalPath(File(downloadsRootPath))
+        val targetCanonical = StorageScannerEngine.safeCanonicalPath(File(targetPath))
+        val safePath = if (targetCanonical == normalizedRoot || targetCanonical.startsWith("$normalizedRoot/")) {
+            targetPath
+        } else {
+            downloadsRootPath
+        }
+        _downloadsCurrentPath.value = safePath
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val dir = File(safePath)
+                if (!dir.exists() || !dir.isDirectory || !dir.canRead()) {
+                    emptyList()
+                } else {
+                    dir.listFiles()
+                        ?.filter {
+                            it.name != ".linkup_trash" &&
+                                it.name != ".linkup_hidden" &&
+                                !hiddenRepository.isPathHidden(it.absolutePath) &&
+                                (_showHiddenFiles.value || !it.name.startsWith("."))
+                        }
+                        ?.map { repository.mapToFileItem(it) }
+                        ?.sortedWith(
+                            compareByDescending<FileItem> { it.isDirectory }
+                                .thenByDescending { it.modifiedTime }
+                        )
+                        ?: emptyList()
+                }
+            }
+            _downloadsItems.value = loaded
+        }
+    }
+
+    fun navigateUpDownloads(): Boolean {
+        val curCanonical = StorageScannerEngine.safeCanonicalPath(File(_downloadsCurrentPath.value))
+        val rootCanonical = StorageScannerEngine.safeCanonicalPath(File(downloadsRootPath))
+        if (curCanonical == rootCanonical) return false
+        val parent = File(_downloadsCurrentPath.value).parentFile ?: return false
+        val parentCanonical = StorageScannerEngine.safeCanonicalPath(parent)
+        val next = if (parentCanonical == rootCanonical || parentCanonical.startsWith("$rootCanonical/")) {
+            parent.absolutePath
+        } else {
+            downloadsRootPath
+        }
+        loadDownloadsDirectory(next)
+        return true
+    }
+
+    fun refreshDownloadsDirectory() {
+        loadDownloadsDirectory(_downloadsCurrentPath.value)
     }
 
     fun hasStoragePermission(): Boolean {
@@ -848,7 +985,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 favoriteRepository.onItemRenamedOrMoved(item.path, destFile)
                 galleryController.notifyFileMovedOrRenamed(item.path, destFile.absolutePath)
                 videoController.notifyFileRenamedOrMoved(item.path, destFile.absolutePath)
+                musicController.notifyFileRenamedOrMoved(item.path, destFile.absolutePath)
                 loadDirectory(_currentPath.value)
+                refreshDownloadsDirectory()
                 refreshRecentFiles()
                 showSnackbar("Renamed to ${destFile.name}")
             } else {
@@ -901,7 +1040,10 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
 
             for (item in effectiveItems) {
                 when (val res = trashRepository.moveToTrash(item)) {
-                    is TrashMoveResult.Moved -> movedCount++
+                    is TrashMoveResult.Moved -> {
+                        movedCount++
+                        musicController.notifyFileDeleted(item.path)
+                    }
                     is TrashMoveResult.AlreadyInTrash -> alreadyInTrashCount++
                     is TrashMoveResult.RequiresUserConfirmation -> {
                         newConfirmations.add(
@@ -924,9 +1066,11 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             loadDirectory(_currentPath.value)
+            refreshDownloadsDirectory()
             refreshRecentFiles()
             if (movedCount > 0) {
                 galleryController.refresh(showIndicator = false)
+                videoController.refreshLibrary(showLoading = false)
             }
 
             when {
@@ -994,10 +1138,15 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                         favoriteRepository.onItemRenamedOrMoved(item.path, destFile)
                         galleryController.notifyFileMovedOrRenamed(item.path, destFile.absolutePath)
                         videoController.notifyFileRenamedOrMoved(item.path, destFile.absolutePath)
+                        musicController.notifyFileRenamedOrMoved(item.path, destFile.absolutePath)
                         successCount++
                     }
                 } else {
                     if (repository.copyFile(item.path, destPath, item.contentUriString)) {
+                        val destFile = File(destPath, item.name)
+                        if (destFile.exists()) {
+                            repository.registerOutputFile(destFile)
+                        }
                         successCount++
                     }
                 }
@@ -1006,6 +1155,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 _clipboardFiles.value = emptyList()
             }
             loadDirectory(destPath)
+            refreshDownloadsDirectory()
+            galleryController.refresh(showIndicator = false)
+            videoController.refreshLibrary(showLoading = false)
             refreshRecentFiles()
             showSnackbar(
                 if (isCutOperation) "Moved $successCount items" else "Pasted $successCount items"
@@ -1047,6 +1199,15 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             }
             if (!targetDir.exists()) targetDir.mkdirs()
             val ok = repository.copyFile(fileItem.path, targetDir.absolutePath, fileItem.contentUriString)
+            if (ok) {
+                val destFile = File(targetDir, fileItem.name)
+                if (destFile.exists()) {
+                    repository.registerOutputFile(destFile)
+                }
+                galleryController.refresh(showIndicator = false)
+                videoController.refreshLibrary(showLoading = false)
+                refreshDownloadsDirectory()
+            }
             loadDirectory(_currentPath.value)
             showSnackbar(if (ok) "Copied ${fileItem.name} to ${targetDir.name}" else "Copy failed")
         }
@@ -1073,8 +1234,10 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 favoriteRepository.onItemRenamedOrMoved(fileItem.path, destFile)
                 galleryController.notifyFileMovedOrRenamed(fileItem.path, destFile.absolutePath)
                 videoController.notifyFileRenamedOrMoved(fileItem.path, destFile.absolutePath)
+                musicController.notifyFileRenamedOrMoved(fileItem.path, destFile.absolutePath)
             }
             loadDirectory(_currentPath.value)
+            refreshDownloadsDirectory()
             refreshRecentFiles()
             showSnackbar(if (destFile != null) "Moved ${fileItem.name} to ${targetDir.name}" else "Move failed")
         }
@@ -1107,7 +1270,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             ?.filter {
                 it.isDirectory &&
                     it.name != ".linkup_trash" &&
-                    (_showHiddenFiles.value || !it.name.startsWith("."))
+                    it.name != ".linkup_hidden" &&
+                    (_showHiddenFiles.value || !it.name.startsWith(".")) &&
+                    !hiddenRepository.isPathHidden(it.absolutePath)
             }
             ?.sortedBy { it.name.lowercase() }
             ?: emptyList()
@@ -1791,42 +1956,352 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         return res
     }
 
+    fun getLabeledQuickDestinationFolders(): List<Pair<String, File>> {
+        val root = File(repository.getRootPath())
+        val candidates = linkedMapOf<String, File>()
+        candidates["Internal"] = root
+        val downloads = File(downloadsRootPath)
+        if (downloads.exists() || downloads.parentFile?.canWrite() == true) {
+            candidates["Downloads"] = downloads
+        }
+        val appDocs = StorageOutputHelper.getOutputDirectory(getApplication(), Environment.DIRECTORY_DOCUMENTS)
+        val publicDocs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+        candidates["Documents"] = if (publicDocs != null && (publicDocs.exists() || publicDocs.parentFile?.canWrite() == true)) {
+            publicDocs
+        } else {
+            appDocs
+        }
+        val publicPics = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+        if (publicPics != null && publicPics.exists()) {
+            candidates["Pictures"] = publicPics
+        }
+        val current = File(_currentPath.value)
+        if (current.exists() && current.isDirectory) {
+            candidates["Current"] = current
+        }
+        _storageDevices.value
+            .filter { it.source == StorageSource.SD_CARD || it.source == StorageSource.USB }
+            .forEach { dev ->
+                val f = File(dev.mountPath)
+                if (f.exists() && f.isDirectory) {
+                    candidates[dev.volumeLabel.ifBlank { dev.source.name }] = f
+                }
+            }
+        return candidates.entries.map { it.key to it.value }
+    }
+
+    suspend fun listBrowseItemsForZipTool(directoryPath: String): List<FileItem> = withContext(Dispatchers.IO) {
+        repository.listFiles(directoryPath, includeHidden = false)
+            .filterNot { hiddenRepository.isPathHidden(it.path) }
+    }
+
+    suspend fun createFolderAndReturnSuccess(parentPath: String, folderName: String): Boolean {
+        val created = repository.createFolder(parentPath, folderName)
+        if (created) {
+            loadDirectory(_currentPath.value)
+        }
+        return created
+    }
+
+    fun refreshZipFilesList() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val found = LinkedHashMap<String, FileItem>()
+            indexedFiles.value.forEach { item ->
+                if (!item.isDirectory && item.extension.equals("zip", ignoreCase = true)) {
+                    found[StorageScannerEngine.normalizePathKey(item.path)] = item
+                }
+            }
+            val dirsToCheck = listOfNotNull(
+                File(repository.getRootPath()),
+                File(downloadsRootPath),
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+                StorageOutputHelper.getDefaultDownloadsDir(getApplication()),
+                StorageOutputHelper.getOutputDirectory(getApplication(), Environment.DIRECTORY_DOCUMENTS),
+                File(_currentPath.value)
+            )
+            dirsToCheck.distinctBy { it.absolutePath }.forEach { dir ->
+                if (dir.exists() && dir.isDirectory && dir.canRead()) {
+                    dir.listFiles()?.forEach { f ->
+                        if (f.isFile &&
+                            f.extension.equals("zip", ignoreCase = true) &&
+                            !hiddenRepository.isPathHidden(f.absolutePath)
+                        ) {
+                            val key = StorageScannerEngine.normalizePathKey(f.absolutePath)
+                            if (!found.containsKey(key)) {
+                                found[key] = repository.mapToFileItem(f)
+                            }
+                        }
+                    }
+                }
+            }
+            _scannedZipFiles.value = found.values.toList()
+        }
+    }
+
+    suspend fun createZipToDestination(
+        sources: List<FileItem>,
+        destinationDir: File,
+        archiveName: String,
+        password: String? = null,
+        compressionLevel: Int = 5,
+        duplicatePolicy: ArchiveDuplicatePolicy = ArchiveDuplicatePolicy.RENAME
+    ): ToolResult<ArchiveInspection> {
+        val cleanName = archiveName.trim().let {
+            if (it.endsWith(".zip", ignoreCase = true)) it else "$it.zip"
+        }
+        val targetZip = File(destinationDir, cleanName)
+        return try {
+            val res = archiveEngine.createZip(
+                sources = sources.map { File(it.path) },
+                outputZip = targetZip,
+                password = password,
+                compressionLevel = compressionLevel,
+                duplicatePolicy = duplicatePolicy,
+                onProgress = { progress -> _archiveProgress.value = progress }
+            )
+            if (res is ToolResult.Success) {
+                val createdFile = res.outputFile ?: res.data.archiveFile
+                repository.registerOutputFile(createdFile)
+                clearSelection()
+                loadDirectory(_currentPath.value)
+                refreshDownloadsDirectory()
+                refreshRecentFiles()
+                refreshZipFilesList()
+            }
+            res
+        } finally {
+            _archiveProgress.value = null
+        }
+    }
+
+    suspend fun extractZipToDestination(
+        archive: FileItem,
+        destinationDir: File,
+        createSubfolder: Boolean = true,
+        password: String? = null,
+        duplicatePolicy: ArchiveDuplicatePolicy = ArchiveDuplicatePolicy.RENAME
+    ): ToolResult<ArchiveExtractResult> {
+        val src = File(archive.path)
+        val resolvedDest = if (createSubfolder) {
+            File(destinationDir, src.nameWithoutExtension.ifBlank { "Extracted" })
+        } else {
+            destinationDir
+        }
+        return try {
+            val res = archiveEngine.extractZip(
+                archiveFile = src,
+                outputDir = resolvedDest,
+                password = password,
+                duplicatePolicy = duplicatePolicy,
+                onProgress = { progress -> _archiveProgress.value = progress }
+            )
+            if (res is ToolResult.Success) {
+                res.data.extractedFiles.forEach { repository.registerOutputFile(it) }
+                if (createSubfolder && resolvedDest.exists()) {
+                    repository.registerOutputFile(resolvedDest)
+                }
+                clearSelection()
+                loadDirectory(_currentPath.value)
+                refreshDownloadsDirectory()
+                refreshRecentFiles()
+                galleryController.refresh(showIndicator = false)
+                videoController.refreshLibrary(showLoading = false)
+            }
+            res
+        } finally {
+            _archiveProgress.value = null
+        }
+    }
+
+    suspend fun renameZipFile(item: FileItem, newName: String): Boolean {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty() || trimmed.contains('/')) return false
+        val normalized = if (trimmed.endsWith(".zip", ignoreCase = true)) trimmed else "$trimmed.zip"
+        val dest = repository.renameFileReturningDest(item.path, normalized)
+        if (dest != null) {
+            favoriteRepository.onItemRenamedOrMoved(item.path, dest)
+            loadDirectory(_currentPath.value)
+            refreshDownloadsDirectory()
+            refreshRecentFiles()
+            refreshZipFilesList()
+            showSnackbar("Renamed to ${dest.name}")
+            return true
+        }
+        showSnackbar("Could not rename ${item.name}")
+        return false
+    }
+
+    suspend fun deleteZipFilePermanently(item: FileItem): Boolean {
+        val ok = repository.deleteFile(item.path, item.contentUriString)
+        if (ok) {
+            loadDirectory(_currentPath.value)
+            refreshDownloadsDirectory()
+            refreshRecentFiles()
+            refreshZipFilesList()
+            showSnackbar("Deleted ${item.name}")
+        } else {
+            showSnackbar("Could not delete ${item.name}")
+        }
+        return ok
+    }
+
+    fun compressToZipFromSelection(
+        sources: List<FileItem>,
+        destinationDir: File,
+        archiveName: String,
+        password: String? = null,
+        compressionLevel: Int = 5,
+        duplicatePolicy: ArchiveDuplicatePolicy = ArchiveDuplicatePolicy.RENAME
+    ) {
+        viewModelScope.launch {
+            when (val res = createZipToDestination(sources, destinationDir, archiveName, password, compressionLevel, duplicatePolicy)) {
+                is ToolResult.Success -> showSnackbar(res.message)
+                is ToolResult.Error -> showSnackbar(res.message)
+            }
+        }
+    }
+
+    fun extractZipFromSelection(
+        archive: FileItem,
+        destinationDir: File,
+        createSubfolder: Boolean,
+        password: String? = null,
+        duplicatePolicy: ArchiveDuplicatePolicy = ArchiveDuplicatePolicy.RENAME
+    ) {
+        viewModelScope.launch {
+            when (val res = extractZipToDestination(archive, destinationDir, createSubfolder, password, duplicatePolicy)) {
+                is ToolResult.Success -> showSnackbar(res.message)
+                is ToolResult.Error -> showSnackbar(res.message)
+            }
+        }
+    }
+
+    fun hideFiles(
+        items: List<FileItem>,
+        onRestricted: (List<HideActionOutcome.ScopedStorageRestricted>) -> Unit = {}
+    ) {
+        if (items.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val summary = hiddenRepository.hideItems(items)
+            if (summary.hiddenRecords.isNotEmpty()) {
+                summary.hiddenRecords.forEach { record ->
+                    musicController.notifyFileDeleted(record.originalPath)
+                }
+                loadDirectory(_currentPath.value)
+                refreshDownloadsDirectory()
+                refreshRecentFiles()
+                refreshZipFilesList()
+                galleryController.refresh(showIndicator = false)
+                videoController.refreshLibrary(showLoading = false)
+                val count = summary.hiddenRecords.size
+                showSnackbar(
+                    if (count == 1) "Hidden ${summary.hiddenRecords.first().displayName}"
+                    else "Hidden $count items"
+                )
+            }
+            if (summary.restrictedItems.isNotEmpty()) {
+                onRestricted(summary.restrictedItems)
+            } else if (summary.errors.isNotEmpty()) {
+                showSnackbar(summary.errors.first())
+            }
+        }
+    }
+
+    fun unhideItem(record: HiddenItemRecord) {
+        viewModelScope.launch {
+            when (val res = hiddenRepository.unhideItem(record)) {
+                is UnhideActionOutcome.Restored -> {
+                    loadDirectory(_currentPath.value)
+                    refreshDownloadsDirectory()
+                    refreshRecentFiles()
+                    refreshZipFilesList()
+                    galleryController.refresh(showIndicator = false)
+                    videoController.refreshLibrary(showLoading = false)
+                    val note = if (res.wasRenamedDueToCollision) {
+                        "Restored as ${res.restoredFile.name} (renamed to avoid overwrite)"
+                    } else {
+                        "Restored ${res.restoredFile.name} to original location"
+                    }
+                    showSnackbar(note)
+                }
+                is UnhideActionOutcome.Error -> showSnackbar(res.message)
+            }
+        }
+    }
+
+    fun renameHiddenItem(record: HiddenItemRecord, newName: String) {
+        viewModelScope.launch {
+            when (val res = hiddenRepository.renameHiddenItem(record, newName)) {
+                is HiddenItemsRepository.ToolResultCompat.Success -> showSnackbar(res.message)
+                is HiddenItemsRepository.ToolResultCompat.Error -> showSnackbar(res.message)
+            }
+        }
+    }
+
+    fun moveHiddenItem(record: HiddenItemRecord, targetFolder: File, keepHidden: Boolean) {
+        viewModelScope.launch {
+            when (val res = hiddenRepository.moveHiddenItem(record, targetFolder, keepHidden)) {
+                is HiddenItemsRepository.ToolResultCompat.Success -> {
+                    if (!keepHidden) {
+                        loadDirectory(_currentPath.value)
+                        refreshDownloadsDirectory()
+                        refreshRecentFiles()
+                        refreshZipFilesList()
+                        galleryController.refresh(showIndicator = false)
+                        videoController.refreshLibrary(showLoading = false)
+                    }
+                    showSnackbar(res.message)
+                }
+                is HiddenItemsRepository.ToolResultCompat.Error -> showSnackbar(res.message)
+            }
+        }
+    }
+
+    fun deleteHiddenItemPermanently(record: HiddenItemRecord) {
+        viewModelScope.launch {
+            when (val res = hiddenRepository.deleteHiddenItemPermanently(record)) {
+                is HiddenItemsRepository.ToolResultCompat.Success -> showSnackbar(res.message)
+                is HiddenItemsRepository.ToolResultCompat.Error -> showSnackbar(res.message)
+            }
+        }
+    }
+
+    fun listHiddenFolderChildren(record: HiddenItemRecord): List<FileItem> {
+        return hiddenRepository.listHiddenFolderChildren(record)
+    }
+
     suspend fun compressToZipOp(
         files: List<FileItem>,
         outputName: String,
         password: String? = null,
         compressionLevel: Int = 5
-    ): com.example.data.processing.ToolResult<com.example.data.processing.ArchiveInspection> {
+    ): ToolResult<ArchiveInspection> {
         val outDir = File(_currentPath.value).takeIf { it.exists() && it.canWrite() }
-            ?: com.example.data.processing.StorageOutputHelper.getDefaultDownloadsDir(getApplication())
-        val outZip = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(outDir, outputName, "zip")
-        val res = archiveEngine.createZip(
-            sources = files.map { File(it.path) },
-            outputZip = outZip,
+            ?: StorageOutputHelper.getDefaultDownloadsDir(getApplication())
+        return createZipToDestination(
+            sources = files,
+            destinationDir = outDir,
+            archiveName = outputName,
             password = password,
-            compressionLevel = compressionLevel
+            compressionLevel = compressionLevel,
+            duplicatePolicy = ArchiveDuplicatePolicy.RENAME
         )
-        if (res is com.example.data.processing.ToolResult.Success) {
-            repository.registerOutputFile(outZip)
-            loadDirectory(_currentPath.value)
-            refreshRecentFiles()
-        }
-        return res
     }
 
     suspend fun extractZipOp(
         archive: FileItem,
         password: String? = null
-    ): com.example.data.processing.ToolResult<com.example.data.processing.ArchiveExtractResult> {
+    ): ToolResult<ArchiveExtractResult> {
         val src = File(archive.path)
         val baseParent = src.parentFile?.takeIf { it.canWrite() }
-            ?: com.example.data.processing.StorageOutputHelper.getDefaultDownloadsDir(getApplication())
-        val targetDir = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(
-            baseParent,
-            src.nameWithoutExtension
+            ?: StorageOutputHelper.getDefaultDownloadsDir(getApplication())
+        val res = archiveEngine.extractZip(
+            archiveFile = src,
+            outputDir = StorageOutputHelper.resolveUniqueFile(baseParent, src.nameWithoutExtension),
+            password = password
         )
-        val res = archiveEngine.extractZip(src, targetDir, password)
-        if (res is com.example.data.processing.ToolResult.Success) {
+        if (res is ToolResult.Success) {
             res.data.extractedFiles.forEach { repository.registerOutputFile(it) }
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
@@ -2220,8 +2695,11 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
 
             if (restoredCount > 0) {
                 loadDirectory(_currentPath.value)
+                refreshDownloadsDirectory()
                 refreshRecentFiles()
                 galleryController.refresh(showIndicator = false)
+                videoController.refreshLibrary(showLoading = false)
+                musicController.syncIndexedAudioFiles(indexedFiles.value.filter { it.category == FileCategory.AUDIO })
             }
 
             if (missingLocation.isNotEmpty()) {
@@ -2547,6 +3025,24 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setFingerprintEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setFingerprintEnabled(enabled)
+        }
+    }
+
+    fun setFaceEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setFaceEnabled(enabled)
+        }
+    }
+
+    fun setAppLockAuthMethod(method: AppLockAuthMethod) {
+        viewModelScope.launch {
+            settingsRepository.setAppLockAuthMethod(method)
+        }
+    }
+
     fun setAppLockEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setAppLockEnabled(enabled)
@@ -2559,25 +3055,38 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun changeMasterPin(currentPin: String, newPin: String): Boolean {
-        if (vaultManager.isPinSet() && !vaultManager.verifyPin(currentPin)) {
-            postAppNotification("SECURITY", "Vault Intruder Alert", "Incorrect Master PIN entered during PIN change.")
+    fun changeAppLockCredential(
+        method: AppLockAuthMethod,
+        currentSecret: String,
+        newSecret: String
+    ): Boolean {
+        if (vaultManager.hasCredentialSet() && !vaultManager.verifyCredential(currentSecret)) {
+            postAppNotification("SECURITY", "App Lock Intruder Alert", "Incorrect current credential entered during update.")
             return false
         }
-        val ok = vaultManager.setPin(newPin)
+        val ok = vaultManager.setCredential(newSecret, method)
         if (ok) {
-            vaultManager.logAudit("Master PIN Changed", "SETTINGS", "Updated via Privacy & Security")
+            viewModelScope.launch {
+                settingsRepository.setAppLockAuthMethod(method)
+            }
+            vaultManager.logAudit("App Lock ${method.name} Updated", "SETTINGS", "Updated via App Lock settings")
         }
         return ok
     }
 
-    fun verifyAppLockPin(pin: String): Boolean {
-        val ok = vaultManager.verifyPin(pin)
+    fun changeMasterPin(currentPin: String, newPin: String): Boolean {
+        return changeAppLockCredential(AppLockAuthMethod.PIN, currentPin, newPin)
+    }
+
+    fun verifyAppLockCredential(secret: String): Boolean {
+        val ok = vaultManager.verifyCredential(secret)
         if (!ok) {
-            postAppNotification("SECURITY", "App Lock Intruder Alert", "Failed PIN unlock attempt detected.")
+            postAppNotification("SECURITY", "App Lock Intruder Alert", "Failed App Lock unlock attempt detected.")
         }
         return ok
     }
+
+    fun verifyAppLockPin(pin: String): Boolean = verifyAppLockCredential(pin)
 
     fun setStealthPrivacyMode(enabled: Boolean) {
         viewModelScope.launch {

@@ -66,10 +66,13 @@ fun LocalAuthPromptDialog(
     storedPinHash: String? = null,
     isBiometricsEnabled: Boolean = true,
     onPinCreated: ((String) -> Unit)? = null,
+    onVerifyCredential: ((String) -> Boolean)? = null,
     onSuccess: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val bioCapabilities = remember(context) { BiometricAuthHelper.getHardwareCapabilities(context) }
+    val canShowBiometricButton = isBiometricsEnabled && bioCapabilities.canUseAnyBiometric
     val isSetupMode = storedPinHash.isNullOrBlank()
     var setupStep by remember { mutableIntStateOf(1) }
     var firstSetupPin by remember { mutableStateOf("") }
@@ -123,8 +126,12 @@ fun LocalAuthPromptDialog(
             return
         }
 
-        val hashed = hashPin(pin)
-        if (hashed == storedPinHash) {
+        val verified = when {
+            onVerifyCredential != null -> onVerifyCredential(pin)
+            !storedPinHash.isNullOrBlank() -> verifyLegacyHashConstantTime(pin, storedPinHash)
+            else -> false
+        }
+        if (verified) {
             errorMessage = null
             onSuccess()
         } else {
@@ -252,7 +259,7 @@ fun LocalAuthPromptDialog(
                             for (key in row) {
                                 when (key) {
                                     "BIO" -> {
-                                        if (!isSetupMode && isBiometricsEnabled) {
+                                        if (!isSetupMode && canShowBiometricButton) {
                                             IconButton(
                                                 onClick = {
                                                     BiometricAuthHelper.authenticate(
@@ -269,7 +276,9 @@ fun LocalAuthPromptDialog(
                                                         }
                                                     )
                                                 },
-                                                modifier = Modifier.size(54.dp)
+                                                modifier = Modifier
+                                                    .size(54.dp)
+                                                    .testTag("auth_dialog_biometric_button")
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.Fingerprint,
@@ -346,7 +355,11 @@ fun LocalAuthPromptDialog(
     )
 }
 
-private fun hashPin(pin: String): String {
+private fun verifyLegacyHashConstantTime(pin: String, storedHash: String): Boolean {
     val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(pin.toByteArray())
-    return bytes.joinToString("") { "%02x".format(it) }
+    val hex = bytes.joinToString("") { "%02x".format(it) }
+    return java.security.MessageDigest.isEqual(
+        hex.toByteArray(Charsets.UTF_8),
+        storedHash.toByteArray(Charsets.UTF_8)
+    )
 }

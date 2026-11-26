@@ -297,7 +297,10 @@ fun PrivateVaultProPage(
 
     if (showAuthDialog) {
         LocalAuthPromptDialog(
-            isBiometricsEnabled = vaultManager.isBiometricsEnabled(),
+            storedPinHash = vaultManager.getStoredPin(),
+            isBiometricsEnabled = vaultManager.isAnyBiometricEnabled(),
+            onPinCreated = { vaultManager.setPin(it) },
+            onVerifyCredential = { vaultManager.verifyCredential(it) },
             onDismiss = { showAuthDialog = false },
             onSuccess = {
                 isUnlocked = true
@@ -426,6 +429,7 @@ fun FileHistoryRecoveryPage(
     onBack: () -> Unit,
     onShowMessage: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryColor = if (isDark) DarkElectricBlue else LightPrimaryBlue
 
@@ -434,6 +438,18 @@ fun FileHistoryRecoveryPage(
         allFiles.filter { !it.isDirectory }.sortedByDescending { it.modifiedTime }.take(25)
     }
     val dateFormatter = remember { SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault()) }
+
+    val authenticateTrashAction: (String, () -> Unit) -> Unit = { title, onAuthorized ->
+        com.example.util.BiometricAuthHelper.authenticate(
+            context = context,
+            title = title,
+            subtitle = "Confirm with Fingerprint or Face ID to permanently delete from Trash",
+            negativeButtonText = "Cancel",
+            onSuccess = onAuthorized,
+            onError = { err -> onShowMessage(err) },
+            onCancel = { onShowMessage("Fingerprint or Face ID authentication is required to delete from Trash.") }
+        )
+    }
 
     ToolPageLayout(
         title = "File History & Recovery",
@@ -461,7 +477,9 @@ fun FileHistoryRecoveryPage(
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text("Recoverable Files in Trash", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 if (trashItems.isNotEmpty()) {
-                                    TextButton(onClick = onEmptyTrash) {
+                                    TextButton(onClick = {
+                                        authenticateTrashAction("Empty Trash") { onEmptyTrash() }
+                                    }) {
                                         Text("Empty Trash", color = Color(0xFFEF4444), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
@@ -485,7 +503,11 @@ fun FileHistoryRecoveryPage(
                                         IconButton(onClick = { onRestoreItem(item) }) {
                                             Icon(Icons.Default.Restore, contentDescription = "Restore", tint = Color(0xFF10B981))
                                         }
-                                        IconButton(onClick = { onPermanentDeleteItem(item) }) {
+                                        IconButton(onClick = {
+                                            authenticateTrashAction("Delete \"${item.name}\"") {
+                                                onPermanentDeleteItem(item)
+                                            }
+                                        }) {
                                             Icon(Icons.Default.DeleteForever, contentDescription = "Permanent Delete", tint = Color(0xFFEF4444))
                                         }
                                     }

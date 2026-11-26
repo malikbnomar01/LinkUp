@@ -7,6 +7,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import java.security.NoSuchAlgorithmException
+import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+
+enum class AppLockAuthMethod(val displayName: String) {
+    PIN("PIN"),
+    PASSWORD("Password")
+}
 
 data class VaultAuditEntry(
     val timestamp: Long = System.currentTimeMillis(),
@@ -18,6 +27,7 @@ data class VaultAuditEntry(
 class VaultManager(private val context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("linkup_vault_prefs", Context.MODE_PRIVATE)
+    private val secureRandom = SecureRandom()
 
     val vaultDir: File by lazy {
         val dir = File(context.filesDir, ".linkup_vault_secure")
@@ -28,6 +38,19 @@ class VaultManager(private val context: Context) {
     init {
         SecurityEncryptionHelper.init(context)
         ensureDefaultTrialInitialized()
+        migrateLegacyBiometricPreferenceIfNeeded()
+    }
+
+    private fun migrateLegacyBiometricPreferenceIfNeeded() {
+        if (prefs.contains(KEY_BIOMETRICS) &&
+            !prefs.contains(KEY_FINGERPRINT_ENABLED) &&
+            !prefs.contains(KEY_FACE_ENABLED)
+        ) {
+            val legacyBio = prefs.getBoolean(KEY_BIOMETRICS, false)
+            if (legacyBio) {
+                prefs.edit().putBoolean(KEY_FINGERPRINT_ENABLED, true).apply()
+            }
+        }
     }
 
     private fun ensureDefaultTrialInitialized() {
@@ -75,10 +98,6 @@ class VaultManager(private val context: Context) {
         return prefs.getString(KEY_ACTIVE_OFFER_ID, getSelectedPlanId()) ?: getSelectedPlanId()
     }
 
-    /**
-     * Checks if current time offer is running.
-     * If expiry timestamp has passed or status is EXPIRED, returns false.
-     */
     fun isTimeOfferActive(): Boolean {
         val status = prefs.getString(KEY_SUB_STATUS, "PREMIUM")
         if (status == "EXPIRED") return false
@@ -95,16 +114,10 @@ class VaultManager(private val context: Context) {
         return isTimeOfferActive() && getActiveOfferId() == planId
     }
 
-    /**
-     * Rules:
-     * 1. Multi-device offer is the exception: ALWAYS available!
-     * 2. If a time offer is currently active, all other time offers are locked/unavailable until the active offer expires.
-     * 3. When the current offer expires, all other offers reopen!
-     */
     fun isPlanAvailable(planId: String): Boolean {
         if (planId == "PLAN_MULTI_DEVICE") return true
-        if (!isTimeOfferActive()) return true // All offers reopen once expired
-        return getActiveOfferId() == planId // Only current running offer is active
+        if (!isTimeOfferActive()) return true
+        return getActiveOfferId() == planId
     }
 
     fun getOfferRemainingDays(): Int {
@@ -180,12 +193,6 @@ class VaultManager(private val context: Context) {
         logAudit("Trial Reset", "SETTINGS", "Reset to default 7-day free trial")
     }
 
-    // Subscription Plans Management
-    // 1 Month: $4.99 (7 days free)
-    // 2 Months + 1 Free Month: $9.99 (7 days free)
-    // 6 Months: $19.99 (7 days free)
-    // 1 Year: $39.99 (7 days free)
-    // Multi-Device Pass: $24.99 per device
     fun getSelectedPlanId(): String {
         return prefs.getString(KEY_SELECTED_PLAN, "PLAN_3_MONTHS") ?: "PLAN_3_MONTHS"
     }
@@ -226,27 +233,94 @@ class VaultManager(private val context: Context) {
         logAudit("Device License Added", "SETTINGS", "Total Authorized Slots: ${current + 1} ($24.99 paid)")
     }
 
-    // PIN Management
-    fun isPinSet(): Boolean {
-        return prefs.contains(KEY_PIN)
+    // App Lock Auth Method & Credential Management (PBKDF2 salted + Keystore/constant-time verification)
+    fun getAuthMethod(): AppLockAuthMethod {
+        val raw = prefs.getString(KEY_AUTH_METHOD, AppLockAuthMethod.PIN.name) ?: AppLockAuthMethod.PIN.name
+        return runCatching { AppLockAuthMethod.valueOf(raw) }.getOrDefault(AppLockAuthMethod.PIN)
     }
 
+    fun setAuthMethod(method: AppLockAuthMethod) {
+        prefs.edit().putString(KEY_AUTH_METHOD, method.name).apply()
+        logAudit("Auth Method Changed", "SETTINGS", "Primary credential method: ${method.displayName}")
+    }
+
+    fun isPinSet(): Boolean {
+        return !prefs.getString(KEY_PIN, null).isNullOrBlank()
+    }
+
+    fun hasCredentialSet(): Boolean = isPinSet()
+
     fun setPin(pin: String): Boolean {
-        if (pin.length < 4 || !pin.all { it.isDigit() }) return false
-        prefs.edit().putString(KEY_PIN, hashString(pin)).apply()
+        return setCredential(pin, AppLockAuthMethod.PIN)
+    }
+
+    fun setCredential(secret: String, method: AppLockAuthMethod = getAuthMethod()): Boolean {
+        val valid = when (method) {
+            AppLockAuthMethod.PIN -> secret.length in 4..12 && secret.all { it.isDigit() }
+            AppLockAuthMethod.PASSWORD -> secret.length in 4..64 && secret.isNotBlank()
+        }
+        if (!valid) return false
+
+        val encodedHash = createSaltedPbkdf2Hash(secret)
+        prefs.edit()
+            .putString(KEY_PIN, encodedHash)
+            .putString(KEY_AUTH_METHOD, method.name)
+            .remove(KEY_FAILED_ATTEMPTS)
+            .remove(KEY_COOLDOWN_UNTIL)
+            .apply()
         return true
     }
 
-    fun verifyPin(pin: String): Boolean {
+    fun verifyPin(pin: String): Boolean = verifyCredential(pin)
+
+    fun verifyCredential(secret: String): Boolean {
+        if (getRemainingCooldownMs() > 0L) return false
         val stored = prefs.getString(KEY_PIN, null) ?: return false
-        val matched = stored == hashString(pin)
-        if (matched) {
-            recordUnlock()
-            logAudit("Vault Unlocked", "AUTH_SUCCESS", "Authenticated via Master PIN")
+        val matched = if (stored.startsWith("pbkdf2v1$")) {
+            verifySaltedPbkdf2Hash(secret, stored)
         } else {
-            logAudit("Failed PIN Attempt", "AUTH_FAIL", "Invalid PIN entered")
+            // Legacy unsalted SHA-256 fallback; immediately re-hash with salted PBKDF2 on match
+            val legacyBytes = MessageDigest.getInstance("SHA-256").digest(secret.toByteArray(Charsets.UTF_8))
+            val storedBytes = hexToBytes(stored)
+            val ok = storedBytes != null && MessageDigest.isEqual(legacyBytes, storedBytes)
+            if (ok) {
+                prefs.edit().putString(KEY_PIN, createSaltedPbkdf2Hash(secret)).apply()
+            }
+            ok
+        }
+
+        if (matched) {
+            resetFailedAttempts()
+            recordUnlock()
+            logAudit("App Unlocked", "AUTH_SUCCESS", "Authenticated via ${getAuthMethod().displayName}")
+        } else {
+            recordFailedAttempt()
+            logAudit("Failed Unlock Attempt", "AUTH_FAIL", "Invalid ${getAuthMethod().displayName} entered")
         }
         return matched
+    }
+
+    fun getFailedAttemptCount(): Int = prefs.getInt(KEY_FAILED_ATTEMPTS, 0)
+
+    fun getRemainingCooldownMs(): Long {
+        val until = prefs.getLong(KEY_COOLDOWN_UNTIL, 0L)
+        return (until - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
+
+    private fun recordFailedAttempt() {
+        val count = prefs.getInt(KEY_FAILED_ATTEMPTS, 0) + 1
+        val editor = prefs.edit().putInt(KEY_FAILED_ATTEMPTS, count)
+        if (count >= 5) {
+            editor.putLong(KEY_COOLDOWN_UNTIL, System.currentTimeMillis() + 30_000L)
+        }
+        editor.apply()
+    }
+
+    private fun resetFailedAttempts() {
+        prefs.edit()
+            .putInt(KEY_FAILED_ATTEMPTS, 0)
+            .putLong(KEY_COOLDOWN_UNTIL, 0L)
+            .apply()
     }
 
     fun getStoredPin(): String? {
@@ -272,13 +346,47 @@ class VaultManager(private val context: Context) {
         return current.equals(inputPhrase.trim(), ignoreCase = true)
     }
 
-    // Biometrics
-    fun isBiometricsEnabled(): Boolean {
-        return prefs.getBoolean(KEY_BIOMETRICS, false)
+    // Separate Fingerprint & Face Biometrics (with combined convenience check)
+    fun isFingerprintEnabled(): Boolean {
+        return prefs.getBoolean(KEY_FINGERPRINT_ENABLED, prefs.getBoolean(KEY_BIOMETRICS, false))
     }
 
+    fun setFingerprintEnabled(enabled: Boolean) {
+        val anyBio = enabled || isFaceEnabled()
+        prefs.edit()
+            .putBoolean(KEY_FINGERPRINT_ENABLED, enabled)
+            .putBoolean(KEY_BIOMETRICS, anyBio)
+            .apply()
+        logAudit("Fingerprint Auth Changed", "SETTINGS", if (enabled) "Enabled" else "Disabled")
+    }
+
+    fun isFaceEnabled(): Boolean {
+        return prefs.getBoolean(KEY_FACE_ENABLED, false)
+    }
+
+    fun setFaceEnabled(enabled: Boolean) {
+        val anyBio = enabled || isFingerprintEnabled()
+        prefs.edit()
+            .putBoolean(KEY_FACE_ENABLED, enabled)
+            .putBoolean(KEY_BIOMETRICS, anyBio)
+            .apply()
+        logAudit("Face Auth Changed", "SETTINGS", if (enabled) "Enabled" else "Disabled")
+    }
+
+    fun isBiometricsEnabled(): Boolean {
+        return isFingerprintEnabled() || isFaceEnabled() || prefs.getBoolean(KEY_BIOMETRICS, false)
+    }
+
+    fun isAnyBiometricEnabled(): Boolean = isBiometricsEnabled()
+
     fun setBiometricsEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_BIOMETRICS, enabled).apply()
+        prefs.edit()
+            .putBoolean(KEY_BIOMETRICS, enabled)
+            .putBoolean(KEY_FINGERPRINT_ENABLED, enabled)
+            .apply()
+        if (!enabled) {
+            prefs.edit().putBoolean(KEY_FACE_ENABLED, false).apply()
+        }
         logAudit("Biometrics Changed", "SETTINGS", if (enabled) "Enabled" else "Disabled")
     }
 
@@ -289,27 +397,44 @@ class VaultManager(private val context: Context) {
 
     fun setAppLockEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_APP_LOCK, enabled).apply()
+        logAudit("App Lock Toggled", "SETTINGS", if (enabled) "Enabled" else "Disabled")
     }
 
     // Auto-Lock Timeout: in milliseconds (0 = Immediately, 60000 = 1 min, 300000 = 5 min, 900000 = 15 min)
     fun getAutoLockTimeoutMs(): Long {
-        return prefs.getLong(KEY_AUTO_LOCK_TIMEOUT, 60_000L) // Default 1 min
+        return prefs.getLong(KEY_AUTO_LOCK_TIMEOUT, 60_000L)
     }
 
     fun setAutoLockTimeoutMs(timeoutMs: Long) {
         prefs.edit().putLong(KEY_AUTO_LOCK_TIMEOUT, timeoutMs).apply()
-        logAudit("Auto-lock Timeout", "SETTINGS", "Set to ${timeoutMs / 60_000} minutes")
+        logAudit("Auto-lock Timeout", "SETTINGS", "Set to ${timeoutMs / 1000} seconds")
     }
 
     fun recordUnlock() {
-        prefs.edit().putLong(KEY_LAST_UNLOCK_TIME, System.currentTimeMillis()).apply()
+        prefs.edit()
+            .putLong(KEY_LAST_UNLOCK_TIME, System.currentTimeMillis())
+            .remove(KEY_LAST_BACKGROUND_TIME)
+            .apply()
     }
 
-    fun shouldAutoLock(): Boolean {
+    fun recordBackgrounded() {
+        if (!prefs.contains(KEY_LAST_BACKGROUND_TIME)) {
+            prefs.edit().putLong(KEY_LAST_BACKGROUND_TIME, System.currentTimeMillis()).apply()
+        }
+    }
+
+    fun shouldAutoLock(isColdLaunch: Boolean = false): Boolean {
+        if (!isAppLockEnabled() || !isAnyBiometricEnabled()) return false
+        if (isColdLaunch) return true
+
         val timeout = getAutoLockTimeoutMs()
-        if (timeout == 0L) return true
-        val lastUnlock = prefs.getLong(KEY_LAST_UNLOCK_TIME, 0L)
-        return (System.currentTimeMillis() - lastUnlock) > timeout
+        if (timeout == 0L) {
+            return prefs.getLong(KEY_LAST_BACKGROUND_TIME, 0L) > 0L ||
+                prefs.getLong(KEY_LAST_UNLOCK_TIME, 0L) == 0L
+        }
+        val bgTime = prefs.getLong(KEY_LAST_BACKGROUND_TIME, 0L)
+        if (bgTime <= 0L) return false
+        return (System.currentTimeMillis() - bgTime) >= timeout
     }
 
     // Private Folders
@@ -423,18 +548,76 @@ class VaultManager(private val context: Context) {
         return ok
     }
 
-    private fun hashString(input: String): String {
-        val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
-        return bytes.joinToString("") { "%02x".format(it) }
+    private fun createSaltedPbkdf2Hash(secret: String): String {
+        val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
+        val (algorithm, derived) = deriveKey(secret, salt, PBKDF2_ITERATIONS, preferredAlg = null)
+        val saltHex = salt.joinToString("") { "%02x".format(it) }
+        val hashHex = derived.joinToString("") { "%02x".format(it) }
+        return "pbkdf2v1$$algorithm$$PBKDF2_ITERATIONS$$saltHex$$hashHex"
+    }
+
+    private fun verifySaltedPbkdf2Hash(secret: String, encoded: String): Boolean {
+        val parts = encoded.split('$')
+        if (parts.size != 5 || parts[0] != "pbkdf2v1") return false
+        val alg = parts[1]
+        val iterations = parts[2].toIntOrNull() ?: return false
+        val salt = hexToBytes(parts[3]) ?: return false
+        val expected = hexToBytes(parts[4]) ?: return false
+        val (_, derived) = deriveKey(secret, salt, iterations, preferredAlg = alg)
+        return MessageDigest.isEqual(derived, expected)
+    }
+
+    private fun deriveKey(
+        secret: String,
+        salt: ByteArray,
+        iterations: Int,
+        preferredAlg: String?
+    ): Pair<String, ByteArray> {
+        val algorithms = if (preferredAlg != null) {
+            listOf(preferredAlg)
+        } else {
+            listOf("PBKDF2WithHmacSHA256", "PBKDF2WithHmacSHA1")
+        }
+        var lastError: Throwable? = null
+        for (alg in algorithms) {
+            try {
+                val factory = SecretKeyFactory.getInstance(alg)
+                val spec = PBEKeySpec(secret.toCharArray(), salt, iterations, 256)
+                val key = factory.generateSecret(spec).encoded
+                spec.clearPassword()
+                return alg to key
+            } catch (e: NoSuchAlgorithmException) {
+                lastError = e
+            }
+        }
+        throw IllegalStateException("No PBKDF2 algorithm available", lastError)
+    }
+
+    private fun hexToBytes(hex: String): ByteArray? {
+        if (hex.length % 2 != 0) return null
+        return try {
+            ByteArray(hex.length / 2) { i ->
+                hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     companion object {
+        private const val PBKDF2_ITERATIONS = 100_000
         private const val KEY_PIN = "vault_pin_hash"
+        private const val KEY_AUTH_METHOD = "vault_auth_method"
         private const val KEY_BIOMETRICS = "vault_biometrics_enabled"
+        private const val KEY_FINGERPRINT_ENABLED = "vault_fingerprint_enabled"
+        private const val KEY_FACE_ENABLED = "vault_face_enabled"
         private const val KEY_APP_LOCK = "vault_app_lock_enabled"
         private const val KEY_RECOVERY_PHRASE = "vault_recovery_phrase"
         private const val KEY_AUTO_LOCK_TIMEOUT = "vault_auto_lock_timeout_ms"
         private const val KEY_LAST_UNLOCK_TIME = "vault_last_unlock_time"
+        private const val KEY_LAST_BACKGROUND_TIME = "vault_last_background_time"
+        private const val KEY_FAILED_ATTEMPTS = "vault_failed_attempts"
+        private const val KEY_COOLDOWN_UNTIL = "vault_cooldown_until_ms"
         private const val KEY_PRIVATE_FOLDERS = "vault_private_folders_list"
         private const val KEY_AUDIT_LOGS = "vault_audit_logs_json"
         private const val KEY_SUB_STATUS = "vault_subscription_status"

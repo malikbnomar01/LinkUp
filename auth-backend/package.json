@@ -1,0 +1,14 @@
+{
+  "name": "linkup-auth-backend",
+  "version": "1.0.0",
+  "description": "LinkUp Gmail 8-digit OTP authentication & session refresh backend service",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test server.test.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

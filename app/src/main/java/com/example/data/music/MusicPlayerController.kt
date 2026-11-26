@@ -131,7 +131,8 @@ class MusicPlayerController(
             } catch (_: Throwable) {
                 emptyList()
             }
-            if (fromDb.isNotEmpty()) fromDb else queryMediaStoreAudioFallback()
+            val rawList = if (fromDb.isNotEmpty()) fromDb else queryMediaStoreAudioFallback()
+            rawList.filterNot { isHiddenAudioPath(it.path) }
         }
         if (dbFiles.isNotEmpty()) {
             val currentSettings = _state.value.settings
@@ -179,6 +180,7 @@ class MusicPlayerController(
                     val rawPath = if (dataCol >= 0) cursor.getString(dataCol) else null
                     val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString()
                     val path = rawPath?.takeIf { it.isNotBlank() } ?: contentUri
+                    if (isHiddenAudioPath(path)) continue
                     val parentDir = rawPath?.let { File(it).parent } ?: ""
                     list.add(
                         FileItem(
@@ -200,6 +202,14 @@ class MusicPlayerController(
         } catch (_: Throwable) {
         }
         return list
+    }
+
+    private fun isHiddenAudioPath(path: String): Boolean {
+        val lower = path.lowercase()
+        return lower.contains("/.linkup_hidden/") ||
+            lower.endsWith("/.linkup_hidden") ||
+            lower.contains("/.linkup_trash/") ||
+            lower.endsWith("/.linkup_trash")
     }
 
     private fun registerReceivers() {
@@ -261,12 +271,13 @@ class MusicPlayerController(
     }
 
     fun syncIndexedAudioFiles(files: List<FileItem>) {
-        latestSourceFiles = files
+        val visibleFiles = files.filterNot { isHiddenAudioPath(it.path) }
+        latestSourceFiles = visibleFiles
         scope.launch {
             _state.value = _state.value.copy(isLoadingLibrary = true)
             val currentSettings = _state.value.settings
             val (_, enrichedRaw) = store.buildTracksFromFiles(
-                files = files,
+                files = visibleFiles,
                 settings = currentSettings.copy(
                     hideShortClipsUnder30s = false,
                     hideSmallFilesUnder100Kb = false,
@@ -742,6 +753,48 @@ class MusicPlayerController(
     fun resolvePlaylistTracks(playlist: MusicPlaylist): List<MusicTrack> {
         val byPath = allRawTracks.associateBy { it.path }
         return playlist.trackPaths.mapNotNull { byPath[it] }
+    }
+
+    fun notifyFileRenamedOrMoved(oldPath: String, newPath: String) {
+        val newFile = File(newPath)
+        allRawTracks = allRawTracks.map { track ->
+            if (track.path == oldPath) {
+                val parent = newFile.parentFile
+                track.copy(
+                    path = newFile.absolutePath,
+                    fileName = newFile.name,
+                    title = if (track.title == File(oldPath).nameWithoutExtension) newFile.nameWithoutExtension else track.title,
+                    folderPath = parent?.absolutePath ?: track.folderPath,
+                    folderName = parent?.name ?: track.folderName,
+                    dateModifiedMs = newFile.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
+                )
+            } else {
+                track
+            }
+        }
+        val cur = _state.value
+        val updatedCurrent = cur.currentTrack?.let { curTrack ->
+            if (curTrack.path == oldPath) allRawTracks.firstOrNull { it.path == newFile.absolutePath } ?: curTrack
+            else curTrack
+        }
+        val updatedQueue = cur.queue.map { q ->
+            if (q.path == oldPath) allRawTracks.firstOrNull { it.path == newFile.absolutePath } ?: q
+            else q
+        }
+        _state.value = cur.copy(currentTrack = updatedCurrent, queue = updatedQueue)
+        rebuildDerivedCollections()
+    }
+
+    fun notifyFileDeleted(path: String) {
+        allRawTracks = allRawTracks.filterNot { it.path == path }
+        val cur = _state.value
+        if (cur.currentTrack?.path == path) {
+            clearQueue()
+        } else {
+            val updatedQueue = cur.queue.filterNot { it.path == path }
+            _state.value = cur.copy(queue = updatedQueue)
+        }
+        rebuildDerivedCollections()
     }
 
     // Sleep Timer

@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.cloud.CloudAccount
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
 import com.example.data.model.StorageDashboardStats
@@ -99,6 +100,9 @@ fun HomeScreen(
     scanState: StorageScanState = StorageScanState(),
     dashboardStats: StorageDashboardStats = StorageDashboardStats(),
     onRescan: () -> Unit = {},
+    cloudAccounts: List<CloudAccount> = emptyList(),
+    onCloudAccountClick: (CloudAccount) -> Unit = {},
+    onOpenCloudStorage: () -> Unit = { onQuickAccessClick("quick_cloud_storage") },
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
@@ -186,9 +190,9 @@ fun HomeScreen(
                 }
             }
 
-            // B. Storage Overview
+            // B. Local Storage Section
             item {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth().testTag("home_local_storage_section")) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -196,7 +200,7 @@ fun HomeScreen(
                     ) {
                         Column {
                             Text(
-                                text = stringResource(R.string.home_device_storage),
+                                text = "Local Storage",
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -255,113 +259,139 @@ fun HomeScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                        val readableDevices = devices.filter { dev ->
-                            dev.isConnected && dev.totalBytes > 0
-                        }
+                    val localReadableDevices = devices.filter { dev ->
+                        dev.isConnected &&
+                            dev.totalBytes > 0 &&
+                            dev.source != StorageSource.GOOGLE_DRIVE &&
+                            dev.source != StorageSource.ADD_STORAGE
+                    }
 
-                        val onDeviceClick: (StorageDevice) -> Unit = { dev ->
-                            if (!hasStoragePermission) {
-                                onRequestStoragePermission()
-                            } else {
-                                onStorageClick(dev)
-                            }
-                        }
-
-                        if (readableDevices.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
-                                    .padding(16.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "No readable storage available",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        } else if (readableDevices.size == 1) {
-                            StorageCard(
-                                device = readableDevices[0],
-                                onClick = { onDeviceClick(readableDevices[0]) },
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                    val onDeviceClick: (StorageDevice) -> Unit = { dev ->
+                        if (!hasStoragePermission) {
+                            onRequestStoragePermission()
                         } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                val chunked = readableDevices.chunked(2)
-                                for (row in chunked) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        for (dev in row) {
-                                            StorageCard(
-                                                device = dev,
-                                                onClick = { onDeviceClick(dev) },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                        if (row.size == 1) {
-                                            Spacer(modifier = Modifier.weight(1f))
-                                        }
+                            onStorageClick(dev)
+                        }
+                    }
+
+                    if (localReadableDevices.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
+                                .padding(16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "No readable local storage available",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else if (localReadableDevices.size == 1) {
+                        StorageCard(
+                            device = localReadableDevices[0],
+                            onClick = { onDeviceClick(localReadableDevices[0]) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val chunked = localReadableDevices.chunked(2)
+                            for (row in chunked) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    for (dev in row) {
+                                        StorageCard(
+                                            device = dev,
+                                            onClick = { onDeviceClick(dev) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    if (row.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
 
-                // D. Quick Access Shortcuts
-                item {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+            // C. 7-Shortcut Quick Access Grid
+            item {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Quick access",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = "Quick access",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    val quickShortcuts = listOf(
+                        ShortcutData("quick_music", "Music", Icons.Default.MusicNote, Color(0xFFF97316)),
+                        ShortcutData("quick_videos", "Videos", Icons.Default.Movie, Color(0xFFEC4899)),
+                        ShortcutData("quick_photos", "Images", Icons.Default.Image, Color(0xFF8B5CF6)),
+                        ShortcutData("quick_documents", "Documents", Icons.Default.Description, Color(0xFF0284C7)),
+                        ShortcutData("quick_downloads", "Downloads", Icons.Default.Download, Color(0xFF10B981)),
+                        ShortcutData("quick_favorite", "Favorites", Icons.Default.Star, Color(0xFFF59E0B)),
+                        ShortcutData("quick_cloud_storage", "Cloud Storage", Icons.Default.CloudQueue, Color(0xFF06B6D4))
+                    )
+
+                    val topRow = quickShortcuts.take(4)
+                    val bottomRow = quickShortcuts.drop(4)
+
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_access_grid")
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Quick access",
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = "Quick access",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        val quickShortcuts = listOf(
-                            ShortcutData("quick_downloads", "Downloads", Icons.Default.Download, Color(0xFF10B981)),
-                            ShortcutData("quick_photos", "Photos", Icons.Default.Image, Color(0xFF8B5CF6)),
-                            ShortcutData("quick_videos", "Videos", Icons.Default.Movie, Color(0xFFEC4899)),
-                            ShortcutData("quick_documents", "Documents", Icons.Default.Description, Color(0xFF0284C7)),
-                            ShortcutData("quick_music", "Music", Icons.Default.MusicNote, Color(0xFFF97316)),
-                            ShortcutData("quick_trash", "Trash", Icons.Default.Delete, Color(0xFF64748B)),
-                            ShortcutData("quick_favorite", "Favorite", Icons.Default.Star, Color(0xFFF59E0B)),
-                            ShortcutData("quick_cloud_storage", "Add Storage", Icons.Default.CloudQueue, Color(0xFF06B6D4))
-                        )
-
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp),
-                            modifier = Modifier.testTag("quick_access_row")
-                        ) {
-                            items(quickShortcuts) { shortcut ->
+                            topRow.forEach { shortcut ->
                                 QuickAccessSquircleItem(
                                     data = shortcut,
                                     isDark = isDark,
-                                    onClick = { onQuickAccessClick(shortcut.id) }
+                                    onClick = { onQuickAccessClick(shortcut.id) },
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            bottomRow.forEach { shortcut ->
+                                QuickAccessSquircleItem(
+                                    data = shortcut,
+                                    isDark = isDark,
+                                    onClick = { onQuickAccessClick(shortcut.id) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
+            }
 
                 // E. Recent files
                 item {
@@ -438,13 +468,15 @@ private data class ShortcutData(
 private fun QuickAccessSquircleItem(
     data: ShortcutData,
     isDark: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .width(62.dp)
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
+            .padding(vertical = 4.dp, horizontal = 2.dp)
             .testTag("quick_access_${data.id}")
     ) {
         Box(

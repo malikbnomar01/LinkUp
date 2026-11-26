@@ -94,10 +94,17 @@ import com.example.data.video.VideoPlaybackState
 import com.example.data.video.VideoUiState
 import com.example.data.video.VideosSortBy
 import com.example.data.video.formatVideoDuration
+import com.example.ui.components.CategorySearchBar
+import com.example.ui.components.EmptySearchResultsState
+import com.example.ui.components.FileDestinationMode
+import com.example.ui.components.FileDestinationPickerDialog
+import com.example.ui.components.FileMoveToTrashConfirmDialog
+import com.example.ui.components.FileRenameDialog
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.util.LocalAppPreferences
+import java.io.File
 
 @Composable
 fun VideosHubScreen(
@@ -124,11 +131,22 @@ fun VideosHubScreen(
     onSeekCast: (Long) -> Unit,
     onDisconnectCast: () -> Unit,
     onShareVideo: (VideoItem) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    favoritePaths: Set<String> = emptySet(),
+    confirmBeforeDelete: Boolean = true,
+    onToggleFavorite: (VideoItem) -> Unit = {},
+    onRenameVideo: (VideoItem, String) -> Unit = { _, _ -> },
+    onMoveVideo: (VideoItem, String) -> Unit = { _, _ -> },
+    onCopyVideo: (VideoItem, String) -> Unit = { _, _ -> },
+    onDeleteVideo: (VideoItem) -> Unit = {},
+    getQuickFolders: () -> List<File> = { emptyList() },
+    listSubdirectories: suspend (String) -> List<File> = { emptyList() },
+    onCreateFolder: suspend (String, String) -> File? = { _, _ -> null }
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val accent = LocalAppPreferences.current.accentColor
 
+    var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
     var videosSortBy by remember { mutableStateOf(VideosSortBy.DATE_DESC) }
     var isVideosGridView by remember { mutableStateOf(false) }
@@ -137,6 +155,9 @@ fun VideosHubScreen(
     var detailsVideo by remember { mutableStateOf<VideoItem?>(null) }
     var pickerTargetCategory by remember { mutableStateOf<VideoCategory?>(null) }
     var showCastDialog by remember { mutableStateOf(false) }
+    var renameVideo by remember { mutableStateOf<VideoItem?>(null) }
+    var destinationTarget by remember { mutableStateOf<Pair<VideoItem, FileDestinationMode>?>(null) }
+    var deleteConfirmVideo by remember { mutableStateOf<VideoItem?>(null) }
 
     LaunchedEffect(selectedCategory) {
         if (selectedCategory != VideoCategory.SHORTS) {
@@ -150,12 +171,54 @@ fun VideosHubScreen(
         }
     }
 
-    val sortedRegularVideos = remember(libraryState.regularVideos, videosSortBy) {
+    val filteredFilms = remember(libraryState.films, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) libraryState.films
+        else libraryState.films.filter {
+            it.title.contains(q, ignoreCase = true) ||
+                it.name.contains(q, ignoreCase = true) ||
+                it.folderName.contains(q, ignoreCase = true)
+        }
+    }
+
+    val sortedRegularVideos = remember(libraryState.regularVideos, videosSortBy, searchQuery) {
+        val q = searchQuery.trim()
+        val matching = if (q.isEmpty()) {
+            libraryState.regularVideos
+        } else {
+            libraryState.regularVideos.filter {
+                it.title.contains(q, ignoreCase = true) ||
+                    it.name.contains(q, ignoreCase = true) ||
+                    it.folderName.contains(q, ignoreCase = true)
+            }
+        }
         when (videosSortBy) {
-            VideosSortBy.DATE_DESC -> libraryState.regularVideos.sortedByDescending { it.modifiedTime }
-            VideosSortBy.NAME_ASC -> libraryState.regularVideos.sortedBy { it.title.lowercase() }
-            VideosSortBy.DURATION_DESC -> libraryState.regularVideos.sortedByDescending { it.durationMs }
-            VideosSortBy.SIZE_DESC -> libraryState.regularVideos.sortedByDescending { it.sizeBytes }
+            VideosSortBy.DATE_DESC -> matching.sortedByDescending { it.modifiedTime }
+            VideosSortBy.NAME_ASC -> matching.sortedBy { it.title.lowercase() }
+            VideosSortBy.DURATION_DESC -> matching.sortedByDescending { it.durationMs }
+            VideosSortBy.SIZE_DESC -> matching.sortedByDescending { it.sizeBytes }
+        }
+    }
+
+    val filteredShorts = remember(libraryState.shorts, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) libraryState.shorts
+        else libraryState.shorts.filter {
+            it.title.contains(q, ignoreCase = true) ||
+                it.name.contains(q, ignoreCase = true) ||
+                it.folderName.contains(q, ignoreCase = true)
+        }
+    }
+
+    val isVideoFavorite: (VideoItem) -> Boolean = { vid ->
+        favoritePaths.contains(vid.normalizedPath) || favoritePaths.contains(vid.path)
+    }
+
+    val requestDeleteVideo: (VideoItem) -> Unit = { vid ->
+        if (confirmBeforeDelete) {
+            deleteConfirmVideo = vid
+        } else {
+            onDeleteVideo(vid)
         }
     }
 
@@ -166,11 +229,10 @@ fun VideosHubScreen(
         iconBg = accent,
         onBack = onBack,
         modifier = modifier.testTag("videos_hub_screen")
-        // Explicitly NO search button or search icon in Videos actions
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (!libraryState.permissionState.hasPermission) {
                 VideoPermissionCard(
@@ -181,6 +243,14 @@ fun VideosHubScreen(
                     onRequestPermission = onRequestPermissions
                 )
             }
+
+            CategorySearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = "Search videos...",
+                testTagPrefix = "videos_search",
+                accentColor = accent
+            )
 
             // Strictly 3 categories: Films, Videos, Shorts using LinkUp's existing segmented pill UI
             Row(
@@ -204,9 +274,9 @@ fun VideosHubScreen(
                 VideoCategory.entries.forEach { category ->
                     val isSelected = selectedCategory == category
                     val count = when (category) {
-                        VideoCategory.FILMS -> libraryState.films.size
-                        VideoCategory.VIDEOS -> libraryState.regularVideos.size
-                        VideoCategory.SHORTS -> libraryState.shorts.size
+                        VideoCategory.FILMS -> filteredFilms.size
+                        VideoCategory.VIDEOS -> sortedRegularVideos.size
+                        VideoCategory.SHORTS -> filteredShorts.size
                     }
                     val tabTag = when (category) {
                         VideoCategory.FILMS -> "videos_tab_films"
@@ -236,70 +306,127 @@ fun VideosHubScreen(
             }
 
             when (selectedCategory) {
-                VideoCategory.FILMS -> FilmsSection(
-                    films = libraryState.films,
-                    hasAvailableToAdd = libraryState.allVideos.any { it.category != VideoCategory.FILMS },
-                    accent = accent,
-                    isDark = isDark,
-                    onFilmTap = { film ->
-                        if (film.hasResumeProgress) {
-                            pendingFilmResume = film
-                        } else {
-                            onOpenVideo(film, false)
-                        }
-                    },
-                    onPlayContinue = { film -> onOpenVideo(film, false) },
-                    onStartFromBeginning = { film -> onOpenVideo(film, true) },
-                    onRemoveFromFilms = { film -> onAssignCategory(film, VideoCategory.VIDEOS) },
-                    onMoveToShorts = { film -> onAssignCategory(film, VideoCategory.SHORTS) },
-                    onShare = onShareVideo,
-                    onShowDetails = { detailsVideo = it },
-                    onAddFilmClick = { pickerTargetCategory = VideoCategory.FILMS },
-                    modifier = Modifier.weight(1f)
-                )
+                VideoCategory.FILMS -> if (libraryState.films.isNotEmpty() && filteredFilms.isEmpty() && searchQuery.isNotBlank()) {
+                    EmptySearchResultsState(
+                        query = searchQuery.trim(),
+                        categoryLabel = "films",
+                        accentColor = accent,
+                        onClearSearch = { searchQuery = "" },
+                        testTag = "videos_search_empty_state",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                } else {
+                    FilmsSection(
+                        films = filteredFilms,
+                        hasAvailableToAdd = libraryState.allVideos.any { it.category != VideoCategory.FILMS },
+                        accent = accent,
+                        isDark = isDark,
+                        isFavorite = isVideoFavorite,
+                        onFilmTap = { film ->
+                            if (film.hasResumeProgress) {
+                                pendingFilmResume = film
+                            } else {
+                                onOpenVideo(film, false)
+                            }
+                        },
+                        onPlayContinue = { film -> onOpenVideo(film, false) },
+                        onStartFromBeginning = { film -> onOpenVideo(film, true) },
+                        onRemoveFromFilms = { film -> onAssignCategory(film, VideoCategory.VIDEOS) },
+                        onMoveToShorts = { film -> onAssignCategory(film, VideoCategory.SHORTS) },
+                        onToggleFavorite = onToggleFavorite,
+                        onRename = { renameVideo = it },
+                        onMove = { destinationTarget = it to FileDestinationMode.MOVE },
+                        onCopy = { destinationTarget = it to FileDestinationMode.COPY },
+                        onDelete = requestDeleteVideo,
+                        onShare = onShareVideo,
+                        onShowDetails = { detailsVideo = it },
+                        onAddFilmClick = { pickerTargetCategory = VideoCategory.FILMS },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
-                VideoCategory.VIDEOS -> RegularVideosSection(
-                    videos = sortedRegularVideos,
-                    sortBy = videosSortBy,
-                    isGridView = isVideosGridView,
-                    accent = accent,
-                    isDark = isDark,
-                    onSortChange = { videosSortBy = it },
-                    onToggleGrid = { isVideosGridView = !isVideosGridView },
-                    onPlayVideo = { vid -> onOpenVideo(vid, false) },
-                    onAddToFilms = { vid -> onAssignCategory(vid, VideoCategory.FILMS) },
-                    onMoveToShorts = { vid -> onAssignCategory(vid, VideoCategory.SHORTS) },
-                    onShare = onShareVideo,
-                    onShowDetails = { detailsVideo = it },
-                    modifier = Modifier.weight(1f)
-                )
+                VideoCategory.VIDEOS -> if (libraryState.regularVideos.isNotEmpty() && sortedRegularVideos.isEmpty() && searchQuery.isNotBlank()) {
+                    EmptySearchResultsState(
+                        query = searchQuery.trim(),
+                        categoryLabel = "videos",
+                        accentColor = accent,
+                        onClearSearch = { searchQuery = "" },
+                        testTag = "videos_search_empty_state",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                } else {
+                    RegularVideosSection(
+                        videos = sortedRegularVideos,
+                        sortBy = videosSortBy,
+                        isGridView = isVideosGridView,
+                        accent = accent,
+                        isDark = isDark,
+                        isFavorite = isVideoFavorite,
+                        onSortChange = { videosSortBy = it },
+                        onToggleGrid = { isVideosGridView = !isVideosGridView },
+                        onPlayVideo = { vid -> onOpenVideo(vid, false) },
+                        onAddToFilms = { vid -> onAssignCategory(vid, VideoCategory.FILMS) },
+                        onMoveToShorts = { vid -> onAssignCategory(vid, VideoCategory.SHORTS) },
+                        onToggleFavorite = onToggleFavorite,
+                        onRename = { renameVideo = it },
+                        onMove = { destinationTarget = it to FileDestinationMode.MOVE },
+                        onCopy = { destinationTarget = it to FileDestinationMode.COPY },
+                        onDelete = requestDeleteVideo,
+                        onShare = onShareVideo,
+                        onShowDetails = { detailsVideo = it },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
-                VideoCategory.SHORTS -> ShortsFeedSection(
-                    shorts = libraryState.shorts,
-                    hasAvailableToAdd = libraryState.allVideos.any { it.category != VideoCategory.SHORTS },
-                    playbackState = playbackState,
-                    castState = castState,
-                    exoPlayerProvider = exoPlayerProvider,
-                    accent = accent,
-                    onPlayShort = onPlayShort,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onToggleMute = onToggleMute,
-                    onCycleSpeed = {
-                        val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
-                        val idx = speeds.indexOf(playbackState.playbackSpeed)
-                        val next = speeds[(idx + 1) % speeds.size]
-                        onSpeedChange(next)
-                    },
-                    onOpenCast = { showCastDialog = true },
-                    onPlayInBackground = onPlayInBackground,
-                    onMoveToVideos = { s -> onAssignCategory(s, VideoCategory.VIDEOS) },
-                    onAddToFilms = { s -> onAssignCategory(s, VideoCategory.FILMS) },
-                    onOpenFullPlayer = { s -> onOpenVideo(s, false) },
-                    onShare = onShareVideo,
-                    onShowDetails = { detailsVideo = it },
-                    onAddShortClick = { pickerTargetCategory = VideoCategory.SHORTS },
-                    modifier = Modifier.weight(1f)
-                )
+                VideoCategory.SHORTS -> if (libraryState.shorts.isNotEmpty() && filteredShorts.isEmpty() && searchQuery.isNotBlank()) {
+                    EmptySearchResultsState(
+                        query = searchQuery.trim(),
+                        categoryLabel = "shorts",
+                        accentColor = accent,
+                        onClearSearch = { searchQuery = "" },
+                        testTag = "videos_search_empty_state",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                } else {
+                    ShortsFeedSection(
+                        shorts = filteredShorts,
+                        hasAvailableToAdd = libraryState.allVideos.any { it.category != VideoCategory.SHORTS },
+                        playbackState = playbackState,
+                        castState = castState,
+                        exoPlayerProvider = exoPlayerProvider,
+                        accent = accent,
+                        isFavorite = isVideoFavorite,
+                        onPlayShort = onPlayShort,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onToggleMute = onToggleMute,
+                        onCycleSpeed = {
+                            val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
+                            val idx = speeds.indexOf(playbackState.playbackSpeed)
+                            val next = speeds[(idx + 1) % speeds.size]
+                            onSpeedChange(next)
+                        },
+                        onOpenCast = { showCastDialog = true },
+                        onPlayInBackground = onPlayInBackground,
+                        onMoveToVideos = { s -> onAssignCategory(s, VideoCategory.VIDEOS) },
+                        onAddToFilms = { s -> onAssignCategory(s, VideoCategory.FILMS) },
+                        onOpenFullPlayer = { s -> onOpenVideo(s, false) },
+                        onToggleFavorite = onToggleFavorite,
+                        onRename = { renameVideo = it },
+                        onMove = { destinationTarget = it to FileDestinationMode.MOVE },
+                        onCopy = { destinationTarget = it to FileDestinationMode.COPY },
+                        onDelete = requestDeleteVideo,
+                        onShare = onShareVideo,
+                        onShowDetails = { detailsVideo = it },
+                        onAddShortClick = { pickerTargetCategory = VideoCategory.SHORTS },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
@@ -323,6 +450,49 @@ fun VideosHubScreen(
         VideoDetailsDialog(
             video = vid,
             onDismiss = { detailsVideo = null }
+        )
+    }
+
+    renameVideo?.let { vid ->
+        FileRenameDialog(
+            file = vid.toFileItem(),
+            primaryAccent = accent,
+            titleText = "Rename Video",
+            onDismiss = { renameVideo = null },
+            onConfirmRename = { newName ->
+                onRenameVideo(vid, newName)
+                renameVideo = null
+            }
+        )
+    }
+
+    destinationTarget?.let { (vid, mode) ->
+        FileDestinationPickerDialog(
+            file = vid.toFileItem(),
+            mode = mode,
+            primaryAccent = accent,
+            getQuickFolders = getQuickFolders,
+            listSubdirectories = listSubdirectories,
+            onCreateFolder = onCreateFolder,
+            onDismiss = { destinationTarget = null },
+            onConfirmDestination = { destPath ->
+                when (mode) {
+                    FileDestinationMode.MOVE -> onMoveVideo(vid, destPath)
+                    FileDestinationMode.COPY -> onCopyVideo(vid, destPath)
+                }
+                destinationTarget = null
+            }
+        )
+    }
+
+    deleteConfirmVideo?.let { vid ->
+        FileMoveToTrashConfirmDialog(
+            item = vid.toFileItem(),
+            onDismiss = { deleteConfirmVideo = null },
+            onConfirm = {
+                onDeleteVideo(vid)
+                deleteConfirmVideo = null
+            }
         )
     }
 
@@ -408,11 +578,17 @@ private fun FilmsSection(
     hasAvailableToAdd: Boolean,
     accent: Color,
     isDark: Boolean,
+    isFavorite: (VideoItem) -> Boolean,
     onFilmTap: (VideoItem) -> Unit,
     onPlayContinue: (VideoItem) -> Unit,
     onStartFromBeginning: (VideoItem) -> Unit,
     onRemoveFromFilms: (VideoItem) -> Unit,
     onMoveToShorts: (VideoItem) -> Unit,
+    onToggleFavorite: (VideoItem) -> Unit,
+    onRename: (VideoItem) -> Unit,
+    onMove: (VideoItem) -> Unit,
+    onCopy: (VideoItem) -> Unit,
+    onDelete: (VideoItem) -> Unit,
     onShare: (VideoItem) -> Unit,
     onShowDetails: (VideoItem) -> Unit,
     onAddFilmClick: () -> Unit,
@@ -502,11 +678,17 @@ private fun FilmsSection(
                         film = film,
                         accent = accent,
                         isDark = isDark,
+                        isFavorite = isFavorite(film),
                         onClick = { onFilmTap(film) },
                         onContinue = { onPlayContinue(film) },
                         onStartBeginning = { onStartFromBeginning(film) },
                         onRemoveFromFilms = { onRemoveFromFilms(film) },
                         onMoveToShorts = { onMoveToShorts(film) },
+                        onToggleFavorite = { onToggleFavorite(film) },
+                        onRename = { onRename(film) },
+                        onMove = { onMove(film) },
+                        onCopy = { onCopy(film) },
+                        onDelete = { onDelete(film) },
                         onShare = { onShare(film) },
                         onDetails = { onShowDetails(film) }
                     )
@@ -521,11 +703,17 @@ private fun FilmPosterCard(
     film: VideoItem,
     accent: Color,
     isDark: Boolean,
+    isFavorite: Boolean,
     onClick: () -> Unit,
     onContinue: () -> Unit,
     onStartBeginning: () -> Unit,
     onRemoveFromFilms: () -> Unit,
     onMoveToShorts: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit,
     onShare: () -> Unit,
     onDetails: () -> Unit
 ) {
@@ -647,6 +835,48 @@ private fun FilmPosterCard(
                                 }
                             )
                             DropdownMenuItem(
+                                text = { Text("Rename") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRename()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Move") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onMove()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Copy") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onCopy()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (isFavorite) "Remove from Favorites" else "Add to Favorites")
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onToggleFavorite()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        "Delete",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDelete()
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Details") },
                                 onClick = {
                                     menuExpanded = false
@@ -720,11 +950,17 @@ private fun RegularVideosSection(
     isGridView: Boolean,
     accent: Color,
     isDark: Boolean,
+    isFavorite: (VideoItem) -> Boolean,
     onSortChange: (VideosSortBy) -> Unit,
     onToggleGrid: () -> Unit,
     onPlayVideo: (VideoItem) -> Unit,
     onAddToFilms: (VideoItem) -> Unit,
     onMoveToShorts: (VideoItem) -> Unit,
+    onToggleFavorite: (VideoItem) -> Unit,
+    onRename: (VideoItem) -> Unit,
+    onMove: (VideoItem) -> Unit,
+    onCopy: (VideoItem) -> Unit,
+    onDelete: (VideoItem) -> Unit,
     onShare: (VideoItem) -> Unit,
     onShowDetails: (VideoItem) -> Unit,
     modifier: Modifier = Modifier
@@ -834,9 +1070,15 @@ private fun RegularVideosSection(
                         video = video,
                         accent = accent,
                         isDark = isDark,
+                        isFavorite = isFavorite(video),
                         onPlay = { onPlayVideo(video) },
                         onAddToFilms = { onAddToFilms(video) },
                         onMoveToShorts = { onMoveToShorts(video) },
+                        onToggleFavorite = { onToggleFavorite(video) },
+                        onRename = { onRename(video) },
+                        onMove = { onMove(video) },
+                        onCopy = { onCopy(video) },
+                        onDelete = { onDelete(video) },
                         onShare = { onShare(video) },
                         onDetails = { onShowDetails(video) }
                     )
@@ -853,9 +1095,15 @@ private fun RegularVideosSection(
                         video = video,
                         accent = accent,
                         isDark = isDark,
+                        isFavorite = isFavorite(video),
                         onPlay = { onPlayVideo(video) },
                         onAddToFilms = { onAddToFilms(video) },
                         onMoveToShorts = { onMoveToShorts(video) },
+                        onToggleFavorite = { onToggleFavorite(video) },
+                        onRename = { onRename(video) },
+                        onMove = { onMove(video) },
+                        onCopy = { onCopy(video) },
+                        onDelete = { onDelete(video) },
                         onShare = { onShare(video) },
                         onDetails = { onShowDetails(video) }
                     )
@@ -870,9 +1118,15 @@ private fun VideoListRowCard(
     video: VideoItem,
     accent: Color,
     isDark: Boolean,
+    isFavorite: Boolean,
     onPlay: () -> Unit,
     onAddToFilms: () -> Unit,
     onMoveToShorts: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit,
     onShare: () -> Unit,
     onDetails: () -> Unit
 ) {
@@ -971,10 +1225,16 @@ private fun VideoListRowCard(
                 }
                 VideoItemOptionsMenu(
                     expanded = menuExpanded,
+                    isFavorite = isFavorite,
                     onDismiss = { menuExpanded = false },
                     onPlay = onPlay,
                     onAddToFilms = onAddToFilms,
                     onMoveToShorts = onMoveToShorts,
+                    onToggleFavorite = onToggleFavorite,
+                    onRename = onRename,
+                    onMove = onMove,
+                    onCopy = onCopy,
+                    onDelete = onDelete,
                     onShare = onShare,
                     onDetails = onDetails
                 )
@@ -988,9 +1248,15 @@ private fun VideoGridCard(
     video: VideoItem,
     accent: Color,
     isDark: Boolean,
+    isFavorite: Boolean,
     onPlay: () -> Unit,
     onAddToFilms: () -> Unit,
     onMoveToShorts: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit,
     onShare: () -> Unit,
     onDetails: () -> Unit
 ) {
@@ -1038,10 +1304,16 @@ private fun VideoGridCard(
                     }
                     VideoItemOptionsMenu(
                         expanded = menuExpanded,
+                        isFavorite = isFavorite,
                         onDismiss = { menuExpanded = false },
                         onPlay = onPlay,
                         onAddToFilms = onAddToFilms,
                         onMoveToShorts = onMoveToShorts,
+                        onToggleFavorite = onToggleFavorite,
+                        onRename = onRename,
+                        onMove = onMove,
+                        onCopy = onCopy,
+                        onDelete = onDelete,
                         onShare = onShare,
                         onDetails = onDetails
                     )
@@ -1070,10 +1342,16 @@ private fun VideoGridCard(
 @Composable
 private fun VideoItemOptionsMenu(
     expanded: Boolean,
+    isFavorite: Boolean,
     onDismiss: () -> Unit,
     onPlay: () -> Unit,
     onAddToFilms: () -> Unit,
     onMoveToShorts: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit,
     onShare: () -> Unit,
     onDetails: () -> Unit
 ) {
@@ -1108,6 +1386,48 @@ private fun VideoItemOptionsMenu(
             }
         )
         DropdownMenuItem(
+            text = { Text("Rename") },
+            onClick = {
+                onDismiss()
+                onRename()
+            }
+        )
+        DropdownMenuItem(
+            text = { Text("Move") },
+            onClick = {
+                onDismiss()
+                onMove()
+            }
+        )
+        DropdownMenuItem(
+            text = { Text("Copy") },
+            onClick = {
+                onDismiss()
+                onCopy()
+            }
+        )
+        DropdownMenuItem(
+            text = {
+                Text(if (isFavorite) "Remove from Favorites" else "Add to Favorites")
+            },
+            onClick = {
+                onDismiss()
+                onToggleFavorite()
+            }
+        )
+        DropdownMenuItem(
+            text = {
+                Text(
+                    "Delete",
+                    color = MaterialTheme.colorScheme.error
+                )
+            },
+            onClick = {
+                onDismiss()
+                onDelete()
+            }
+        )
+        DropdownMenuItem(
             text = { Text("Details") },
             onClick = {
                 onDismiss()
@@ -1126,6 +1446,7 @@ private fun ShortsFeedSection(
     castState: VideoCastState,
     exoPlayerProvider: () -> ExoPlayer?,
     accent: Color,
+    isFavorite: (VideoItem) -> Boolean,
     onPlayShort: (VideoItem, List<VideoItem>) -> Unit,
     onTogglePlayPause: () -> Unit,
     onToggleMute: () -> Unit,
@@ -1135,6 +1456,11 @@ private fun ShortsFeedSection(
     onMoveToVideos: (VideoItem) -> Unit,
     onAddToFilms: (VideoItem) -> Unit,
     onOpenFullPlayer: (VideoItem) -> Unit,
+    onToggleFavorite: (VideoItem) -> Unit,
+    onRename: (VideoItem) -> Unit,
+    onMove: (VideoItem) -> Unit,
+    onCopy: (VideoItem) -> Unit,
+    onDelete: (VideoItem) -> Unit,
     onShare: (VideoItem) -> Unit,
     onShowDetails: (VideoItem) -> Unit,
     onAddShortClick: () -> Unit,
@@ -1404,6 +1730,48 @@ private fun ShortsFeedSection(
                             onClick = {
                                 showMoreMenu = false
                                 onShare(item)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Rename") },
+                            onClick = {
+                                showMoreMenu = false
+                                onRename(item)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Move") },
+                            onClick = {
+                                showMoreMenu = false
+                                onMove(item)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Copy") },
+                            onClick = {
+                                showMoreMenu = false
+                                onCopy(item)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(if (isFavorite(item)) "Remove from Favorites" else "Add to Favorites")
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                onToggleFavorite(item)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "Delete",
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                onDelete(item)
                             }
                         )
                         DropdownMenuItem(

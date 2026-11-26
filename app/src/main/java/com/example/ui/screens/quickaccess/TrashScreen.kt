@@ -82,6 +82,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -100,6 +101,7 @@ import com.example.ui.components.getFileIcon
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.util.AppFormatting
+import com.example.util.BiometricAuthHelper
 import com.example.util.LocalAppPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -120,12 +122,15 @@ fun TrashScreen(
     onRestoreMissingToSafeDefault: (List<TrashItem>) -> Unit = {},
     onPickSystemRestoreFolder: () -> Unit = {},
     onDismissMissingLocation: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val appPrefs = LocalAppPreferences.current
     val primaryAccent = appPrefs.accentColor
+    val bioCapabilities = remember(context) { BiometricAuthHelper.getHardwareCapabilities(context) }
 
     var selectedFilter by remember { mutableStateOf(TrashFilter.ALL) }
     var sortBy by remember { mutableStateOf(TrashSortBy.DATE_DELETED) }
@@ -139,6 +144,29 @@ fun TrashScreen(
     var itemPendingPermanentDelete by remember { mutableStateOf<TrashItem?>(null) }
     var showBatchPermanentDeleteConfirm by remember { mutableStateOf(false) }
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
+    var biometricAuthFeedback by remember { mutableStateOf<String?>(null) }
+
+    val authenticateTrashDeletion: (String, () -> Unit) -> Unit = { actionLabel, onAuthorized ->
+        BiometricAuthHelper.authenticate(
+            context = context,
+            title = actionLabel,
+            subtitle = "Confirm with Fingerprint or Face ID to permanently delete from Trash",
+            negativeButtonText = "Cancel",
+            onSuccess = {
+                biometricAuthFeedback = null
+                onAuthorized()
+            },
+            onError = { err ->
+                biometricAuthFeedback = err
+                onShowMessage(err)
+            },
+            onCancel = {
+                val msg = "Fingerprint or Face ID authentication is required to permanently delete items from Trash."
+                biometricAuthFeedback = msg
+                onShowMessage(msg)
+            }
+        )
+    }
 
     // Keep selected IDs synchronized with existing items
     val existingIdSet = remember(trashItems) { trashItems.map { it.id }.toSet() }
@@ -324,6 +352,55 @@ fun TrashScreen(
                         ),
                         modifier = Modifier.testTag("trash_filter_${filter.name.lowercase()}")
                     )
+                }
+            }
+
+            biometricAuthFeedback?.let { feedback ->
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("trash_biometric_error_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = feedback,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (bioCapabilities.hasAnyHardware && !bioCapabilities.isBiometricEnrolled) {
+                            TextButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(BiometricAuthHelper.createBiometricEnrollIntent())
+                                    }.onFailure {
+                                        onShowMessage("Open Android Security Settings to enroll Fingerprint or Face ID.")
+                                    }
+                                }
+                            ) {
+                                Text("Enroll", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        IconButton(
+                            onClick = { biometricAuthFeedback = null },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.action_cancel),
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -551,21 +628,31 @@ fun TrashScreen(
         )
     }
 
-    // Single Item Permanent Delete Confirmation
+    // Single Item Permanent Delete Confirmation (requires Fingerprint or Face ID)
     itemPendingPermanentDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { itemPendingPermanentDelete = null },
             title = { Text("Delete Permanently?", fontWeight = FontWeight.Bold) },
             text = {
-                Text(
-                    "\"${target.name}\" (${target.formattedSize}) will be permanently deleted and cannot be recovered."
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "\"${target.name}\" (${target.formattedSize}) will be permanently deleted and cannot be recovered."
+                    )
+                    Text(
+                        text = "Authentication with Fingerprint or Face ID is required.",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primaryAccent
+                    )
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         itemPendingPermanentDelete = null
-                        onPermanentDeleteItem(target)
+                        authenticateTrashDeletion("Delete \"${target.name}\"") {
+                            onPermanentDeleteItem(target)
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.testTag("confirm_permanent_delete_button")
@@ -581,25 +668,35 @@ fun TrashScreen(
         )
     }
 
-    // Batch Permanent Delete Confirmation
+    // Batch Permanent Delete Confirmation (requires Fingerprint or Face ID)
     if (showBatchPermanentDeleteConfirm && selectedItems.isNotEmpty()) {
         val selectedBytes = StorageDevice.formatBytes(selectedItems.sumOf { it.sizeBytes })
         AlertDialog(
             onDismissRequest = { showBatchPermanentDeleteConfirm = false },
             title = { Text("Delete Selected Permanently?", fontWeight = FontWeight.Bold) },
             text = {
-                Text(
-                    "${selectedItems.size} selected item(s) ($selectedBytes) will be permanently deleted. This action cannot be undone."
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "${selectedItems.size} selected item(s) ($selectedBytes) will be permanently deleted. This action cannot be undone."
+                    )
+                    Text(
+                        text = "Authentication with Fingerprint or Face ID is required.",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primaryAccent
+                    )
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         val toDelete = selectedItems.toList()
                         showBatchPermanentDeleteConfirm = false
-                        isSelectionMode = false
-                        selectedIds = emptySet()
-                        onPermanentDeleteSelected(toDelete)
+                        authenticateTrashDeletion("Delete ${toDelete.size} Item(s) Permanently") {
+                            isSelectionMode = false
+                            selectedIds = emptySet()
+                            onPermanentDeleteSelected(toDelete)
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.testTag("confirm_batch_permanent_delete_button")
@@ -615,24 +712,34 @@ fun TrashScreen(
         )
     }
 
-    // Empty Trash Confirmation
+    // Empty Trash Confirmation (requires Fingerprint or Face ID)
     if (showEmptyTrashConfirm && trashItems.isNotEmpty()) {
         val totalBytes = StorageDevice.formatBytes(trashItems.sumOf { it.sizeBytes })
         AlertDialog(
             onDismissRequest = { showEmptyTrashConfirm = false },
             title = { Text("Empty Trash?", fontWeight = FontWeight.Bold) },
             text = {
-                Text(
-                    "All ${trashItems.size} item(s) in Trash ($totalBytes) will be permanently deleted. This cannot be undone."
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "All ${trashItems.size} item(s) in Trash ($totalBytes) will be permanently deleted. This cannot be undone."
+                    )
+                    Text(
+                        text = "Authentication with Fingerprint or Face ID is required.",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primaryAccent
+                    )
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         showEmptyTrashConfirm = false
-                        isSelectionMode = false
-                        selectedIds = emptySet()
-                        onEmptyTrash()
+                        authenticateTrashDeletion("Empty Trash") {
+                            isSelectionMode = false
+                            selectedIds = emptySet()
+                            onEmptyTrash()
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.testTag("confirm_empty_trash_button")
