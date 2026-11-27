@@ -350,7 +350,8 @@ fun HomeScreen(
                         ShortcutData("quick_documents", "Documents", Icons.Default.Description, Color(0xFF0284C7)),
                         ShortcutData("quick_downloads", "Downloads", Icons.Default.Download, Color(0xFF10B981)),
                         ShortcutData("quick_favorite", "Favorites", Icons.Default.Star, Color(0xFFF59E0B)),
-                        ShortcutData("quick_cloud_storage", "Cloud Storage", Icons.Default.CloudQueue, Color(0xFF06B6D4))
+                        ShortcutData("quick_cloud_storage", "Cloud Storage", Icons.Default.CloudQueue, Color(0xFF06B6D4)),
+                        ShortcutData("quick_trash", "Trash", Icons.Default.Delete, Color(0xFFEF4444))
                     )
 
                     val topRow = quickShortcuts.take(4)
@@ -387,7 +388,11 @@ fun HomeScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            Spacer(modifier = Modifier.weight(1f))
+                            if (bottomRow.size < 4) {
+                                repeat(4 - bottomRow.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
                         }
                     }
                 }

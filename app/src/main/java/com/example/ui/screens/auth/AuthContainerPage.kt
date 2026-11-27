@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -42,6 +43,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -141,7 +143,8 @@ fun AuthContainerPage(
                                 initialNotice = initialError,
                                 authManager = authManager,
                                 isDark = isDark,
-                                primaryAccent = primaryAccent
+                                primaryAccent = primaryAccent,
+                                onShowMessage = onShowMessage
                             )
                         }
                     }
@@ -222,7 +225,8 @@ private fun EmailAuthScreen(
     initialNotice: String?,
     authManager: AuthManager,
     isDark: Boolean,
-    primaryAccent: Color
+    primaryAccent: Color,
+    onShowMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
@@ -336,6 +340,38 @@ private fun EmailAuthScreen(
                         color = Color.White
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    focusManager.clearFocus()
+                    authManager.continueAsGuest()
+                    onShowMessage("Using LinkUp as Guest")
+                },
+                enabled = !isLoading,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (isDark) Color(0xFF334155) else Color(0xFFCBD5E1)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("auth_guest_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.PersonOutline,
+                    contentDescription = "Continue as Guest",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Continue as Guest",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
     }

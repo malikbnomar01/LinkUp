@@ -27,9 +27,9 @@ import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
@@ -99,7 +99,7 @@ fun ToolsScreen(
             ToolDefinitionItem("app_lock", "App Lock", Icons.Default.Security, Color(0xFF1E40AF)),
             ToolDefinitionItem("hidden_files", "Hidden Files", Icons.Default.VisibilityOff, Color(0xFF64748B)),
             ToolDefinitionItem("linkup_share", "LinkUp Share", Icons.Default.Share, Color(0xFF2563EB)),
-            ToolDefinitionItem("pdf_reader", "PDF Reader", Icons.Default.PictureAsPdf, Color(0xFFEF4444)),
+            ToolDefinitionItem("documents_reader", "Documents Reader", Icons.AutoMirrored.Filled.MenuBook, Color(0xFF0284C7)),
             ToolDefinitionItem("compress_zip", "ZIP & Archive", Icons.Default.FolderZip, Color(0xFF7C3AED))
         )
     }

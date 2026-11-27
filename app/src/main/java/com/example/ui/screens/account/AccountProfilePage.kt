@@ -218,13 +218,15 @@ fun AccountProfilePage(
                                         fontWeight = FontWeight.ExtraBold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = "Verified",
-                                        tint = Color(0xFF10B981),
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    if (user != null) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = "Verified",
+                                            tint = Color(0xFF10B981),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
 
                                 Text(
@@ -285,7 +287,8 @@ fun AccountProfilePage(
                                     onClick = onOpenLogin,
                                     shape = RoundedCornerShape(10.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("account_profile_header_signin_button")
                                 ) {
                                     Text("Sign In", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -901,7 +904,10 @@ fun AccountProfilePage(
                                 onClick = onOpenLogin,
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("account_profile_signin_button")
                             ) {
                                 Text("Sign In", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
                             }

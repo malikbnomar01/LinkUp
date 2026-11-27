@@ -153,6 +153,20 @@
     <string name="documents_move_title">Move Document</string>
     <string name="documents_copy_title">Copy Document</string>
 
+    <!-- Documents Reader -->
+    <string name="documents_reader_title">Documents Reader</string>
+    <string name="documents_reader_empty_title">No documents found</string>
+    <string name="documents_reader_empty_message">Supported documents on your device (PDF, DOC, DOCX, TXT, RTF) will appear here.</string>
+    <string name="documents_reader_menu_share">Share document</string>
+    <string name="documents_reader_menu_rename">Rename document</string>
+    <string name="documents_reader_menu_move">Move document</string>
+    <string name="documents_reader_menu_add_favorite">Add to Favorites</string>
+    <string name="documents_reader_menu_remove_favorite">Remove from Favorites</string>
+    <string name="documents_reader_menu_open_external">Open with another application</string>
+    <string name="documents_reader_menu_info">View document information</string>
+    <string name="documents_reader_info_title">Document Information</string>
+    <string name="documents_reader_fit_width">Fit to width</string>
+
     <!-- Cloud Storage (Google Drive) -->
     <string name="cloud_storage_title">Google Drive</string>
     <string name="cloud_add_storage_button">Add Gmail Account</string>

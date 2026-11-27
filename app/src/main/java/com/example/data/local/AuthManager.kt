@@ -34,7 +34,12 @@ sealed interface AuthSessionState {
         val accessToken: String,
         val expiresAtEpochMs: Long
     ) : AuthSessionState
+
+    data object Guest : AuthSessionState
 }
+
+val AuthSessionState.canAccessApp: Boolean
+    get() = this is AuthSessionState.Authenticated || this is AuthSessionState.Guest
 
 /**
  * Manages passwordless Gmail 8-digit OTP verification, encrypted session persistence,
@@ -67,7 +72,11 @@ class AuthManager(
         val persisted = storage.loadSession()
         if (persisted == null) {
             _currentUser.value = null
-            _authState.value = AuthSessionState.Unauthenticated()
+            _authState.value = if (storage.isGuestMode()) {
+                AuthSessionState.Guest
+            } else {
+                AuthSessionState.Unauthenticated()
+            }
             return
         }
 
@@ -206,6 +215,11 @@ class AuthManager(
     suspend fun ensureValidSession(): Boolean {
         val persisted = storage.loadSession()
         if (persisted == null) {
+            if (storage.isGuestMode() || _authState.value is AuthSessionState.Guest) {
+                _currentUser.value = null
+                _authState.value = AuthSessionState.Guest
+                return true
+            }
             if (_authState.value is AuthSessionState.Authenticated ||
                 _authState.value is AuthSessionState.RestoringSession
             ) {
@@ -267,6 +281,28 @@ class AuthManager(
     }
 
     fun backToEmailEntry() {
+        _authState.value = AuthSessionState.Unauthenticated()
+    }
+
+    /**
+     * Enters LinkUp in Guest mode without requiring Gmail verification.
+     * Guest users can later sign in cleanly from Profile or Settings.
+     */
+    fun continueAsGuest() {
+        storage.clearSession()
+        storage.setGuestMode(true)
+        pendingRefreshOnStartup = false
+        _currentUser.value = null
+        _authState.value = AuthSessionState.Guest
+    }
+
+    /**
+     * Exits Guest mode and navigates back to the Gmail sign-in screen.
+     */
+    fun exitGuestToLogin() {
+        storage.setGuestMode(false)
+        pendingRefreshOnStartup = false
+        _currentUser.value = null
         _authState.value = AuthSessionState.Unauthenticated()
     }
 

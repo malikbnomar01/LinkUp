@@ -14,10 +14,14 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.data.local.AuthManager
+import com.example.data.local.AuthSessionStorage
 import com.example.shortcuts.LinkUpShortcutManager
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,6 +34,18 @@ class LauncherShortcutsTest {
 
     @get:Rule
     val composeRule = createEmptyComposeRule()
+
+    @Before
+    fun seedAuthSession() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        AuthManager.seedAuthenticatedSessionForTesting(context)
+    }
+
+    @After
+    fun clearAuthSession() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        AuthSessionStorage(context).clearSession()
+    }
 
     private val expectedRouteMappings = listOf(
         "shortcut_music" to "quick_music",

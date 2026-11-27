@@ -105,6 +105,116 @@
                 android:resource="@xml/linkup_home_widget_info" />
         </receiver>
 
+        <activity
+            android:name=".shortcuts.CreateLauncherShortcutActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity-alias
+            android:name=".shortcuts.MusicLauncherShortcut"
+            android:targetActivity=".shortcuts.CreateLauncherShortcutActivity"
+            android:exported="true"
+            android:icon="@drawable/ic_shortcut_music"
+            android:label="@string/shortcut_music_short">
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="com.example.shortcut.ROUTE_ID"
+                android:value="quick_music" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".shortcuts.VideosLauncherShortcut"
+            android:targetActivity=".shortcuts.CreateLauncherShortcutActivity"
+            android:exported="true"
+            android:icon="@drawable/ic_shortcut_videos"
+            android:label="@string/shortcut_videos_short">
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="com.example.shortcut.ROUTE_ID"
+                android:value="quick_videos" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".shortcuts.ImagesLauncherShortcut"
+            android:targetActivity=".shortcuts.CreateLauncherShortcutActivity"
+            android:exported="true"
+            android:icon="@drawable/ic_shortcut_images"
+            android:label="@string/shortcut_images_short">
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="com.example.shortcut.ROUTE_ID"
+                android:value="quick_photos" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".shortcuts.DocumentsLauncherShortcut"
+            android:targetActivity=".shortcuts.CreateLauncherShortcutActivity"
+            android:exported="true"
+            android:icon="@drawable/ic_shortcut_documents"
+            android:label="@string/shortcut_documents_short">
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="com.example.shortcut.ROUTE_ID"
+                android:value="quick_documents" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".shortcuts.DownloadsLauncherShortcut"
+            android:targetActivity=".shortcuts.CreateLauncherShortcutActivity"
+            android:exported="true"
+            android:icon="@drawable/ic_shortcut_downloads"
+            android:label="@string/shortcut_downloads_short">
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="com.example.shortcut.ROUTE_ID"
+                android:value="quick_downloads" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".shortcuts.FavoritesLauncherShortcut"
+            android:targetActivity=".shortcuts.CreateLauncherShortcutActivity"
+            android:exported="true"
+            android:icon="@drawable/ic_shortcut_favorites"
+            android:label="@string/shortcut_favorites_short">
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="com.example.shortcut.ROUTE_ID"
+                android:value="quick_favorite" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".shortcuts.CloudStorageLauncherShortcut"
+            android:targetActivity=".shortcuts.CreateLauncherShortcutActivity"
+            android:exported="true"
+            android:icon="@drawable/ic_shortcut_cloud_storage"
+            android:label="@string/shortcut_cloud_storage_short">
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="com.example.shortcut.ROUTE_ID"
+                android:value="quick_cloud_storage" />
+        </activity-alias>
+
         <receiver
             android:name=".shortcuts.PinnedShortcutReceiver"
             android:exported="false" />

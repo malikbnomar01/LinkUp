@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Context
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -8,10 +9,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.AuthManager
+import com.example.data.local.AuthSessionStorage
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -20,8 +26,22 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34, 36])
 class MainActivityLaunchTest {
 
+    private val seedSessionRule = object : ExternalResource() {
+        override fun before() {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            AuthManager.seedAuthenticatedSessionForTesting(ctx)
+        }
+
+        override fun after() {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            AuthSessionStorage(ctx).clearSession()
+        }
+    }
+
+    private val composeRule = createAndroidComposeRule<MainActivity>()
+
     @get:Rule
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val ruleChain: RuleChain = RuleChain.outerRule(seedSessionRule).around(composeRule)
 
     @Test
     fun mainActivityLaunchesRendersHomeAndNavigatesAllTabs() {

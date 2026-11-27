@@ -20,6 +20,8 @@ import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.data.local.AuthManager
+import com.example.data.local.AuthSessionStorage
 import com.example.widget.ClockDigits
 import com.example.widget.DigitSlot
 import com.example.widget.LinkUpHomeWidgetLogic
@@ -57,6 +59,7 @@ class LinkUpHomeWidgetTest {
     @Before
     fun setup() {
         context = ApplicationProvider.getApplicationContext()
+        AuthManager.seedAuthenticatedSessionForTesting(context)
         LinkUpHomeWidgetStateStore(context).clear()
         LinkUpWidgetScreenMonitor.stopAll(context)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -66,6 +69,7 @@ class LinkUpHomeWidgetTest {
     fun tearDown() {
         LinkUpWidgetScreenMonitor.stopAll(context)
         LinkUpHomeWidgetStateStore(context).clear()
+        AuthSessionStorage(context).clearSession()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
     }
 

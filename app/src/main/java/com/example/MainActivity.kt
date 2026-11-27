@@ -71,6 +71,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -109,8 +110,9 @@ import com.example.ui.screens.share.LinkUpSharePage
 import com.example.ui.screens.vault.LinkUpVaultContainer
 import com.example.ui.theme.LinkUpTheme
 import com.example.ui.viewmodel.LinkUpViewModel
+import com.example.data.local.AuthSessionState
+import com.example.data.local.canAccessApp
 import com.example.ui.screens.auth.AuthContainerPage
-import com.example.ui.screens.auth.AuthScreenMode
 import com.example.ui.screens.intro.IntroWalkthroughScreen
 import com.example.ui.screens.music.FullScreenMusicPlayer
 import com.example.ui.screens.music.MusicMainScreen
@@ -280,10 +282,12 @@ fun MainAppContent(
     val isVaultDialogOpen by viewModel.isVaultDialogOpen.collectAsState()
     val activeTextEditorFile by viewModel.activeTextEditorFile.collectAsState()
     val activePdfFile by viewModel.activePdfFile.collectAsState()
+    val activeReaderDocument by viewModel.activeReaderDocument.collectAsState()
+    val favoritePaths by viewModel.favoritePaths.collectAsState()
     val isStorageAnalyzerOpen by viewModel.isStorageAnalyzerOpen.collectAsState()
     var isNearbyDevicesOpen by remember { mutableStateOf(false) }
-    var activeToolId by remember { mutableStateOf<String?>(pendingLauncherShortcutRoute) }
-    var isLauncherShortcutSession by remember { mutableStateOf(pendingLauncherShortcutRoute != null) }
+    var activeToolId by rememberSaveable { mutableStateOf<String?>(null) }
+    var isLauncherShortcutSession by rememberSaveable { mutableStateOf(false) }
     var activeGalleryInitialPath by remember { mutableStateOf<String?>(null) }
     var standaloneVideoPlayerLaunched by remember { mutableStateOf(false) }
     var initialSearchQuery by remember { mutableStateOf("") }
@@ -292,9 +296,11 @@ fun MainAppContent(
     var pendingExtractEncrypted by remember { mutableStateOf(false) }
     var pendingRestrictedHideItems by remember { mutableStateOf<List<HideActionOutcome.ScopedStorageRestricted>?>(null) }
 
+    val authState by viewModel.authManager.authState.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
-    val isIntroCompleted by viewModel.isIntroCompleted.collectAsState()
-    var initialAuthMode by remember { mutableStateOf(AuthScreenMode.LOGIN) }
+    var handledWidgetHomeCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var handledWidgetMusicCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var handledWidgetVideoCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
 
     val cloudAccounts by viewModel.cloudAccounts.collectAsState()
     val cloudBrowserState by viewModel.cloudBrowserState.collectAsState()
@@ -332,8 +338,9 @@ fun MainAppContent(
         }
     }
 
-    LaunchedEffect(widgetOpenHomeCounter) {
-        if (widgetOpenHomeCounter > 0) {
+    LaunchedEffect(widgetOpenHomeCounter, authState) {
+        if (authState.canAccessApp && widgetOpenHomeCounter > handledWidgetHomeCounter) {
+            handledWidgetHomeCounter = widgetOpenHomeCounter
             if (videoPlaybackState.isFullscreen) {
                 viewModel.videoController.setFullscreen(false)
             }
@@ -358,7 +365,8 @@ fun MainAppContent(
         }
     }
 
-    LaunchedEffect(launcherShortcutCounter, pendingLauncherShortcutRoute) {
+    LaunchedEffect(launcherShortcutCounter, pendingLauncherShortcutRoute, authState) {
+        if (!authState.canAccessApp) return@LaunchedEffect
         val route = pendingLauncherShortcutRoute ?: return@LaunchedEffect
         if (videoPlaybackState.isFullscreen) {
             viewModel.videoController.setFullscreen(false)
@@ -380,7 +388,8 @@ fun MainAppContent(
         onConsumeLauncherShortcut()
     }
 
-    LaunchedEffect(pendingCloudOAuthRedirectUri) {
+    LaunchedEffect(pendingCloudOAuthRedirectUri, authState) {
+        if (!authState.canAccessApp) return@LaunchedEffect
         val redirectUri = pendingCloudOAuthRedirectUri ?: return@LaunchedEffect
         activeToolId = "quick_cloud_storage"
         viewModel.cloudController.handleOAuthRedirect(redirectUri) {
@@ -389,8 +398,9 @@ fun MainAppContent(
         onConsumeCloudOAuthRedirect()
     }
 
-    LaunchedEffect(widgetOpenMusicCounter) {
-        if (widgetOpenMusicCounter > 0) {
+    LaunchedEffect(widgetOpenMusicCounter, authState) {
+        if (authState.canAccessApp && widgetOpenMusicCounter > handledWidgetMusicCounter) {
+            handledWidgetMusicCounter = widgetOpenMusicCounter
             activeToolId = "music_player"
             if (widgetOpenFullPlayer && viewModel.musicController.state.value.currentTrack != null) {
                 viewModel.musicController.openFullPlayer()
@@ -398,8 +408,9 @@ fun MainAppContent(
         }
     }
 
-    LaunchedEffect(widgetOpenVideoCounter) {
-        if (widgetOpenVideoCounter > 0) {
+    LaunchedEffect(widgetOpenVideoCounter, authState) {
+        if (authState.canAccessApp && widgetOpenVideoCounter > handledWidgetVideoCounter) {
+            handledWidgetVideoCounter = widgetOpenVideoCounter
             standaloneVideoPlayerLaunched = true
             viewModel.videoController.reopenPlayerFromBackground()
             activeToolId = "video_player"
@@ -659,6 +670,10 @@ fun MainAppContent(
         ) {
             viewModel.openTextEditor(file)
             activeToolId = "text_editor"
+        } else if (file.category == FileCategory.PDF ||
+            file.extension.lowercase() in listOf("pdf", "doc", "docx", "odt", "rtf", "pptx", "xlsx", "ppt", "xls")
+        ) {
+            viewModel.openDocumentReader(file)
         } else {
             val uri = viewModel.getFileUri(file)
             var openedWithIntent = false
@@ -696,24 +711,10 @@ fun MainAppContent(
                     FileCategory.VIDEOS -> activeToolId = "video_player"
                     FileCategory.AUDIO -> activeToolId = "music_player"
                     FileCategory.PDF -> {
-                        viewModel.openPdfViewer(file)
-                        activeToolId = "pdf_reader"
+                        viewModel.openDocumentReader(file)
                     }
                     FileCategory.DOCUMENTS -> {
-                        val ext = file.extension.lowercase()
-                        when {
-                            ext == "pdf" -> {
-                                viewModel.openPdfViewer(file)
-                                activeToolId = "pdf_reader"
-                            }
-                            ext in com.example.data.model.DocumentClassifier.TEXT_EXTENSIONS -> {
-                                viewModel.openTextEditor(file)
-                                activeToolId = "text_editor"
-                            }
-                            else -> {
-                                viewModel.showSnackbar("No installed app found to open ${file.name}")
-                            }
-                        }
+                        viewModel.openDocumentReader(file)
                     }
                     FileCategory.ARCHIVES -> activeToolId = "extract_archive"
                     else -> sheetFileItem = file
@@ -723,6 +724,7 @@ fun MainAppContent(
     }
 
     LaunchedEffect(Unit) {
+        viewModel.authManager.ensureValidSession()
         viewModel.refreshStorage()
     }
 
@@ -730,6 +732,9 @@ fun MainAppContent(
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                coroutineScope.launch {
+                    viewModel.authManager.ensureValidSession()
+                }
                 viewModel.refreshStorage()
                 viewModel.musicController.refreshAudioConnectionStatus()
                 com.example.widget.LinkUpWidgetScreenMonitor.ensureMonitoring(context)
@@ -761,7 +766,9 @@ fun MainAppContent(
 
     // Predictive Back Handling
     BackHandler {
-        if (videoPlaybackState.isFullscreen) {
+        if (activeReaderDocument != null) {
+            viewModel.closeDocumentReader()
+        } else if (videoPlaybackState.isFullscreen) {
             viewModel.videoController.setFullscreen(false)
         } else if (videoPlaybackState.isPlayerOpen) {
             viewModel.videoController.exitPlayerWithoutBackground()
@@ -796,81 +803,123 @@ fun MainAppContent(
         }
     }
 
+    if (!authState.canAccessApp) {
+        AuthContainerPage(
+            authManager = viewModel.authManager,
+            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+        )
+        return
+    }
+
     val hideBottomNavForShortcut = isLauncherShortcutSession && activeToolId != null
+    val isFullScreenDocReaderOpen = activeReaderDocument != null
 
     CompositionLocalProvider(LocalHapticFeedback provides effectiveHaptic) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
-            LinkUpTopBar(
-                onThemeToggleClick = { viewModel.toggleTheme() },
-                onSearchClick = {
-                    initialSearchQuery = ""
-                    activeToolId = "search_page"
-                },
-                onPremiumClick = { activeToolId = "subscription_page" },
-                onProfileClick = { activeToolId = "account_profile" },
-                unreadNotifications = viewModel.unreadNotificationCount,
-                onNotificationsClick = { viewModel.openNotificationCenter() }
-            )
+            if (!isFullScreenDocReaderOpen) {
+                LinkUpTopBar(
+                    onThemeToggleClick = { viewModel.toggleTheme() },
+                    onSearchClick = {
+                        initialSearchQuery = ""
+                        activeToolId = "search_page"
+                    },
+                    onPremiumClick = { activeToolId = "subscription_page" },
+                    onProfileClick = { activeToolId = "account_profile" },
+                    unreadNotifications = viewModel.unreadNotificationCount,
+                    onNotificationsClick = { viewModel.openNotificationCenter() }
+                )
+            }
         },
         bottomBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                val isVideoRouteActive = activeToolId in listOf("video_player", "quick_videos", "videos") ||
-                    videoPlaybackState.isPlayerOpen
-                if (videoPlaybackState.isBackgroundAudioActive &&
-                    videoPlaybackState.currentVideo != null &&
-                    !videoPlaybackState.isPlayerOpen &&
-                    !videoPlaybackState.isFullscreen
-                ) {
-                    com.example.ui.screens.videos.BackgroundVideoMiniBar(
-                        playbackState = videoPlaybackState,
-                        onOpenPlayer = {
-                            standaloneVideoPlayerLaunched = true
-                            viewModel.videoController.reopenPlayerFromBackground()
-                            activeToolId = "video_player"
-                        },
-                        onTogglePlayPause = { viewModel.videoController.togglePlayPause() },
-                        onStop = { viewModel.videoController.stopBackgroundPlayback() }
-                    )
-                }
-                if (musicState.currentTrack != null &&
-                    !musicState.isFullPlayerOpen &&
-                    !isVideoRouteActive
-                ) {
-                    MusicMiniPlayer(
-                        state = musicState,
-                        onOpenFullPlayer = { viewModel.musicController.openFullPlayer() },
-                        onTogglePlayPause = { viewModel.musicController.togglePlayPause() },
-                        onSkipNext = { viewModel.musicController.skipNext() }
-                    )
-                }
-                if (!hideBottomNavForShortcut) {
-                    LinkUpBottomNav(
-                        selectedTab = selectedTab,
-                        onTabSelected = { tab ->
-                            if (videoPlaybackState.isPlayerOpen && !videoPlaybackState.isBackgroundAudioActive) {
-                                viewModel.videoController.exitPlayerWithoutBackground()
+            if (!isFullScreenDocReaderOpen) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    val isVideoRouteActive = activeToolId in listOf("video_player", "quick_videos", "videos") ||
+                        videoPlaybackState.isPlayerOpen
+                    if (videoPlaybackState.isBackgroundAudioActive &&
+                        videoPlaybackState.currentVideo != null &&
+                        !videoPlaybackState.isPlayerOpen &&
+                        !videoPlaybackState.isFullscreen
+                    ) {
+                        com.example.ui.screens.videos.BackgroundVideoMiniBar(
+                            playbackState = videoPlaybackState,
+                            onOpenPlayer = {
+                                standaloneVideoPlayerLaunched = true
+                                viewModel.videoController.reopenPlayerFromBackground()
+                                activeToolId = "video_player"
+                            },
+                            onTogglePlayPause = { viewModel.videoController.togglePlayPause() },
+                            onStop = { viewModel.videoController.stopBackgroundPlayback() }
+                        )
+                    }
+                    if (musicState.currentTrack != null &&
+                        !musicState.isFullPlayerOpen &&
+                        !isVideoRouteActive
+                    ) {
+                        MusicMiniPlayer(
+                            state = musicState,
+                            onOpenFullPlayer = { viewModel.musicController.openFullPlayer() },
+                            onTogglePlayPause = { viewModel.musicController.togglePlayPause() },
+                            onSkipNext = { viewModel.musicController.skipNext() }
+                        )
+                    }
+                    if (!hideBottomNavForShortcut) {
+                        LinkUpBottomNav(
+                            selectedTab = selectedTab,
+                            onTabSelected = { tab ->
+                                if (videoPlaybackState.isPlayerOpen && !videoPlaybackState.isBackgroundAudioActive) {
+                                    viewModel.videoController.exitPlayerWithoutBackground()
+                                }
+                                standaloneVideoPlayerLaunched = false
+                                isLauncherShortcutSession = false
+                                activeToolId = null
+                                viewModel.selectTab(tab)
                             }
-                            standaloneVideoPlayerLaunched = false
-                            isLauncherShortcutSession = false
-                            activeToolId = null
-                            viewModel.selectTab(tab)
-                        }
-                    )
+                        )
+                    }
                 }
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+            modifier = if (isFullScreenDocReaderOpen) {
+                Modifier.fillMaxSize()
+            } else {
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            }
         ) {
             BackgroundAtmosphere()
 
-            if (activeToolId != null) {
+            val readerDoc = activeReaderDocument
+            if (readerDoc != null) {
+                val readerDocNorm = remember(readerDoc.path) {
+                    val f = File(readerDoc.path)
+                    com.example.data.local.StorageScannerEngine.normalizePathKey(
+                        if (f.exists()) com.example.data.local.StorageScannerEngine.safeCanonicalPath(f) else readerDoc.path
+                    )
+                }
+                val isDocFavorite = readerDoc.isFavorite ||
+                    favoritePaths.contains(readerDocNorm) ||
+                    favoritePaths.contains(readerDoc.path)
+                FullScreenDocumentReader(
+                    document = readerDoc,
+                    isFavorite = isDocFavorite,
+                    contentEngine = viewModel.documentContentEngine,
+                    progressStore = viewModel.documentProgressStore,
+                    onToggleFavorite = { doc -> viewModel.toggleFavorite(doc) },
+                    onRenameDocument = { doc, newName -> viewModel.renameDocumentForReader(doc, newName) },
+                    onMoveDocument = { doc, targetDir -> viewModel.moveDocumentForReader(doc, targetDir) },
+                    getQuickFolders = { viewModel.getQuickDestinationFolders() },
+                    listSubdirectories = { path -> viewModel.listSubdirectories(path) },
+                    onCreateFolder = { parent, name -> viewModel.createFolderForPicker(parent, name) },
+                    onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                    onClose = { viewModel.closeDocumentReader() }
+                )
+            } else if (activeToolId != null) {
                 // Separate Page for Each Tool with CONSERVING BOTH NAVIGATION BARS
                 when (activeToolId) {
                     "linkup_share" -> LinkUpSharePage(
@@ -1092,21 +1141,25 @@ fun MainAppContent(
                             onShowMessage = { msg -> viewModel.showSnackbar(msg) }
                         )
                     }
-                    "pdf_reader" -> {
-                        val pdfs = allIndexedOrLoadedFiles.filter {
-                            !it.isDirectory && (it.extension.equals("pdf", true) || it.category == FileCategory.PDF)
+                    "documents_reader", "pdf_reader" -> {
+                        val readerDocuments = remember(allIndexedOrLoadedFiles) {
+                            allIndexedOrLoadedFiles.filter {
+                                com.example.data.model.DocumentClassifier.isDocument(it)
+                            }
                         }
-                        PdfReaderPage(
-                            pdfFile = activePdfFile ?: pdfs.firstOrNull(),
-                            allPdfs = pdfs,
-                            onInspectPdf = { file -> viewModel.inspectPdfOp(file) },
-                            onRenderPage = { file, pageIdx, widthPx -> viewModel.renderPdfPageOp(file, pageIdx, widthPx) },
-                            onExtractText = { file, pageOneBased -> viewModel.extractPdfTextOp(file, pageOneBased) },
+                        DocumentsReaderScreen(
+                            allDocuments = readerDocuments,
+                            hasStoragePermission = permissionStatus.hasAnyAccess,
+                            favoritePaths = favoritePaths,
+                            contentEngine = viewModel.documentContentEngine,
+                            progressStore = viewModel.documentProgressStore,
+                            onRequestStoragePermission = requestStorageAccess,
+                            onRefreshDocuments = { viewModel.refreshDocumentsIfNeeded() },
+                            onOpenDocument = { doc -> viewModel.openDocumentReader(doc) },
                             onBack = {
-                                viewModel.closePdfViewer()
+                                viewModel.closeDocumentReader()
                                 activeToolId = null
-                            },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                            }
                         )
                     }
                     "pdf_tools" -> {
@@ -1520,62 +1573,26 @@ fun MainAppContent(
                             onOpenPremium = { activeToolId = "subscription_page" },
                             authManager = viewModel.authManager,
                             onOpenLogin = {
-                                initialAuthMode = AuthScreenMode.LOGIN
-                                activeToolId = "auth_page"
+                                activeToolId = null
+                                isLauncherShortcutSession = false
+                                viewModel.authManager.exitGuestToLogin()
                             },
                             onOpenSignUp = {
-                                initialAuthMode = AuthScreenMode.SIGN_UP
-                                activeToolId = "auth_page"
+                                activeToolId = null
+                                isLauncherShortcutSession = false
+                                viewModel.authManager.exitGuestToLogin()
                             },
                             onLogout = {
-                                initialAuthMode = AuthScreenMode.LOGIN
-                                activeToolId = "auth_page"
+                                activeToolId = null
+                                isLauncherShortcutSession = false
+                                viewModel.closeProfile()
+                                viewModel.selectTab(2)
                             },
                             onBack = { activeToolId = null },
                             onShowMessage = { msg -> viewModel.showSnackbar(msg) },
                             twoFactorEnabled = appSettings.twoFactorEnabled,
                             onToggleTwoFactor = { viewModel.setTwoFactorEnabled(it) },
                             connectedExternalCount = externalAccounts.size
-                        )
-                    }
-                    // Dedicated Login Page
-                    "login", "login_page", "signin" -> {
-                        AuthContainerPage(
-                            authManager = viewModel.authManager,
-                            initialMode = AuthScreenMode.LOGIN,
-                            onAuthSuccess = { activeToolId = "account_profile" },
-                            onCloseOrBack = { activeToolId = null },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
-                        )
-                    }
-                    // Dedicated Sign Up Page
-                    "signup", "signup_page", "register" -> {
-                        AuthContainerPage(
-                            authManager = viewModel.authManager,
-                            initialMode = AuthScreenMode.SIGN_UP,
-                            onAuthSuccess = { activeToolId = "account_profile" },
-                            onCloseOrBack = { activeToolId = null },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
-                        )
-                    }
-                    // Dedicated Reset Password Page
-                    "reset_password", "reset_password_page", "forgot_password" -> {
-                        AuthContainerPage(
-                            authManager = viewModel.authManager,
-                            initialMode = AuthScreenMode.RESET_PASSWORD,
-                            onAuthSuccess = { activeToolId = "account_profile" },
-                            onCloseOrBack = { activeToolId = null },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
-                        )
-                    }
-                    // Combined Auth Container Page
-                    "auth_page" -> {
-                        AuthContainerPage(
-                            authManager = viewModel.authManager,
-                            initialMode = initialAuthMode,
-                            onAuthSuccess = { activeToolId = "account_profile" },
-                            onCloseOrBack = { activeToolId = null },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
                         )
                     }
                     // Dedicated Intro / Walkthrough Pages
@@ -1587,8 +1604,7 @@ fun MainAppContent(
                             },
                             onNavigateToAuth = {
                                 viewModel.authManager.setIntroCompleted(true)
-                                initialAuthMode = AuthScreenMode.LOGIN
-                                activeToolId = "auth_page"
+                                activeToolId = null
                             }
                         )
                     }
@@ -1839,6 +1855,8 @@ fun MainAppContent(
                             getQuickFolders = { viewModel.getQuickDestinationFolders() },
                             listSubdirectories = { path -> viewModel.listSubdirectories(path) },
                             onCreateFolder = { parent, name -> viewModel.createFolderForPicker(parent, name) },
+                            favoritePaths = favoritePaths,
+                            onToggleFavorite = { doc -> viewModel.toggleFavorite(doc) },
                             onBack = { activeToolId = null }
                         )
                     }
@@ -2181,6 +2199,7 @@ fun MainAppContent(
                                 }
                             },
                             onQuickAccessClick = { toolId ->
+                                isLauncherShortcutSession = true
                                 activeToolId = toolId
                             },
                             onFileClick = { file -> openFileItem(file) },
@@ -2229,16 +2248,20 @@ fun MainAppContent(
                             storageDevices = storageDevices,
                             authManager = viewModel.authManager,
                             onOpenLogin = {
-                                initialAuthMode = AuthScreenMode.LOGIN
-                                activeToolId = "auth_page"
+                                activeToolId = null
+                                isLauncherShortcutSession = false
+                                viewModel.authManager.exitGuestToLogin()
                             },
                             onOpenSignUp = {
-                                initialAuthMode = AuthScreenMode.SIGN_UP
-                                activeToolId = "auth_page"
+                                activeToolId = null
+                                isLauncherShortcutSession = false
+                                viewModel.authManager.exitGuestToLogin()
                             },
                             onLogout = {
-                                initialAuthMode = AuthScreenMode.LOGIN
-                                activeToolId = "auth_page"
+                                activeToolId = null
+                                isLauncherShortcutSession = false
+                                viewModel.closeProfile()
+                                viewModel.selectTab(2)
                             },
                             onOpenIntro = {
                                 activeToolId = "intro_pages"
@@ -2495,18 +2518,21 @@ fun MainAppContent(
             authManager = viewModel.authManager,
             onOpenLogin = {
                 viewModel.closeProfile()
-                initialAuthMode = AuthScreenMode.LOGIN
-                activeToolId = "auth_page"
+                activeToolId = null
+                isLauncherShortcutSession = false
+                viewModel.authManager.exitGuestToLogin()
             },
             onOpenSignUp = {
                 viewModel.closeProfile()
-                initialAuthMode = AuthScreenMode.SIGN_UP
-                activeToolId = "auth_page"
+                activeToolId = null
+                isLauncherShortcutSession = false
+                viewModel.authManager.exitGuestToLogin()
             },
             onLogout = {
                 viewModel.closeProfile()
-                initialAuthMode = AuthScreenMode.LOGIN
-                activeToolId = "auth_page"
+                activeToolId = null
+                isLauncherShortcutSession = false
+                viewModel.selectTab(2)
             },
             onBack = { viewModel.closeProfile() },
             onShowMessage = { msg -> viewModel.showSnackbar(msg) },

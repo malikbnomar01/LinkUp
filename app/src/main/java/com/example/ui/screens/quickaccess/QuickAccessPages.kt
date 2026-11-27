@@ -766,7 +766,7 @@ fun QuickAccessDocumentsPage(
             val clampedPage = activePage.coerceIn(1, pageCount)
             if (clampedPage != activePage) activePage = clampedPage
             previewText = when (val txtRes = pdfEngine.extractPageText(f, clampedPage)) {
-                is ToolResult.Success -> txtRes.data.ifBlank { "(Page $clampedPage has no extractable text — likely a scanned image page. Open in PDF Reader to view rendered page.)" }
+                is ToolResult.Success -> txtRes.data.ifBlank { "(Page $clampedPage has no extractable text — likely a scanned image page. Open in Documents Reader to view rendered page.)" }
                 is ToolResult.Error -> txtRes.message
             }
         } else if (ext in listOf("txt", "md", "csv", "json", "xml", "log", "kt", "java", "html", "css", "js", "ini", "yaml", "yml")) {

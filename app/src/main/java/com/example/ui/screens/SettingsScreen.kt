@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExitToApp
@@ -543,8 +544,10 @@ fun SettingsScreen(
                         }
                     }
 
-                    // D. Log Out row
+                    // D. Log Out / Sign In row
                     item {
+                        val isSignedIn = currentUser != null
+                        val rowTint = if (isSignedIn) Color(0xFFEF4444) else primaryAccent
                         Card(
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(
@@ -555,11 +558,11 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .border(
                                     0.5.dp,
-                                    Color(0xFFEF4444).copy(alpha = 0.3f),
+                                    rowTint.copy(alpha = 0.3f),
                                     RoundedCornerShape(16.dp)
                                 )
                                 .clickable {
-                                    if (currentUser != null) {
+                                    if (isSignedIn) {
                                         showLogoutDialog = true
                                     } else {
                                         onOpenLogin()
@@ -577,13 +580,13 @@ fun SettingsScreen(
                                     modifier = Modifier
                                         .size(36.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0xFFEF4444).copy(alpha = 0.15f)),
+                                        .background(rowTint.copy(alpha = 0.15f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.ExitToApp,
-                                        contentDescription = stringResource(R.string.settings_logout),
-                                        tint = Color(0xFFEF4444),
+                                        imageVector = if (isSignedIn) Icons.Default.ExitToApp else Icons.AutoMirrored.Filled.Login,
+                                        contentDescription = if (isSignedIn) stringResource(R.string.settings_logout) else "Sign In",
+                                        tint = rowTint,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -591,17 +594,17 @@ fun SettingsScreen(
                                 Spacer(modifier = Modifier.width(14.dp))
 
                                 Text(
-                                    text = if (currentUser != null) stringResource(R.string.settings_logout) else "Sign In",
+                                    text = if (isSignedIn) stringResource(R.string.settings_logout) else "Sign In",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFEF4444),
+                                    color = rowTint,
                                     modifier = Modifier.weight(1f)
                                 )
 
                                 Icon(
                                     imageVector = Icons.Default.ChevronRight,
                                     contentDescription = null,
-                                    tint = Color(0xFFEF4444),
+                                    tint = rowTint,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }

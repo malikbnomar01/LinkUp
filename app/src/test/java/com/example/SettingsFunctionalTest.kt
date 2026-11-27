@@ -4,7 +4,12 @@ import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppSettings
+import com.example.data.local.AuthBackendTransport
 import com.example.data.local.AuthManager
+import com.example.data.local.AuthSessionPayload
+import com.example.data.local.AuthSessionState
+import com.example.data.local.AuthSessionStorage
+import com.example.data.local.CodeRequestResult
 import com.example.data.local.SettingsRepository
 import com.example.data.local.VaultManager
 import com.example.data.model.FileCategory
@@ -290,11 +295,47 @@ class SettingsFunctionalTest {
         assertEquals(sizeBefore, vm.appSettings.value.searchHistory.size)
         assertTrue(vm.recentFiles.value.isEmpty())
 
-        // Auth profile & password management
-        val auth = AuthManager(app)
-        val signUpRes = auth.signUp("Elena Rostova", "elena@linkup.io", "erostova", "InitialPass1")
-        assertTrue(signUpRes.isSuccess)
-        assertTrue(auth.changePassword("InitialPass1", "StrongerPass2").isSuccess)
-        assertTrue(auth.login("elena@linkup.io", "StrongerPass2").isSuccess)
+        // Passwordless Gmail OTP authentication + profile updates + logout
+        AuthSessionStorage(app).clearSession()
+        val fakeTransport = object : AuthBackendTransport {
+            override suspend fun requestVerificationCode(email: String): Result<CodeRequestResult> =
+                Result.success(CodeRequestResult(email = email, expiresInSeconds = 300, resendCooldownSeconds = 60))
+
+            override suspend fun verifyCode(email: String, code: String): Result<AuthSessionPayload> {
+                val now = System.currentTimeMillis()
+                return Result.success(
+                    AuthSessionPayload(
+                        userId = "usr-elena",
+                        email = email,
+                        fullName = "Elena",
+                        username = "elena",
+                        dateJoined = "Nov 26, 2026",
+                        accessToken = "acc-token",
+                        refreshToken = "ref-token",
+                        expiresAtEpochMs = now + 3_600_000L,
+                        refreshExpiresAtEpochMs = now + 86_400_000L,
+                        isNewUser = true
+                    )
+                )
+            }
+
+            override suspend fun refreshSession(refreshToken: String): Result<AuthSessionPayload> =
+                verifyCode("elena@gmail.com", "12345678")
+
+            override suspend fun logout(refreshToken: String): Result<Unit> = Result.success(Unit)
+        }
+        val auth = AuthManager(app, transport = fakeTransport)
+        assertTrue(auth.authState.value is AuthSessionState.Unauthenticated)
+        assertTrue(auth.requestVerificationCode("elena@gmail.com").isSuccess)
+        assertTrue(auth.authState.value is AuthSessionState.AwaitingVerification)
+        assertTrue(auth.verifyCode("elena@gmail.com", "12345678").isSuccess)
+        assertTrue(auth.authState.value is AuthSessionState.Authenticated)
+        val updated = auth.updateProfile("Elena Rostova", "erostova")
+        assertTrue(updated.isSuccess)
+        assertEquals("Elena Rostova", updated.getOrNull()?.fullName)
+        assertEquals("erostova", updated.getOrNull()?.username)
+        auth.logout()
+        assertTrue(auth.authState.value is AuthSessionState.Unauthenticated)
+        AuthSessionStorage(app).clearSession()
     }
 }

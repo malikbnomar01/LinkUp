@@ -99,6 +99,8 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     private val repository = FileManagerRepository(application, indexedFileDao)
     val fileRepository: FileManagerRepository get() = repository
     val pdfEngine get() = repository.pdfEngine
+    val documentContentEngine = com.example.data.processing.DocumentContentEngine(application, pdfEngine)
+    val documentProgressStore = com.example.data.processing.DocumentReadingProgressStore(application)
     val mediaEngine get() = repository.mediaEngine
     val archiveEngine get() = repository.archiveEngine
     val utilityEngine get() = repository.utilityEngine
@@ -330,6 +332,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _activePdfFile = MutableStateFlow<FileItem?>(null)
     val activePdfFile: StateFlow<FileItem?> = _activePdfFile.asStateFlow()
+
+    private val _activeReaderDocument = MutableStateFlow<FileItem?>(null)
+    val activeReaderDocument: StateFlow<FileItem?> = _activeReaderDocument.asStateFlow()
 
     private val _isStorageAnalyzerOpen = MutableStateFlow(false)
     val isStorageAnalyzerOpen: StateFlow<Boolean> = _isStorageAnalyzerOpen.asStateFlow()
@@ -1391,8 +1396,97 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     fun openTextEditor(fileItem: FileItem?) { _activeTextEditorFile.value = fileItem }
     fun closeTextEditor() { _activeTextEditorFile.value = null }
 
-    fun openPdfViewer(fileItem: FileItem) { _activePdfFile.value = fileItem }
-    fun closePdfViewer() { _activePdfFile.value = null }
+    fun openPdfViewer(fileItem: FileItem) {
+        _activePdfFile.value = fileItem
+        _activeReaderDocument.value = fileItem
+    }
+
+    fun closePdfViewer() {
+        _activePdfFile.value = null
+        _activeReaderDocument.value = null
+    }
+
+    fun openDocumentReader(fileItem: FileItem) {
+        _activeReaderDocument.value = fileItem
+        _activePdfFile.value = fileItem
+    }
+
+    fun closeDocumentReader() {
+        _activeReaderDocument.value = null
+        _activePdfFile.value = null
+    }
+
+    suspend fun renameDocumentForReader(
+        item: FileItem,
+        newName: String
+    ): com.example.data.processing.ToolResult<FileItem> = withContext(Dispatchers.IO) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty() || trimmed.contains('/')) {
+            return@withContext com.example.data.processing.ToolResult.Error("Enter a valid file name.")
+        }
+        if (trimmed == item.name) {
+            return@withContext com.example.data.processing.ToolResult.Error("File name is unchanged.")
+        }
+        val destFile = repository.renameFileReturningDest(item.path, trimmed)
+            ?: return@withContext com.example.data.processing.ToolResult.Error("Could not rename \"${item.name}\" (duplicate name or permission denied).")
+        favoriteRepository.onItemRenamedOrMoved(item.path, destFile)
+        documentProgressStore.migrateProgress(item.path, destFile.absolutePath)
+        galleryController.notifyFileMovedOrRenamed(item.path, destFile.absolutePath)
+        videoController.notifyFileRenamedOrMoved(item.path, destFile.absolutePath)
+        musicController.notifyFileRenamedOrMoved(item.path, destFile.absolutePath)
+        val updated = repository.mapToFileItem(destFile).copy(
+            isFavorite = favoriteRepository.isFavorite(destFile.absolutePath)
+        )
+        if (_activeReaderDocument.value?.path == item.path) {
+            _activeReaderDocument.value = updated
+            _activePdfFile.value = updated
+        }
+        loadDirectory(_currentPath.value)
+        refreshDownloadsDirectory()
+        refreshRecentFiles()
+        showSnackbar("Renamed to ${updated.name}")
+        com.example.data.processing.ToolResult.Success(updated, "Renamed to ${updated.name}", destFile)
+    }
+
+    suspend fun moveDocumentForReader(
+        item: FileItem,
+        targetDirPath: String
+    ): com.example.data.processing.ToolResult<FileItem> = withContext(Dispatchers.IO) {
+        val targetDir = if (targetDirPath.startsWith("/")) {
+            File(targetDirPath)
+        } else {
+            File(repository.getRootPath(), targetDirPath)
+        }
+        if (!targetDir.exists() && !targetDir.mkdirs()) {
+            return@withContext com.example.data.processing.ToolResult.Error("Cannot access destination folder: ${targetDir.name}")
+        }
+        val srcParent = File(item.path).parentFile
+        if (srcParent != null &&
+            com.example.data.local.StorageScannerEngine.safeCanonicalPath(srcParent) ==
+            com.example.data.local.StorageScannerEngine.safeCanonicalPath(targetDir)
+        ) {
+            return@withContext com.example.data.processing.ToolResult.Error("\"${item.name}\" is already in ${targetDir.name}.")
+        }
+        val destFile = repository.moveFileReturningDest(item.path, targetDir.absolutePath, item.contentUriString)
+            ?: return@withContext com.example.data.processing.ToolResult.Error("Could not move \"${item.name}\" to ${targetDir.name} (check duplicates or permissions).")
+        favoriteRepository.onItemRenamedOrMoved(item.path, destFile)
+        documentProgressStore.migrateProgress(item.path, destFile.absolutePath)
+        galleryController.notifyFileMovedOrRenamed(item.path, destFile.absolutePath)
+        videoController.notifyFileRenamedOrMoved(item.path, destFile.absolutePath)
+        musicController.notifyFileRenamedOrMoved(item.path, destFile.absolutePath)
+        val updated = repository.mapToFileItem(destFile).copy(
+            isFavorite = favoriteRepository.isFavorite(destFile.absolutePath)
+        )
+        if (_activeReaderDocument.value?.path == item.path) {
+            _activeReaderDocument.value = updated
+            _activePdfFile.value = updated
+        }
+        loadDirectory(_currentPath.value)
+        refreshDownloadsDirectory()
+        refreshRecentFiles()
+        showSnackbar("Moved ${updated.name} to ${targetDir.name}")
+        com.example.data.processing.ToolResult.Success(updated, "Moved to ${targetDir.name}", destFile)
+    }
 
     fun openStorageAnalyzer() { _isStorageAnalyzerOpen.value = true }
     fun closeStorageAnalyzer() { _isStorageAnalyzerOpen.value = false }
