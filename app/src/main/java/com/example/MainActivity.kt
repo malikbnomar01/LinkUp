@@ -129,7 +129,14 @@ import java.io.File
 
 class MainActivity : FragmentActivity() {
 
-    private val viewModel: LinkUpViewModel by viewModels()
+    private val viewModel: LinkUpViewModel by viewModels {
+        object : androidx.lifecycle.ViewModelProvider.Factory {
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                @Suppress("UNCHECKED_CAST")
+                return LinkUpViewModel(application) as T
+            }
+        }
+    }
     private val widgetOpenHomeCounter = mutableStateOf(0)
     private val widgetOpenMusicCounter = mutableStateOf(0)
     private var widgetOpenFullPlayer = mutableStateOf(false)

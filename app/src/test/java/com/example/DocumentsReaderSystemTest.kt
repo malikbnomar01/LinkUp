@@ -133,9 +133,7 @@ class DocumentsReaderSystemTest {
             name = file.name,
             path = file.absolutePath,
             sizeBytes = file.length(),
-            formattedSize = "${file.length()} B",
             modifiedTime = modifiedTime,
-            formattedDate = "Nov 27, 2026",
             isDirectory = false,
             extension = ext,
             mimeType = StorageScannerEngine.detectMimeType(file.name, ext, null),
@@ -246,24 +244,24 @@ class DocumentsReaderSystemTest {
 
             // Deduplicated count = 4
             composeRule.onNodeWithText("4 document(s)").assertIsDisplayed()
-            composeRule.onNodeWithTag("doc_reader_row_AlphaReport.pdf").assertExists()
-            composeRule.onNodeWithTag("doc_reader_row_BetaContract.docx").assertExists()
-            composeRule.onNodeWithTag("doc_reader_row_GammaNotes.txt").assertExists()
-            composeRule.onNodeWithTag("doc_reader_row_DeltaMemo.rtf").assertExists()
+            composeRule.onNodeWithTag("doc_reader_item_AlphaReport.pdf").assertExists()
+            composeRule.onNodeWithTag("doc_reader_item_BetaContract.docx").assertExists()
+            composeRule.onNodeWithTag("doc_reader_item_GammaNotes.txt").assertExists()
+            composeRule.onNodeWithTag("doc_reader_item_DeltaMemo.rtf").assertExists()
 
             // Filter by DOC / DOCX
             composeRule.onNodeWithTag("doc_reader_filter_DOC").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("doc_reader_row_BetaContract.docx").assertExists()
-            composeRule.onAllNodesWithTag("doc_reader_row_AlphaReport.pdf").assertCountEquals(0)
+            composeRule.onNodeWithTag("doc_reader_item_BetaContract.docx").assertExists()
+            composeRule.onAllNodesWithTag("doc_reader_item_AlphaReport.pdf").assertCountEquals(0)
 
             // Back to ALL and test Search
             composeRule.onNodeWithTag("doc_reader_filter_ALL").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("doc_reader_search_input").performTextInput("Delta")
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("doc_reader_row_DeltaMemo.rtf").assertExists()
-            composeRule.onAllNodesWithTag("doc_reader_row_AlphaReport.pdf").assertCountEquals(0)
+            composeRule.onNodeWithTag("doc_reader_item_DeltaMemo.rtf").assertExists()
+            composeRule.onAllNodesWithTag("doc_reader_item_AlphaReport.pdf").assertCountEquals(0)
 
             // Clear search and test Sort menu
             composeRule.onNodeWithTag("doc_reader_search_clear").performClick()
@@ -274,7 +272,7 @@ class DocumentsReaderSystemTest {
             composeRule.waitForIdle()
 
             // Tap document to open
-            composeRule.onNodeWithTag("doc_reader_row_AlphaReport.pdf").performClick()
+            composeRule.onNodeWithTag("doc_reader_item_AlphaReport.pdf").performClick()
             composeRule.waitForIdle()
             assertEquals("AlphaReport.pdf", openedDoc?.name)
         }
@@ -341,6 +339,9 @@ class DocumentsReaderSystemTest {
             composeRule.onNodeWithTag("full_screen_document_reader").assertIsDisplayed()
             composeRule.onNodeWithTag("reader_title").assertTextContains("ReaderManual.pdf")
             composeRule.onAllNodesWithTag("nav_tab_home").assertCountEquals(0)
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("reader_controls_bar").fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.onNodeWithTag("reader_controls_bar").assertIsDisplayed()
 
             // Zoom In updates zoom percentage

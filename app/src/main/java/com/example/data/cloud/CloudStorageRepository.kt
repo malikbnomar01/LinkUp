@@ -53,10 +53,25 @@ class AndroidNetworkConnectivityChecker(private val context: Context) : NetworkC
 object CloudStorageLocator {
     @Volatile
     private var instance: CloudStorageRepository? = null
+    @Volatile
+    private var instanceAppContext: Context? = null
 
     fun getRepository(context: Context): CloudStorageRepository {
-        return instance ?: synchronized(this) {
-            instance ?: CloudStorageRepository(context.applicationContext).also { instance = it }
+        val appCtx = context.applicationContext
+        val existing = instance
+        if (existing != null && instanceAppContext === appCtx) {
+            return existing
+        }
+        return synchronized(this) {
+            val cur = instance
+            if (cur != null && instanceAppContext === appCtx) {
+                cur
+            } else {
+                CloudStorageRepository(appCtx).also {
+                    instance = it
+                    instanceAppContext = appCtx
+                }
+            }
         }
     }
 }

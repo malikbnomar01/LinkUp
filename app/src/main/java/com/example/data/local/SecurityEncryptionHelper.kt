@@ -39,9 +39,14 @@ object SecurityEncryptionHelper {
     @Volatile
     private var cachedSecretKey: SecretKey? = null
 
+    @Synchronized
     fun init(context: Context) {
-        if (appContext == null) {
-            appContext = context.applicationContext
+        val nextAppContext = context.applicationContext
+        if (appContext !== nextAppContext) {
+            appContext = nextAppContext
+            if (!isHardwareKeystoreActive()) {
+                cachedSecretKey = null
+            }
         }
     }
 

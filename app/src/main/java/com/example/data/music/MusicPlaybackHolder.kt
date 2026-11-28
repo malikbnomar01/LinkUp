@@ -16,17 +16,23 @@ object MusicPlaybackHolder {
 
     @Volatile
     private var controller: MusicPlayerController? = null
+    @Volatile
+    private var controllerAppContext: Context? = null
     private var syncJob: Job? = null
 
     fun getController(context: Context): MusicPlayerController {
+        val appContext = context.applicationContext
         val existing = controller
-        if (existing != null) return existing
+        if (existing != null && controllerAppContext === appContext) return existing
 
         return synchronized(this) {
-            controller ?: run {
-                val appContext = context.applicationContext
+            val cur = controller
+            if (cur != null && controllerAppContext === appContext) {
+                cur
+            } else {
                 MusicPlayerController(appContext, appScope).also { created ->
                     controller = created
+                    controllerAppContext = appContext
                     startWidgetSync(appContext, created)
                 }
             }

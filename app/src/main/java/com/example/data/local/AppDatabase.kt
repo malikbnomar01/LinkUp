@@ -36,15 +36,30 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var INSTANCE: AppDatabase? = null
+        @Volatile
+        private var instanceAppContext: Context? = null
 
         fun getDatabase(context: Context): AppDatabase {
-            return INSTANCE ?: synchronized(this) {
+            val appCtx = context.applicationContext
+            val existing = INSTANCE
+            if (existing != null && instanceAppContext === appCtx) {
+                return existing
+            }
+            return synchronized(this) {
+                val cur = INSTANCE
+                if (cur != null && instanceAppContext === appCtx) {
+                    return@synchronized cur
+                }
+                if (cur != null) {
+                    runCatching { cur.close() }
+                }
                 val instance = Room.databaseBuilder(
-                    context.applicationContext,
+                    appCtx,
                     AppDatabase::class.java,
                     "linkup_database"
                 ).fallbackToDestructiveMigration().build()
                 INSTANCE = instance
+                instanceAppContext = appCtx
                 instance
             }
         }

@@ -226,6 +226,9 @@ class AuthSystemTest {
             // Paste complete 8-digit code with spaces -> stripped to 8 digits and verifies cleanly
             composeRule.onNodeWithTag("auth_otp_input").performTextReplacement("7391 0462")
             composeRule.onNodeWithTag("auth_verify_button").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("home_screen").fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.waitForIdle()
 
             // Opens main LinkUp screen with bottom nav restored
@@ -300,6 +303,9 @@ class AuthSystemTest {
 
             composeRule.onNodeWithTag("auth_otp_input").performTextInput("90817263")
             composeRule.onNodeWithTag("auth_verify_button").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("music_main_screen").fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.waitForIdle()
 
             // Lands directly on the shortcut destination with bottom bar hidden
@@ -481,6 +487,9 @@ class AuthSystemTest {
 
             composeRule.onNodeWithTag("auth_otp_input").performTextInput("55443322")
             composeRule.onNodeWithTag("auth_verify_button").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("home_screen").fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.waitForIdle()
 
             composeRule.onNodeWithTag("home_screen").assertIsDisplayed()
