@@ -1,5 +1,8 @@
 package com.example.ui.screens.share
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -21,10 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Replay
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -35,40 +36,44 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import com.example.share.util.ShareSoundManager
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.LinkupStorageManager
 import com.example.share.LinkUpShareManager
 import com.example.share.ShareScreenDestination
 import com.example.share.model.FileManifestItem
 import com.example.share.model.TransferMode
 import com.example.share.model.TransferState
+import com.example.share.util.ShareSoundManager
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
+import java.io.File
 
 @Composable
 fun TransferResultsScreen(
     shareManager: LinkUpShareManager,
+    onFilesChanged: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
 
@@ -80,12 +85,19 @@ fun TransferResultsScreen(
     val finalState = if (isRemote) remoteState else nearbyState
 
     val nearbyLastManifest by shareManager.nearbyEngine.lastCompletedManifest.collectAsState()
+    val nearbyProgress by shareManager.nearbyProgress.collectAsState()
     val remoteInvitation by shareManager.activeRemoteInvitation.collectAsState()
     val selectedFiles by shareManager.selectedFiles.collectAsState()
+    val localDeviceName by shareManager.customDeviceName.collectAsState()
 
     val fileItems: List<FileManifestItem> = nearbyLastManifest?.items
         ?: remoteInvitation?.fileManifest?.items
         ?: selectedFiles
+
+    val isSender = remember(nearbyLastManifest, localDeviceName) {
+        nearbyLastManifest?.senderDeviceName == localDeviceName
+    }
+    val linkupRootDisplay = remember { LinkupStorageManager.ensureLinkupStructure(context).displayPath }
 
     val isSuccess = finalState == TransferState.COMPLETED
     val isPartial = finalState == TransferState.PARTIALLY_COMPLETED
@@ -96,6 +108,10 @@ fun TransferResultsScreen(
         iconVisible = true
         if (isSuccess) {
             ShareSoundManager.playTransferSuccess()
+            onFilesChanged()
+        } else if (isPartial) {
+            ShareSoundManager.playTransferSuccess()
+            onFilesChanged()
         } else {
             ShareSoundManager.playTransferError()
         }
@@ -171,7 +187,7 @@ fun TransferResultsScreen(
                         TransferState.COMPLETED -> "Transfer Complete!"
                         TransferState.PARTIALLY_COMPLETED -> "Partially Completed"
                         TransferState.CANCELLED -> "Transfer Cancelled"
-                        TransferState.REJECTED -> "Transfer Declined by Peer"
+                        TransferState.REJECTED -> "Transfer Declined"
                         else -> "Transfer Failed"
                     },
                     fontSize = 18.sp,
@@ -180,19 +196,29 @@ fun TransferResultsScreen(
                 )
 
                 GlassmorphicBadge(
-                    text = if (isSuccess) "SHA-256 INTEGRITY VERIFIED" else finalState.name,
+                    text = when {
+                        isSuccess -> "SHA-256 INTEGRITY VERIFIED"
+                        isPartial -> "SOME FILES SKIPPED OR FAILED"
+                        else -> finalState.name
+                    },
                     badgeColor = badgeColor
                 )
 
                 Text(
-                    text = if (isRemote && remoteInvitation != null) {
-                        "Restricted link active: ${remoteInvitation!!.shareUrl}\nExpires in 24 hours (Limit: ${remoteInvitation!!.downloadLimit} downloads)"
-                    } else {
-                        "All files safely written to Downloads/LinkUpShare. No missing chunks detected."
+                    text = when {
+                        isRemote && remoteInvitation != null ->
+                            "Restricted link active: ${remoteInvitation!!.shareUrl}\nExpires in 24 hours (Limit: ${remoteInvitation!!.downloadLimit} downloads)"
+                        !isSuccess && !isPartial && nearbyProgress.statusMessage.isNotBlank() ->
+                            nearbyProgress.statusMessage
+                        isSender ->
+                            "Files sent directly over local Wi-Fi with SHA-256 verification."
+                        else ->
+                            "Received files are organized by file type inside $linkupRootDisplay."
                     },
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 16.sp
+                    lineHeight = 16.sp,
+                    textAlign = TextAlign.Center
                 )
             }
         }
@@ -204,7 +230,7 @@ fun TransferResultsScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Transferred Files (${fileItems.size})",
+                text = "Files (${fileItems.size})",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -218,6 +244,34 @@ fun TransferResultsScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(fileItems) { item ->
+                val itemStatus = item.status.uppercase()
+                val itemBadgeColor = when (itemStatus) {
+                    "VERIFIED" -> Color(0xFF10B981)
+                    "SKIPPED" -> Color(0xFFF59E0B)
+                    "FAILED" -> Color(0xFFEF4444)
+                    else -> primaryAccent
+                }
+                val locationLabel = remember(item.localFilePath, item.status) {
+                    val path = item.localFilePath
+                    if (!path.isNullOrBlank()) {
+                        LinkupStorageManager.formatReadableLocation(context, File(path))
+                    } else null
+                }
+                val detailText = buildString {
+                    append(item.formattedSize)
+                    when (itemStatus) {
+                        "VERIFIED" -> {
+                            append(" • SHA-256 match")
+                            if (!isSender && !locationLabel.isNullOrBlank()) {
+                                append("\nSaved: $locationLabel")
+                            }
+                        }
+                        "SKIPPED" -> append(" • ${item.failureReason ?: "Skipped"}")
+                        "FAILED" -> append(" • ${item.failureReason ?: "Failed"}")
+                        else -> if (!locationLabel.isNullOrBlank()) append(" • $locationLabel")
+                    }
+                }
+
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.7f else 0.85f),
@@ -238,7 +292,7 @@ fun TransferResultsScreen(
                         Icon(
                             imageVector = Icons.Default.InsertDriveFile,
                             contentDescription = null,
-                            tint = primaryAccent,
+                            tint = itemBadgeColor,
                             modifier = Modifier.size(22.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
@@ -248,26 +302,29 @@ fun TransferResultsScreen(
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "${item.formattedSize} • SHA-256 match",
+                                text = detailText,
                                 fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                lineHeight = 14.sp
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFF10B981).copy(alpha = 0.18f))
+                                .background(itemBadgeColor.copy(alpha = 0.18f))
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = "VERIFIED",
+                                text = if (itemStatus == "PENDING") finalState.name else itemStatus,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF10B981)
+                                color = itemBadgeColor
                             )
                         }
                     }
@@ -283,6 +340,8 @@ fun TransferResultsScreen(
             OutlinedButton(
                 onClick = {
                     ShareSoundManager.playClick()
+                    shareManager.nearbyEngine.resetState()
+                    shareManager.remoteEngine.resetState()
                     shareManager.clearSelectedFiles()
                     shareManager.navigateTo(ShareScreenDestination.FILE_SELECTION)
                 },
@@ -299,6 +358,7 @@ fun TransferResultsScreen(
             Button(
                 onClick = {
                     ShareSoundManager.playClick()
+                    onFilesChanged()
                     shareManager.nearbyEngine.resetState()
                     shareManager.remoteEngine.resetState()
                     shareManager.clearSelectedFiles()

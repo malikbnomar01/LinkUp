@@ -106,7 +106,15 @@ data class DiscoveredPeer(
     val transportType: TransferMode = TransferMode.NEARBY_WIFI,
     val signalStrengthDbm: Int = -50,
     val pinRequired: Boolean = true,
+    val sessionPin: String = "",
     val lastSeenTimestamp: Long = System.currentTimeMillis()
+)
+
+data class FileConflictPrompt(
+    val fileName: String,
+    val targetFolderDisplay: String,
+    val existingFileSizeBytes: Long,
+    val remainingDuplicateHint: Boolean = false
 )
 
 /**

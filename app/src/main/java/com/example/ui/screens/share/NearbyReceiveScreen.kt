@@ -1,6 +1,5 @@
 package com.example.ui.screens.share
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -8,12 +7,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,8 +23,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -33,10 +34,9 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,43 +47,73 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.share.util.ShareSoundManager
+import com.example.data.local.LinkupStorageManager
 import com.example.share.LinkUpShareManager
+import com.example.share.QrPairingHelper
 import com.example.share.ShareScreenDestination
 import com.example.share.model.FileManifest
 import com.example.share.model.TransferState
+import com.example.share.util.ShareSoundManager
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
+import com.example.util.ShareHelper
 
 @Composable
 fun NearbyReceiveScreen(
     shareManager: LinkUpShareManager,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
 
     val isAdvertising by shareManager.nearbyEngine.isAdvertising.collectAsState()
-    val localIp = shareManager.nearbyEngine.getLocalIpAddress()
-    val deviceName = shareManager.nearbyEngine.deviceName
+    val localIp by shareManager.localIp.collectAsState()
+    val boundPort by shareManager.boundPort.collectAsState()
+    val sessionPin by shareManager.sessionPin.collectAsState()
+    val deviceName by shareManager.customDeviceName.collectAsState()
     val pendingManifest by shareManager.pendingIncomingManifest.collectAsState()
     val transferState by shareManager.nearbyState.collectAsState()
+    val isLocalConnected = remember(localIp) { shareManager.nearbyEngine.isLocalNetworkConnected() }
+    val storageStatus = remember { LinkupStorageManager.ensureLinkupStructure(context) }
+
+    val pairingUri = remember(localIp, boundPort, deviceName, sessionPin) {
+        QrPairingHelper.buildPairingUri(
+            ipAddress = localIp,
+            port = boundPort,
+            deviceName = deviceName,
+            sessionPin = sessionPin
+        )
+    }
+    val qrBitmap = remember(pairingUri, isAdvertising) {
+        if (isAdvertising) ShareHelper.generateQrCodeBitmap(pairingUri, 440) else null
+    }
+
+    LaunchedEffect(Unit) {
+        shareManager.nearbyEngine.getLocalIpAddress()
+        if (!isAdvertising) {
+            shareManager.nearbyEngine.startAdvertising()
+        }
+    }
 
     // Sound chime on incoming manifest arrival
     LaunchedEffect(pendingManifest) {
@@ -102,31 +132,59 @@ fun NearbyReceiveScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .testTag("nearby_receive_screen"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Advertising Pulse Radar
-        ReceivingPulseRadar(isAdvertising = isAdvertising, primaryAccent = primaryAccent)
+        // Offline Wi-Fi notice if not on Wi-Fi / Hotspot
+        if (!isLocalConnected) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFFF59E0B).copy(alpha = 0.14f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.WifiOff,
+                        contentDescription = null,
+                        tint = Color(0xFFF59E0B),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Connect both devices to the same Wi-Fi or Hotspot so the sender can reach this device without internet.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        lineHeight = 15.sp
+                    )
+                }
+            }
+        }
 
-        // Device Discovery Status Card
+        // QR Code & Device Discovery Card
         Card(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.8f else 0.9f)
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.85f else 0.94f)
             ),
             modifier = Modifier
                 .fillMaxWidth()
                 .border(
                     1.dp,
                     if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.6f) else Color(0xFFE2E8F0),
-                    RoundedCornerShape(16.dp)
+                    RoundedCornerShape(18.dp)
                 )
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp),
+                    .padding(18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -135,7 +193,7 @@ fun NearbyReceiveScreen(
                         imageVector = Icons.Default.PhoneAndroid,
                         contentDescription = null,
                         tint = primaryAccent,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -147,24 +205,68 @@ fun NearbyReceiveScreen(
                 }
 
                 GlassmorphicBadge(
-                    text = if (isAdvertising) "DISCOVERABLE BY NEARBY DEVICES" else "ADVERTISING STOPPED",
+                    text = if (isAdvertising) "READY TO RECEIVE" else "RECEIVER PAUSED",
                     badgeColor = if (isAdvertising) Color(0xFF10B981) else Color(0xFFEF4444)
                 )
 
-                Text(
-                    text = "Direct Network IP: $localIp",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (qrBitmap != null && isAdvertising) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.White,
+                        tonalElevation = 2.dp,
+                        modifier = Modifier
+                            .padding(vertical = 4.dp)
+                            .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(16.dp))
+                            .testTag("receive_qr_code")
+                    ) {
+                        Image(
+                            bitmap = qrBitmap.asImageBitmap(),
+                            contentDescription = "Receive pairing QR code",
+                            modifier = Modifier
+                                .size(210.dp)
+                                .padding(12.dp)
+                        )
+                    }
+                    Text(
+                        text = "Sender can scan this QR code or select \"$deviceName\" under Nearby Devices.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 15.sp
+                    )
+                } else {
+                    ReceivingPulseRadar(isAdvertising = isAdvertising, primaryAccent = primaryAccent)
+                }
 
                 Text(
-                    text = "Incoming files will be saved safely into: Downloads/LinkUpShare with SHA-256 verification.",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    text = "IP: $localIp:$boundPort • PIN: $sessionPin",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = primaryAccent
                 )
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Folder,
+                        contentDescription = null,
+                        tint = Color(0xFFF59E0B),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Incoming files auto-organize by type into ${storageStatus.displayPath}",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 15.sp
+                    )
+                }
 
                 Button(
                     onClick = {
@@ -175,7 +277,10 @@ fun NearbyReceiveScreen(
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isAdvertising) Color(0xFFEF4444) else primaryAccent
                     ),
-                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("toggle_advertising_btn")
                 ) {
                     Icon(
                         imageVector = if (isAdvertising) Icons.Default.Stop else Icons.Default.Download,
@@ -184,7 +289,7 @@ fun NearbyReceiveScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (isAdvertising) "Stop Discoverability" else "Make Discoverable",
+                        text = if (isAdvertising) "Stop Receiving" else "Start Receiving",
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -207,17 +312,19 @@ fun NearbyReceiveScreen(
                     imageVector = Icons.Default.Security,
                     contentDescription = null,
                     tint = Color(0xFF10B981),
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "LinkUp never silently accepts incoming files. You will be prompted with the file manifest before any transfer starts.",
+                    text = "You will be asked to confirm incoming transfers, and duplicate filenames will prompt to Rename, Replace, or Cancel.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 15.sp
                 )
             }
         }
+
+        Spacer(modifier = Modifier.height(12.dp))
     }
 
     // Explicit User Acceptance Modal
@@ -270,7 +377,7 @@ fun IncomingManifestAcceptanceModal(
                 )
 
                 Spacer(modifier = Modifier.height(4.dp))
-                Text("Files in this manifest:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Text("Files in this transfer:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
 
                 LazyColumn(
                     modifier = Modifier
@@ -311,17 +418,21 @@ fun IncomingManifestAcceptanceModal(
             Button(
                 onClick = onAccept,
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
-                modifier = Modifier.testTag("accept_incoming_btn")
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("accept_incoming_btn")
             ) {
                 Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Accept Transfer")
+                Text("Accept")
             }
         },
         dismissButton = {
             OutlinedButton(
                 onClick = onReject,
-                modifier = Modifier.testTag("reject_incoming_btn")
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("reject_incoming_btn")
             ) {
                 Icon(Icons.Default.Close, contentDescription = null, tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
@@ -355,8 +466,8 @@ fun ReceivingPulseRadar(isAdvertising: Boolean, primaryAccent: Color) {
 
     Box(
         modifier = Modifier
-            .size(120.dp)
-            .padding(top = 10.dp),
+            .size(110.dp)
+            .padding(top = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         if (isAdvertising) {
@@ -372,7 +483,7 @@ fun ReceivingPulseRadar(isAdvertising: Boolean, primaryAccent: Color) {
 
         Box(
             modifier = Modifier
-                .size(60.dp)
+                .size(56.dp)
                 .clip(CircleShape)
                 .background(if (isAdvertising) Color(0xFF10B981).copy(alpha = 0.18f) else Color.Gray.copy(alpha = 0.15f)),
             contentAlignment = Alignment.Center
@@ -381,7 +492,7 @@ fun ReceivingPulseRadar(isAdvertising: Boolean, primaryAccent: Color) {
                 imageVector = Icons.Default.Download,
                 contentDescription = null,
                 tint = if (isAdvertising) Color(0xFF10B981) else Color.Gray,
-                modifier = Modifier.size(30.dp)
+                modifier = Modifier.size(28.dp)
             )
         }
     }

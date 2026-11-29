@@ -250,13 +250,13 @@ class DocumentsReaderSystemTest {
             composeRule.onNodeWithTag("doc_reader_item_DeltaMemo.rtf").assertExists()
 
             // Filter by DOC / DOCX
-            composeRule.onNodeWithTag("doc_reader_filter_DOC").performClick()
+            composeRule.onNodeWithTag("doc_reader_filter_doc").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("doc_reader_item_BetaContract.docx").assertExists()
             composeRule.onAllNodesWithTag("doc_reader_item_AlphaReport.pdf").assertCountEquals(0)
 
             // Back to ALL and test Search
-            composeRule.onNodeWithTag("doc_reader_filter_ALL").performClick()
+            composeRule.onNodeWithTag("doc_reader_filter_all").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("doc_reader_search_input").performTextInput("Delta")
             composeRule.waitForIdle()
@@ -268,7 +268,7 @@ class DocumentsReaderSystemTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("doc_reader_sort_button").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("doc_reader_sort_NAME").performClick()
+            composeRule.onNodeWithTag("doc_reader_sort_name").performClick()
             composeRule.waitForIdle()
 
             // Tap document to open
@@ -376,8 +376,8 @@ class DocumentsReaderSystemTest {
             // View document information dialog
             composeRule.onNodeWithTag("reader_menu_info").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("reader_info_dialog").assertIsDisplayed()
-            composeRule.onNodeWithTag("reader_info_close").performClick()
+            composeRule.onNodeWithTag("reader_info_dialog_title").assertIsDisplayed()
+            composeRule.onNodeWithTag("reader_info_close_button").performClick()
             composeRule.waitForIdle()
 
             // Rename document
@@ -385,7 +385,7 @@ class DocumentsReaderSystemTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("reader_menu_rename").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("file_rename_input").assertExists()
+            composeRule.onNodeWithTag("document_rename_input").assertExists()
             composeRule.onNodeWithText("Cancel").performClick()
             composeRule.waitForIdle()
 

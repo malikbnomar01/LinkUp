@@ -351,7 +351,7 @@ class CloudController(
 
     fun downloadCloudFile(item: CloudFileItem, destinationDir: File? = null) {
         val account = accounts.value.firstOrNull { it.id == item.accountId } ?: return
-        val targetDir = destinationDir ?: repository.getDefaultCloudDownloadDir()
+        val targetDir = destinationDir ?: repository.getCloudDownloadDirForFile(item.name, item.mimeType)
         val wm = runCatching { WorkManager.getInstance(context) }.getOrNull()
         if (wm != null) {
             val constraints = Constraints.Builder()

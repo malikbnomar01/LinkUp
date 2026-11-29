@@ -57,6 +57,10 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.example.data.local.FileConflictAction
+import com.example.data.local.LinkupFolderCategory
+import com.example.data.local.LinkupStorageManager
+import com.example.ui.components.FileConflictDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -1022,11 +1026,12 @@ fun FileConverterPage(
 @Composable
 fun ImageEditorPage(
     allImages: List<FileItem>,
-    onSaveImage: suspend (FileItem, ImageProcessConfig, String) -> ToolResult<ImageProcessResult>,
+    onSaveImage: suspend (FileItem, ImageProcessConfig, String, FileConflictAction) -> ToolResult<ImageProcessResult>,
     onBack: () -> Unit,
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val realImages = remember(allImages) { allImages.filter { !it.isDirectory } }
     var selectedImage by remember(realImages) { mutableStateOf(realImages.firstOrNull()) }
     var rotation by remember { mutableFloatStateOf(0f) }
@@ -1039,10 +1044,32 @@ fun ImageEditorPage(
     var successMsg by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var outputFile by remember { mutableStateOf<File?>(null) }
+    var pendingConflictRequest by remember {
+        mutableStateOf<Triple<FileItem, ImageProcessConfig, String>?>(null)
+    }
+    var pendingExistingSize by remember { mutableStateOf(-1L) }
 
     val scope = rememberCoroutineScope()
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
+
+    fun runSaveImage(img: FileItem, cfg: ImageProcessConfig, outBase: String, policy: FileConflictAction) {
+        scope.launch {
+            isProcessing = true
+            successMsg = null
+            errorMsg = null
+            outputFile = null
+            when (val res = onSaveImage(img, cfg, outBase, policy)) {
+                is ToolResult.Success -> {
+                    successMsg = res.message
+                    outputFile = res.outputFile ?: res.data.outputFile
+                    onShowMessage(res.message)
+                }
+                is ToolResult.Error -> errorMsg = res.message
+            }
+            isProcessing = false
+        }
+    }
 
     ToolPageLayout(
         title = "Image Editor",
@@ -1203,29 +1230,23 @@ fun ImageEditorPage(
                 Button(
                     onClick = {
                         val img = selectedImage ?: return@Button
-                        scope.launch {
-                            isProcessing = true
-                            successMsg = null
-                            errorMsg = null
-                            outputFile = null
-                            val cfg = ImageProcessConfig(
-                                rotationDegrees = rotation,
-                                brightness = brightness,
-                                contrast = contrast,
-                                filterName = activeFilter,
-                                format = outputFormat,
-                                quality = 92
-                            )
-                            val outBase = "Edited_${File(img.path).nameWithoutExtension}"
-                            when (val res = onSaveImage(img, cfg, outBase)) {
-                                is ToolResult.Success -> {
-                                    successMsg = res.message
-                                    outputFile = res.outputFile ?: res.data.outputFile
-                                    onShowMessage(res.message)
-                                }
-                                is ToolResult.Error -> errorMsg = res.message
-                            }
-                            isProcessing = false
+                        val cfg = ImageProcessConfig(
+                            rotationDegrees = rotation,
+                            brightness = brightness,
+                            contrast = contrast,
+                            filterName = activeFilter,
+                            format = outputFormat,
+                            quality = 92
+                        )
+                        val outBase = "Edited_${File(img.path).nameWithoutExtension}"
+                        val imagesDir = LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.IMAGES)
+                        val candidateName = LinkupStorageManager.sanitizeFileName(outBase, cfg.format.ext)
+                        val existingFile = File(imagesDir, candidateName)
+                        if (existingFile.exists()) {
+                            pendingExistingSize = existingFile.length()
+                            pendingConflictRequest = Triple(img, cfg, outBase)
+                        } else {
+                            runSaveImage(img, cfg, outBase, FileConflictAction.RENAME)
                         }
                     },
                     enabled = selectedImage != null && !isProcessing,
@@ -1248,6 +1269,21 @@ fun ImageEditorPage(
             }
         }
     }
+
+    pendingConflictRequest?.let { (img, cfg, outBase) ->
+        val candidateName = LinkupStorageManager.sanitizeFileName(outBase, cfg.format.ext)
+        FileConflictDialog(
+            fileName = candidateName,
+            targetFolderDisplay = "Linkup/${LinkupFolderCategory.IMAGES.folderName}",
+            existingFileSizeBytes = pendingExistingSize,
+            onResolve = { action, _ ->
+                pendingConflictRequest = null
+                if (action != FileConflictAction.CANCEL) {
+                    runSaveImage(img, cfg, outBase, action)
+                }
+            }
+        )
+    }
 }
 
 // 7. TEXT EDITOR PAGE
@@ -1255,32 +1291,30 @@ fun ImageEditorPage(
 fun TextEditorPage(
     fileItem: FileItem?,
     initialContent: String,
-    onSave: suspend (FileItem?, String, String) -> ToolResult<File>,
+    onSave: suspend (FileItem?, String, String, FileConflictAction) -> ToolResult<File>,
     onBack: () -> Unit,
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var fileName by remember(fileItem) { mutableStateOf(fileItem?.name ?: "New_Note.txt") }
     var content by remember(fileItem, initialContent) { mutableStateOf(initialContent) }
     var isSaving by remember { mutableStateOf(false) }
     var successMsg by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var savedFile by remember { mutableStateOf<File?>(null) }
+    var pendingConflictFile by remember { mutableStateOf<File?>(null) }
 
     val scope = rememberCoroutineScope()
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
 
-    fun executeSave() {
-        if (fileName.isBlank()) {
-            errorMsg = "Enter a valid file name."
-            return
-        }
+    fun runSave(action: FileConflictAction) {
         scope.launch {
             isSaving = true
             successMsg = null
             errorMsg = null
-            when (val res = onSave(fileItem, fileName.trim(), content)) {
+            when (val res = onSave(fileItem, fileName.trim(), content, action)) {
                 is ToolResult.Success -> {
                     successMsg = res.message
                     savedFile = res.outputFile ?: res.data
@@ -1289,6 +1323,33 @@ fun TextEditorPage(
                 is ToolResult.Error -> errorMsg = res.message
             }
             isSaving = false
+        }
+    }
+
+    fun executeSave() {
+        val trimmed = fileName.trim()
+        if (trimmed.isBlank()) {
+            errorMsg = "Enter a valid file name."
+            return
+        }
+        val finalName = LinkupStorageManager.sanitizeFileName(
+            if (trimmed.contains('.')) trimmed else "$trimmed.txt",
+            fallbackExt = "txt"
+        )
+        val docsDir = LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.DOCUMENTS)
+        val candidateInLinkup = File(docsDir, finalName)
+        val originalExisting = fileItem?.path?.let { File(it) }?.takeIf {
+            it.exists() && finalName.equals(fileItem.name, ignoreCase = true)
+        }
+        val conflictingFile = when {
+            originalExisting != null -> originalExisting
+            candidateInLinkup.exists() -> candidateInLinkup
+            else -> null
+        }
+        if (conflictingFile != null) {
+            pendingConflictFile = conflictingFile
+        } else {
+            runSave(FileConflictAction.RENAME)
         }
     }
 
@@ -1353,5 +1414,19 @@ fun TextEditorPage(
                 }
             }
         }
+    }
+
+    pendingConflictFile?.let { existing ->
+        FileConflictDialog(
+            fileName = existing.name,
+            targetFolderDisplay = LinkupStorageManager.formatReadableLocation(context, existing.parentFile ?: existing),
+            existingFileSizeBytes = existing.length(),
+            onResolve = { action, _ ->
+                pendingConflictFile = null
+                if (action != FileConflictAction.CANCEL) {
+                    runSave(action)
+                }
+            }
+        )
     }
 }

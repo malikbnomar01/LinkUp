@@ -1,10 +1,21 @@
 package com.example.ui.screens.share
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -21,27 +32,18 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.FileItem
 import com.example.share.LinkUpShareManager
 import com.example.share.ShareScreenDestination
+import com.example.ui.components.FileConflictDialog
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.material.icons.filled.Settings
-import com.example.ui.screens.share.ShareSettingsScreen
-
 @Composable
 fun LinkUpSharePage(
     allAvailableFiles: List<FileItem>,
     onBackToTools: () -> Unit,
+    onRequestStoragePermission: () -> Unit = {},
+    onFilesChanged: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -50,6 +52,7 @@ fun LinkUpSharePage(
 
     val shareManager = remember { LinkUpShareManager(context) }
     val currentScreen by shareManager.currentScreen.collectAsState()
+    val pendingConflict by shareManager.pendingFileConflict.collectAsState()
 
     DisposableEffect(Unit) {
         onDispose {
@@ -67,7 +70,7 @@ fun LinkUpSharePage(
     val pageTitle = when (currentScreen) {
         ShareScreenDestination.SHARE_HOME -> "Share"
         ShareScreenDestination.FILE_SELECTION -> "Select Files"
-        ShareScreenDestination.NEARBY_DISCOVERY -> "Find Devices"
+        ShareScreenDestination.NEARBY_DISCOVERY -> "Choose Device"
         ShareScreenDestination.NEARBY_RECEIVE -> "Receive"
         ShareScreenDestination.TRANSFER_PROGRESS -> "Transferring"
         ShareScreenDestination.TRANSFER_RESULTS -> "Results"
@@ -77,12 +80,12 @@ fun LinkUpSharePage(
     }
 
     val pageSubtitle = when (currentScreen) {
-        ShareScreenDestination.SHARE_HOME -> "Nearby & remote transfer"
-        ShareScreenDestination.FILE_SELECTION -> "Choose files to share"
-        ShareScreenDestination.NEARBY_DISCOVERY -> "Select a device"
-        ShareScreenDestination.NEARBY_RECEIVE -> "Waiting for sender"
-        ShareScreenDestination.TRANSFER_PROGRESS -> "Sending files"
-        ShareScreenDestination.TRANSFER_RESULTS -> "Transfer complete"
+        ShareScreenDestination.SHARE_HOME -> "Send or receive files offline"
+        ShareScreenDestination.FILE_SELECTION -> "Filter and select files to send"
+        ShareScreenDestination.NEARBY_DISCOVERY -> "Scan QR code or select nearby device"
+        ShareScreenDestination.NEARBY_RECEIVE -> "Show QR code or wait on local Wi-Fi"
+        ShareScreenDestination.TRANSFER_PROGRESS -> "Transfer in progress"
+        ShareScreenDestination.TRANSFER_RESULTS -> "Transfer summary"
         ShareScreenDestination.TRANSFER_HISTORY -> "Recent activity"
         ShareScreenDestination.REMOTE_SHARE_CONFIG -> "Set link options"
         ShareScreenDestination.SHARE_SETTINGS -> "Preferences"
@@ -100,19 +103,25 @@ fun LinkUpSharePage(
         },
         actions = {
             if (currentScreen != ShareScreenDestination.SHARE_SETTINGS) {
-                IconButton(onClick = { shareManager.navigateTo(ShareScreenDestination.SHARE_SETTINGS) }) {
+                IconButton(
+                    onClick = { shareManager.navigateTo(ShareScreenDestination.SHARE_SETTINGS) },
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Default.Settings,
-                        contentDescription = "Settings",
+                        contentDescription = "Share Settings",
                         tint = primaryAccent
                     )
                 }
             }
             if (currentScreen != ShareScreenDestination.TRANSFER_HISTORY) {
-                IconButton(onClick = { shareManager.navigateTo(ShareScreenDestination.TRANSFER_HISTORY) }) {
+                IconButton(
+                    onClick = { shareManager.navigateTo(ShareScreenDestination.TRANSFER_HISTORY) },
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Default.History,
-                        contentDescription = "History",
+                        contentDescription = "Transfer History",
                         tint = primaryAccent
                     )
                 }
@@ -127,10 +136,10 @@ fun LinkUpSharePage(
                     animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
                     initialOffsetX = { fullWidth -> (fullWidth * 0.25f).toInt() }
                 ) + fadeIn(animationSpec = tween(220))) togetherWith
-                (slideOutHorizontally(
-                    animationSpec = tween(180),
-                    targetOffsetX = { fullWidth -> (-fullWidth * 0.25f).toInt() }
-                ) + fadeOut(animationSpec = tween(180)))
+                    (slideOutHorizontally(
+                        animationSpec = tween(180),
+                        targetOffsetX = { fullWidth -> (-fullWidth * 0.25f).toInt() }
+                    ) + fadeOut(animationSpec = tween(180)))
             },
             label = "ScreenTransition"
         ) { targetScreen ->
@@ -138,6 +147,7 @@ fun LinkUpSharePage(
                 ShareScreenDestination.SHARE_HOME -> {
                     ShareHomeScreen(
                         shareManager = shareManager,
+                        onRequestStoragePermission = onRequestStoragePermission,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
@@ -145,6 +155,7 @@ fun LinkUpSharePage(
                     ShareFileSelectionScreen(
                         shareManager = shareManager,
                         availableLocalFiles = allAvailableFiles,
+                        onRequestStoragePermission = onRequestStoragePermission,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
@@ -169,6 +180,7 @@ fun LinkUpSharePage(
                 ShareScreenDestination.TRANSFER_RESULTS -> {
                     TransferResultsScreen(
                         shareManager = shareManager,
+                        onFilesChanged = onFilesChanged,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -192,5 +204,18 @@ fun LinkUpSharePage(
                 }
             }
         }
+    }
+
+    // Host incoming file-name conflict prompt at top level so it stays visible across screen transitions
+    pendingConflict?.let { conflict ->
+        FileConflictDialog(
+            fileName = conflict.fileName,
+            targetFolderDisplay = conflict.targetFolderDisplay,
+            existingFileSizeBytes = conflict.existingFileSizeBytes,
+            showApplyToAll = conflict.remainingDuplicateHint,
+            onResolve = { action, applyToRemaining ->
+                shareManager.resolveIncomingFileConflict(action, applyToRemaining)
+            }
+        )
     }
 }

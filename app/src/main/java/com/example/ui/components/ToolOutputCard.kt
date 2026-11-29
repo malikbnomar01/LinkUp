@@ -96,8 +96,9 @@ fun ToolOutputBanner(
                         } else {
                             StorageDevice.formatBytes(outputFile.length())
                         }
+                        val readableLocation = com.example.data.local.LinkupStorageManager.formatReadableLocation(context, outputFile)
                         Text(
-                            text = "${outputFile.absolutePath} ($sizeText)",
+                            text = "Saved to: $readableLocation ($sizeText)",
                             fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,

@@ -19,10 +19,14 @@ import com.example.data.local.AppSettings
 import com.example.data.local.DevicePermissionAudit
 import com.example.data.local.DiagnosticReport
 import com.example.data.local.FavoriteRepository
+import com.example.data.local.FileConflictAction
 import com.example.data.local.FileManagerRepository
 import com.example.data.local.HiddenItemRecord
 import com.example.data.local.HiddenItemsRepository
 import com.example.data.local.HideActionOutcome
+import com.example.data.local.LinkupFolderCategory
+import com.example.data.local.LinkupStorageManager
+import com.example.data.local.LinkupStorageStatus
 import com.example.data.local.NoteRepository
 import com.example.data.local.SecureVaultRepository
 import com.example.data.local.SettingsRepository
@@ -192,9 +196,12 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     private val _themeMode = MutableStateFlow(AppThemeMode.BLACK)
     val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
 
-    // Permission status & Audit
+    // Permission status & Audit & Linkup folder health
     private val _permissionStatus = MutableStateFlow(StoragePermissionHelper.getPermissionStatus(application))
     val permissionStatus: StateFlow<StoragePermissionStatus> = _permissionStatus.asStateFlow()
+
+    private val _linkupStorageStatus = MutableStateFlow(LinkupStorageManager.ensureLinkupStructure(application))
+    val linkupStorageStatus: StateFlow<LinkupStorageStatus> = _linkupStorageStatus.asStateFlow()
 
     private val _permissionAudit = MutableStateFlow(settingsRepository.auditDevicePermissions())
     val permissionAudit: StateFlow<DevicePermissionAudit> = _permissionAudit.asStateFlow()
@@ -566,6 +573,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
 
     fun refreshPermissionStatus() {
         _permissionStatus.value = StoragePermissionHelper.getPermissionStatus(getApplication())
+        _linkupStorageStatus.value = LinkupStorageManager.ensureLinkupStructure(getApplication())
         refreshPermissionAudit()
     }
 
@@ -1608,25 +1616,47 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     suspend fun saveTextDocumentOp(
         existingFile: FileItem?,
         name: String,
-        content: String
-    ): com.example.data.processing.ToolResult<File> {
-        if (existingFile != null && File(existingFile.path).exists() && name == existingFile.name) {
+        content: String,
+        conflictAction: FileConflictAction = FileConflictAction.RENAME
+    ): com.example.data.processing.ToolResult<File> = withContext(Dispatchers.IO) {
+        val trimmed = name.trim()
+        val finalName = LinkupStorageManager.sanitizeFileName(
+            if (trimmed.contains('.')) trimmed else "$trimmed.txt",
+            fallbackExt = "txt"
+        )
+        if (existingFile != null &&
+            File(existingFile.path).exists() &&
+            finalName.equals(existingFile.name, ignoreCase = true) &&
+            conflictAction == FileConflictAction.REPLACE
+        ) {
             val res = repository.updateTextFile(existingFile.path, content)
             if (res is com.example.data.processing.ToolResult.Success) {
+                LinkupStorageManager.notifyMediaScanner(getApplication(), File(existingFile.path))
                 loadDirectory(_currentPath.value)
                 refreshRecentFiles()
             }
-            return res
+            return@withContext res
         }
-        val finalName = if (name.contains('.')) name.trim() else "${name.trim()}.txt"
-        val created = repository.createFile(_currentPath.value, finalName, content)
-        return if (created) {
+
+        val docsDir = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.DOCUMENTS)
+        val outFile = LinkupStorageManager.resolveDestinationWithPolicy(
+            targetDir = docsDir,
+            rawFileName = finalName,
+            action = conflictAction
+        ) ?: return@withContext com.example.data.processing.ToolResult.Error("Save cancelled to keep existing file.")
+
+        return@withContext try {
+            outFile.writeText(content)
+            LinkupStorageManager.notifyFileCreated(getApplication(), outFile, repository)
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
-            val out = File(_currentPath.value, finalName)
-            com.example.data.processing.ToolResult.Success(out, "Saved $finalName", out)
-        } else {
-            com.example.data.processing.ToolResult.Error("Could not save $finalName")
+            com.example.data.processing.ToolResult.Success(
+                data = outFile,
+                message = "Saved ${outFile.name} to ${LinkupStorageManager.formatReadableLocation(getApplication(), outFile)}",
+                outputFile = outFile
+            )
+        } catch (e: Exception) {
+            com.example.data.processing.ToolResult.Error("Could not save ${outFile.name}: ${e.message}", e)
         }
     }
 
@@ -1955,16 +1985,12 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         outputName: String? = null
     ): com.example.data.processing.ToolResult<com.example.data.processing.PdfCompressionSummary> {
         val src = File(fileItem.path)
-        val outDir = src.parentFile?.takeIf { it.canWrite() }
-            ?: com.example.data.processing.StorageOutputHelper.getOutputDirectory(
-                getApplication(),
-                android.os.Environment.DIRECTORY_DOCUMENTS
-            )
+        val outDir = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.DOCUMENTS)
         val targetName = outputName?.takeIf { it.isNotBlank() } ?: "${src.nameWithoutExtension}_compressed.pdf"
-        val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(outDir, targetName, "pdf")
+        val outFile = LinkupStorageManager.resolveUniqueFile(outDir, targetName, "pdf")
         val res = pdfEngine.compressPdf(src, outFile, jpegQuality, maxImageDim)
         if (res is com.example.data.processing.ToolResult.Success) {
-            repository.registerOutputFile(outFile)
+            LinkupStorageManager.notifyFileCreated(getApplication(), outFile, repository)
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
         }
@@ -2030,20 +2056,19 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     suspend fun processImageOp(
         fileItem: FileItem,
         config: com.example.data.processing.ImageProcessConfig,
-        outputName: String
+        outputName: String,
+        conflictAction: FileConflictAction = FileConflictAction.RENAME
     ): com.example.data.processing.ToolResult<com.example.data.processing.ImageProcessResult> {
-        val picturesDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(
-            getApplication(),
-            android.os.Environment.DIRECTORY_PICTURES
-        )
-        val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(
-            picturesDir,
-            outputName,
-            config.format.ext
-        )
+        val picturesDir = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.IMAGES)
+        val outFile = LinkupStorageManager.resolveDestinationWithPolicy(
+            targetDir = picturesDir,
+            rawFileName = outputName,
+            action = conflictAction,
+            fallbackExt = config.format.ext
+        ) ?: return com.example.data.processing.ToolResult.Error("Save cancelled to keep existing image.")
         val res = mediaEngine.processImage(File(fileItem.path), outFile, config)
         if (res is com.example.data.processing.ToolResult.Success) {
-            repository.registerOutputFile(outFile)
+            LinkupStorageManager.notifyFileCreated(getApplication(), outFile, repository)
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
         }
@@ -2053,17 +2078,19 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     fun getLabeledQuickDestinationFolders(): List<Pair<String, File>> {
         val root = File(repository.getRootPath())
         val candidates = linkedMapOf<String, File>()
+        val linkupRoot = LinkupStorageManager.getLinkupRootDirectory(getApplication())
+        candidates["Linkup"] = linkupRoot
+        candidates["Linkup/Documents"] = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.DOCUMENTS)
+        candidates["Linkup/Downloads"] = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.DOWNLOADS)
+        candidates["Linkup/Archives"] = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.ARCHIVES)
         candidates["Internal"] = root
         val downloads = File(downloadsRootPath)
         if (downloads.exists() || downloads.parentFile?.canWrite() == true) {
             candidates["Downloads"] = downloads
         }
-        val appDocs = StorageOutputHelper.getOutputDirectory(getApplication(), Environment.DIRECTORY_DOCUMENTS)
         val publicDocs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
-        candidates["Documents"] = if (publicDocs != null && (publicDocs.exists() || publicDocs.parentFile?.canWrite() == true)) {
-            publicDocs
-        } else {
-            appDocs
+        if (publicDocs != null && (publicDocs.exists() || publicDocs.parentFile?.canWrite() == true)) {
+            candidates["Documents"] = publicDocs
         }
         val publicPics = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
         if (publicPics != null && publicPics.exists()) {
@@ -2371,8 +2398,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         password: String? = null,
         compressionLevel: Int = 5
     ): ToolResult<ArchiveInspection> {
-        val outDir = File(_currentPath.value).takeIf { it.exists() && it.canWrite() }
-            ?: StorageOutputHelper.getDefaultDownloadsDir(getApplication())
+        val outDir = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.ARCHIVES)
         return createZipToDestination(
             sources = files,
             destinationDir = outDir,
@@ -2388,15 +2414,14 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         password: String? = null
     ): ToolResult<ArchiveExtractResult> {
         val src = File(archive.path)
-        val baseParent = src.parentFile?.takeIf { it.canWrite() }
-            ?: StorageOutputHelper.getDefaultDownloadsDir(getApplication())
+        val baseParent = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.ARCHIVES)
         val res = archiveEngine.extractZip(
             archiveFile = src,
-            outputDir = StorageOutputHelper.resolveUniqueFile(baseParent, src.nameWithoutExtension),
+            outputDir = LinkupStorageManager.resolveUniqueFile(baseParent, src.nameWithoutExtension),
             password = password
         )
         if (res is ToolResult.Success) {
-            res.data.extractedFiles.forEach { repository.registerOutputFile(it) }
+            res.data.extractedFiles.forEach { LinkupStorageManager.notifyFileCreated(getApplication(), it, repository) }
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
         }
@@ -2452,23 +2477,20 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         withContext(Dispatchers.IO) {
             val regular = items.filter { !it.isDirectory }
             if (regular.isEmpty()) {
-                return@withContext com.example.data.processing.ToolResult.Error("Select files to organize into category folders.")
+                return@withContext com.example.data.processing.ToolResult.Error("Select files to organize into Linkup category folders.")
             }
+            LinkupStorageManager.ensureLinkupStructure(getApplication())
             var moved = 0
             for (item in regular) {
-                val folderName = when (item.category) {
-                    FileCategory.IMAGES -> "Pictures"
-                    FileCategory.VIDEOS -> "Movies"
-                    FileCategory.AUDIO -> "Music"
-                    FileCategory.PDF, FileCategory.DOCUMENTS -> "Documents"
-                    FileCategory.ARCHIVES -> "Archives"
-                    FileCategory.APK -> "APKs"
-                    FileCategory.DOWNLOADS -> "Download"
-                    else -> "Organized_Other"
-                }
-                val destDir = File(repository.getRootPath(), folderName)
+                val destDir = LinkupStorageManager.getDestinationDirectoryForFile(
+                    context = getApplication(),
+                    fileName = item.name,
+                    mimeType = item.mimeType,
+                    isDownload = false
+                )
                 val destFile = repository.moveFileReturningDest(item.path, destDir.absolutePath, item.contentUriString)
                 if (destFile != null) {
+                    LinkupStorageManager.notifyMediaScanner(getApplication(), destFile)
                     favoriteRepository.onItemRenamedOrMoved(item.path, destFile)
                     galleryController.notifyFileMovedOrRenamed(item.path, destFile.absolutePath)
                     moved++
@@ -2477,7 +2499,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
             if (moved > 0) {
-                com.example.data.processing.ToolResult.Success(moved, "Organized $moved file(s) into category folders")
+                com.example.data.processing.ToolResult.Success(moved, "Organized $moved file(s) into Linkup subfolders")
             } else {
                 com.example.data.processing.ToolResult.Error("Could not organize selected files (check write permissions).")
             }
@@ -2934,44 +2956,45 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         val base = name.substringBeforeLast('.')
         val ext = if (name.contains('.')) name.substringAfterLast('.').lowercase() else format
         val fileName = "$base.$ext"
-        val customPath = appSettings.value.defaultDownloadPath.trim()
-        val configuredDir = if (customPath.isNotBlank()) {
-            File(customPath).apply { if (!exists()) mkdirs() }
-        } else {
-            null
-        }
-        val dlDir = configuredDir?.takeIf { it.exists() && it.canWrite() }
-            ?: File(repository.getRootPath(), android.os.Environment.DIRECTORY_DOWNLOADS)
+        val targetDir = LinkupStorageManager.getDestinationDirectoryForFile(
+            context = getApplication(),
+            fileName = fileName,
+            isDownload = true
+        )
         viewModelScope.launch {
             if (ext == "pdf") {
-                val outPdf = File(dlDir, fileName)
+                val outPdf = LinkupStorageManager.resolveUniqueFile(targetDir, fileName, "pdf")
                 val res = pdfEngine.textToPdf(
                     title = base,
                     bodyText = "LinkUp Storage Report\nGenerated: ${java.util.Date()}\nTotal Indexed Items: ${indexedFiles.value.size}",
                     outputFile = outPdf
                 )
                 if (res is com.example.data.processing.ToolResult.Success) {
-                    repository.registerOutputFile(outPdf)
+                    LinkupStorageManager.notifyFileCreated(getApplication(), outPdf, repository)
                     loadDirectory(_currentPath.value)
                     refreshRecentFiles()
-                    postAppNotification("TRANSFER", "Saved to Downloads", "Created $fileName in ${dlDir.name}")
-                    showSnackbar("Saved $fileName in ${dlDir.name}")
+                    val rel = LinkupStorageManager.formatReadableLocation(getApplication(), outPdf)
+                    postAppNotification("TRANSFER", "Saved to Linkup", "Created ${outPdf.name} in $rel")
+                    showSnackbar("Saved to $rel")
                 } else {
-                    showSnackbar("Could not write $fileName to ${dlDir.name}")
+                    showSnackbar("Could not write $fileName to ${targetDir.name}")
                 }
             } else {
+                val outTxt = LinkupStorageManager.resolveUniqueFile(targetDir, fileName, ext)
                 val ok = repository.createFile(
-                    dlDir.absolutePath,
-                    fileName,
+                    targetDir.absolutePath,
+                    outTxt.name,
                     "LinkUp Storage Summary\nCreated: ${java.util.Date()}\nIndexed items: ${indexedFiles.value.size}\n"
                 )
                 if (ok) {
+                    LinkupStorageManager.notifyMediaScanner(getApplication(), outTxt)
                     loadDirectory(_currentPath.value)
                     refreshRecentFiles()
-                    postAppNotification("TRANSFER", "Saved to Downloads", "Created $fileName in ${dlDir.name}")
-                    showSnackbar("Saved $fileName in ${dlDir.name}")
+                    val rel = LinkupStorageManager.formatReadableLocation(getApplication(), outTxt)
+                    postAppNotification("TRANSFER", "Saved to Linkup", "Created ${outTxt.name} in $rel")
+                    showSnackbar("Saved to $rel")
                 } else {
-                    showSnackbar("Could not write to ${dlDir.name}")
+                    showSnackbar("Could not write to ${targetDir.name}")
                 }
             }
         }

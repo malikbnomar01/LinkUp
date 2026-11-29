@@ -6,7 +6,9 @@ import com.example.data.local.TransferHistoryRepository
 import com.example.data.local.TransferRecordEntity
 import com.example.share.engine.NearbyTransferEngine
 import com.example.share.engine.RemoteShareEngine
+import com.example.data.local.FileConflictAction
 import com.example.share.model.DiscoveredPeer
+import com.example.share.model.FileConflictPrompt
 import com.example.share.model.FileManifest
 import com.example.share.model.FileManifestItem
 import com.example.share.model.RemoteTransferInvitation
@@ -59,7 +61,11 @@ class LinkUpShareManager(val context: Context) {
     val wifiOnlyRemote: StateFlow<Boolean> = _wifiOnlyRemote.asStateFlow()
 
     fun updateCustomDeviceName(name: String) {
-        if (name.isNotBlank()) _customDeviceName.value = name.trim()
+        if (name.isNotBlank()) {
+            val trimmed = name.trim()
+            _customDeviceName.value = trimmed
+            nearbyEngine.updateDeviceName(trimmed)
+        }
     }
 
     fun toggleAutoAcceptTrusted(enabled: Boolean) {
@@ -88,6 +94,10 @@ class LinkUpShareManager(val context: Context) {
     val nearbyState: StateFlow<TransferState> = nearbyEngine.transferState
     val nearbyProgress: StateFlow<TransferProgressSnapshot> = nearbyEngine.progress
     val pendingIncomingManifest: StateFlow<FileManifest?> = nearbyEngine.pendingIncomingManifest
+    val pendingFileConflict: StateFlow<FileConflictPrompt?> = nearbyEngine.pendingFileConflict
+    val sessionPin: StateFlow<String> = nearbyEngine.sessionPin
+    val boundPort: StateFlow<Int> = nearbyEngine.boundPort
+    val localIp: StateFlow<String> = nearbyEngine.localIp
 
     val remoteState: StateFlow<TransferState> = remoteEngine.transferState
     val remoteProgress: StateFlow<TransferProgressSnapshot> = remoteEngine.progress
@@ -155,6 +165,26 @@ class LinkUpShareManager(val context: Context) {
         nearbyEngine.stopDiscovery()
         nearbyEngine.sendFilesToPeer(peer, _selectedFiles.value)
         navigateTo(ShareScreenDestination.TRANSFER_PROGRESS)
+    }
+
+    fun connectWithQrPayload(rawQrPayload: String): Result<DiscoveredPeer> {
+        val parsed = QrPairingHelper.parsePairingPayload(rawQrPayload)
+            ?: return Result.failure(IllegalArgumentException("Invalid LinkUp QR code. Scan the QR code shown on the receiver's Receive screen."))
+        val peer = DiscoveredPeer(
+            deviceId = "${parsed.ipAddress}:${parsed.port}",
+            deviceName = parsed.deviceName,
+            ipAddress = parsed.ipAddress,
+            port = parsed.port,
+            transportType = TransferMode.NEARBY_WIFI,
+            pinRequired = parsed.sessionPin.isNotBlank(),
+            sessionPin = parsed.sessionPin
+        )
+        initiateNearbyTransferToPeer(peer)
+        return Result.success(peer)
+    }
+
+    fun resolveIncomingFileConflict(action: FileConflictAction, applyToRemaining: Boolean = false) {
+        nearbyEngine.resolveFileConflict(action, applyToRemaining)
     }
 
     fun initiateRemoteUpload(senderEmail: String, recipientEmail: String, onSuccess: (RemoteTransferInvitation) -> Unit, onError: (String) -> Unit) {

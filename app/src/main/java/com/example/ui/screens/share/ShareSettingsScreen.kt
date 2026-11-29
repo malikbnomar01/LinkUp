@@ -21,8 +21,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
@@ -30,7 +28,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -48,13 +45,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.LinkupStorageManager
 import com.example.share.LinkUpShareManager
-import com.example.share.engine.NearbyTransferEngine
-import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
@@ -64,12 +61,15 @@ fun ShareSettingsScreen(
     shareManager: LinkUpShareManager,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
 
     val customDeviceName by shareManager.customDeviceName.collectAsState()
     val autoAcceptTrusted by shareManager.autoAcceptTrusted.collectAsState()
     val wifiOnlyRemote by shareManager.wifiOnlyRemote.collectAsState()
+    val boundPort by shareManager.boundPort.collectAsState()
+    val storageStatus = remember { LinkupStorageManager.ensureLinkupStructure(context) }
 
     var editingName by remember(customDeviceName) { mutableStateOf(customDeviceName) }
     var nameSavedMessage by remember { mutableStateOf(false) }
@@ -182,7 +182,9 @@ fun ShareSettingsScreen(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = primaryAccent),
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.testTag("save_device_name_btn")
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("save_device_name_btn")
                         ) {
                             Text("Save", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
@@ -220,7 +222,6 @@ fun ShareSettingsScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
 
-                    // Setting 1: Auto Accept Trusted
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -248,7 +249,6 @@ fun ShareSettingsScreen(
                         )
                     }
 
-                    // Setting 2: Wi-Fi Only for Remote
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -311,22 +311,22 @@ fun ShareSettingsScreen(
                     SettingsInfoRow(
                         icon = Icons.Default.Folder,
                         iconTint = Color(0xFFF59E0B),
-                        title = "Received Files Location",
-                        detail = "Downloads/LinkUpShare (Path traversal sandboxed & collision protected)"
+                        title = "Linkup Organized Storage",
+                        detail = "${storageStatus.displayPath} — sorted into Documents, Images, Videos, Music, Downloads, Archives, and Other"
                     )
 
                     SettingsInfoRow(
                         icon = Icons.Default.Wifi,
                         iconTint = Color(0xFF10B981),
-                        title = "Nearby P2P Port",
-                        detail = "TCP Port ${NearbyTransferEngine.DEFAULT_PORT} (Direct streaming handshake)"
+                        title = "Nearby Wi-Fi Port",
+                        detail = "TCP Port $boundPort (Offline local Wi-Fi / Hotspot discovery via NSD + UDP)"
                     )
 
                     SettingsInfoRow(
                         icon = Icons.Default.VerifiedUser,
                         iconTint = Color(0xFF00D4FF),
-                        title = "Integrity Verification",
-                        detail = "Mandatory 64 KB chunk SHA-256 hash validation before completion"
+                        title = "Integrity & Conflict Protection",
+                        detail = "SHA-256 verification and Rename / Replace / Cancel prompt on existing filenames"
                     )
 
                     SettingsInfoRow(

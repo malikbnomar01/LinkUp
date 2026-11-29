@@ -243,4 +243,185 @@ class LinkUpShareTest {
         manager.toggleWifiOnlyRemote(false)
         assertFalse(manager.wifiOnlyRemote.value)
     }
+
+    @Test
+    fun `test QR pairing payload build parse and bitmap round-trip`() {
+        val uri = QrPairingHelper.buildPairingUri(
+            ipAddress = "192.168.1.88",
+            port = 9123,
+            deviceName = "Pixel Studio",
+            sessionPin = "654321"
+        )
+        val parsedUri = QrPairingHelper.parsePairingPayload(uri)
+        assertNotNull(parsedUri)
+        assertEquals("192.168.1.88", parsedUri!!.ipAddress)
+        assertEquals(9123, parsedUri.port)
+        assertEquals("Pixel Studio", parsedUri.deviceName)
+        assertEquals("654321", parsedUri.sessionPin)
+
+        val qrBitmap = com.example.util.ShareHelper.generateQrCodeBitmap(uri, 320)
+        assertNotNull(qrBitmap)
+        val decoded = QrPairingHelper.decodeQrFromBitmap(qrBitmap!!)
+        assertEquals(uri, decoded)
+
+        val parsedJson = QrPairingHelper.parsePairingPayload(
+            """{"ip":"10.0.0.5","port":8989,"name":"Tablet","pin":"112233"}"""
+        )
+        assertNotNull(parsedJson)
+        assertEquals("10.0.0.5", parsedJson!!.ipAddress)
+        assertEquals("Tablet", parsedJson.deviceName)
+    }
+
+    @Test
+    fun `test loopback P2P transfer organizes files into Linkup subfolders and handles conflicts`(): Unit = runBlocking {
+        val scope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+        )
+        val repo = com.example.data.local.TransferHistoryRepository(transferDao)
+        val receiver = com.example.share.engine.NearbyTransferEngine(context, repo, scope)
+        val sender = com.example.share.engine.NearbyTransferEngine(context, repo, scope)
+
+        val sourceDir = File(context.cacheDir, "loopback_src_${System.currentTimeMillis()}").apply { mkdirs() }
+        val docFile = File(sourceDir, "notes_${System.currentTimeMillis()}.txt").apply {
+            writeText("Linkup loopback document content")
+        }
+        val imgFile = File(sourceDir, "snapshot_${System.currentTimeMillis()}.jpg").apply {
+            writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3, 4))
+        }
+
+        try {
+            receiver.startAdvertising(preferredPort = 0)
+            var waitAttempts = 0
+            while ((!receiver.isAdvertising.value || receiver.boundPort.value <= 0) && waitAttempts < 40) {
+                kotlinx.coroutines.delay(50)
+                waitAttempts++
+            }
+            val listenPort = receiver.boundPort.value
+            assertTrue("Receiver should bind a valid port, got $listenPort", listenPort > 0)
+
+            val peer = com.example.share.model.DiscoveredPeer(
+                deviceId = "127.0.0.1:$listenPort",
+                deviceName = receiver.deviceName,
+                ipAddress = "127.0.0.1",
+                port = listenPort,
+                transportType = TransferMode.NEARBY_WIFI,
+                pinRequired = false,
+                sessionPin = receiver.sessionPin.value
+            )
+
+            val manifestItems = listOf(
+                FileManifestItem(
+                    fileId = "doc_1",
+                    fileName = docFile.name,
+                    declaredSizeBytes = docFile.length(),
+                    mimeType = "text/plain",
+                    localFilePath = docFile.absolutePath
+                ),
+                FileManifestItem(
+                    fileId = "img_1",
+                    fileName = imgFile.name,
+                    declaredSizeBytes = imgFile.length(),
+                    mimeType = "image/jpeg",
+                    localFilePath = imgFile.absolutePath
+                )
+            )
+
+            sender.sendFilesToPeer(peer, manifestItems)
+
+            var acceptAttempts = 0
+            while (receiver.pendingIncomingManifest.value == null && acceptAttempts < 60) {
+                kotlinx.coroutines.delay(50)
+                acceptAttempts++
+            }
+            assertNotNull("Receiver should prompt incoming manifest", receiver.pendingIncomingManifest.value)
+            receiver.acceptIncomingTransfer()
+
+            var doneAttempts = 0
+            while (
+                receiver.transferState.value !in listOf(
+                    TransferState.COMPLETED,
+                    TransferState.FAILED,
+                    TransferState.CANCELLED,
+                    TransferState.REJECTED
+                ) && doneAttempts < 100
+            ) {
+                kotlinx.coroutines.delay(50)
+                doneAttempts++
+            }
+            assertEquals(TransferState.COMPLETED, receiver.transferState.value)
+
+            val docsDest = File(
+                com.example.data.local.LinkupStorageManager.getSubfolder(
+                    context,
+                    com.example.data.local.LinkupFolderCategory.DOCUMENTS
+                ),
+                docFile.name
+            )
+            val imgsDest = File(
+                com.example.data.local.LinkupStorageManager.getSubfolder(
+                    context,
+                    com.example.data.local.LinkupFolderCategory.IMAGES
+                ),
+                imgFile.name
+            )
+            assertTrue("Document should be organized into Linkup/Documents", docsDest.exists())
+            assertTrue("Image should be organized into Linkup/Images", imgsDest.exists())
+            assertEquals("Linkup loopback document content", docsDest.readText())
+
+            // Now send duplicate document and resolve interactively via RENAME
+            receiver.resetState()
+            sender.resetState()
+            docFile.writeText("Second version")
+            sender.sendFilesToPeer(
+                peer,
+                listOf(
+                    FileManifestItem(
+                        fileId = "doc_2",
+                        fileName = docFile.name,
+                        declaredSizeBytes = docFile.length(),
+                        mimeType = "text/plain",
+                        localFilePath = docFile.absolutePath
+                    )
+                )
+            )
+
+            var accept2 = 0
+            while (receiver.pendingIncomingManifest.value == null && accept2 < 60) {
+                kotlinx.coroutines.delay(50)
+                accept2++
+            }
+            receiver.acceptIncomingTransfer()
+
+            var conflictWait = 0
+            while (receiver.pendingFileConflict.value == null && conflictWait < 60) {
+                kotlinx.coroutines.delay(50)
+                conflictWait++
+            }
+            assertNotNull("Receiver should trigger duplicate conflict prompt", receiver.pendingFileConflict.value)
+            receiver.resolveFileConflict(com.example.data.local.FileConflictAction.RENAME)
+
+            var done2 = 0
+            while (receiver.transferState.value != TransferState.COMPLETED && done2 < 80) {
+                kotlinx.coroutines.delay(50)
+                done2++
+            }
+            assertEquals(TransferState.COMPLETED, receiver.transferState.value)
+
+            val renamedCopy = File(
+                docsDest.parentFile,
+                "${docFile.nameWithoutExtension} (1).${docFile.extension}"
+            )
+            assertTrue("Renamed copy should exist alongside original", renamedCopy.exists())
+            assertEquals("Linkup loopback document content", docsDest.readText())
+            assertEquals("Second version", renamedCopy.readText())
+
+            docsDest.delete()
+            imgsDest.delete()
+            renamedCopy.delete()
+        } finally {
+            receiver.stopAdvertising()
+            sender.cancelTransfer()
+            sourceDir.deleteRecursively()
+        }
+    }
 }

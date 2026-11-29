@@ -598,6 +598,7 @@ class FileManagerRepository(
 
     suspend fun registerOutputFile(file: File): FileItem? = withContext(Dispatchers.IO) {
         if (!file.exists()) return@withContext null
+        LinkupStorageManager.notifyMediaScanner(context, file)
         val mapped = mapToFileItem(file)
         indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapped))
         mapped
@@ -662,17 +663,21 @@ class FileManagerRepository(
         if (dstExt.isBlank()) {
             return@withContext com.example.data.processing.ToolResult.Error("Select a valid target format.")
         }
-        val outDir = if (!targetSubdir.isNullOrBlank()) {
+        val outDir = if (!targetSubdir.isNullOrBlank() &&
+            !targetSubdir.equals("Auto (By File Type)", ignoreCase = true)
+        ) {
             val cleaned = targetSubdir.trim().trimStart('/')
-            val candidate = if (targetSubdir.startsWith("/")) File(targetSubdir) else File(realStorageRoot, cleaned)
-            if (!candidate.exists()) candidate.mkdirs()
+            val candidate = if (targetSubdir.startsWith("/")) {
+                File(targetSubdir).apply { if (!exists()) mkdirs() }
+            } else {
+                LinkupStorageManager.getSubfolder(context, cleaned)
+            }
             if (candidate.exists() && candidate.canWrite()) candidate
-            else com.example.data.processing.StorageOutputHelper.getOutputDirectory(context, "Documents")
+            else LinkupStorageManager.getDestinationDirectoryForFile(context, "converted.$dstExt")
         } else {
-            src.parentFile?.takeIf { it.canWrite() }
-                ?: com.example.data.processing.StorageOutputHelper.getOutputDirectory(context, "Documents")
+            LinkupStorageManager.getDestinationDirectoryForFile(context, "converted.$dstExt")
         }
-        val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(
+        val outFile = LinkupStorageManager.resolveUniqueFile(
             outDir,
             "${src.nameWithoutExtension}_converted.$dstExt"
         )
@@ -763,6 +768,7 @@ class FileManagerRepository(
         }
 
         if (result is com.example.data.processing.ToolResult.Success && outFile.exists()) {
+            LinkupStorageManager.notifyMediaScanner(context, outFile)
             indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(outFile)))
         }
         result
@@ -807,13 +813,14 @@ class FileManagerRepository(
 
     suspend fun compressPdf(fileItem: FileItem): Boolean {
         val src = File(fileItem.path)
-        val outDir = src.parentFile ?: com.example.data.processing.StorageOutputHelper.getOutputDirectory(context, Environment.DIRECTORY_DOCUMENTS)
-        val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(
+        val outDir = LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.DOCUMENTS)
+        val outFile = LinkupStorageManager.resolveUniqueFile(
             outDir,
             "${src.nameWithoutExtension}_compressed.pdf"
         )
         val res = pdfEngine.compressPdf(src, outFile)
         if (res is com.example.data.processing.ToolResult.Success && outFile.exists()) {
+            LinkupStorageManager.notifyMediaScanner(context, outFile)
             indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(outFile)))
             return true
         }
@@ -828,7 +835,7 @@ class FileManagerRepository(
     ): Boolean {
         val src = File(sourcePath)
         if (!src.exists()) return false
-        val picturesDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(context, Environment.DIRECTORY_PICTURES)
+        val picturesDir = LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.IMAGES)
         val effectiveConfig = config ?: com.example.data.processing.ImageProcessConfig(
             filterName = filterName,
             format = when (File(newName).extension.lowercase()) {
@@ -837,13 +844,14 @@ class FileManagerRepository(
                 else -> com.example.data.processing.ImageOutputFormat.JPEG
             }
         )
-        val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(
+        val outFile = LinkupStorageManager.resolveUniqueFile(
             picturesDir,
             newName,
             effectiveConfig.format.ext
         )
         val res = mediaEngine.processImage(src, outFile, effectiveConfig)
         if (res is com.example.data.processing.ToolResult.Success && outFile.exists()) {
+            LinkupStorageManager.notifyMediaScanner(context, outFile)
             indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(outFile)))
             return true
         }

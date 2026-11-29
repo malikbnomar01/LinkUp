@@ -39,22 +39,23 @@ object SafeStorageHelper {
     }
 
     /**
-     * Resolves a destination directory in user-accessible storage.
-     * Uses `Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)/LinkUpShare`
-     * or fallback to app-specific external files.
+     * Resolves the Linkup root directory for received files in real device storage.
      */
     fun getReceivedFilesDirectory(context: Context): File {
-        val baseDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val linkUpDir = File(baseDownloads, "LinkUpShare")
-        if (!linkUpDir.exists()) {
-            val created = linkUpDir.mkdirs()
-            if (!created && !linkUpDir.exists()) {
-                val appDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "LinkUpShare")
-                if (!appDir.exists()) appDir.mkdirs()
-                return appDir
-            }
-        }
-        return linkUpDir
+        return com.example.data.local.LinkupStorageManager.getLinkupRootDirectory(context)
+    }
+
+    /**
+     * Resolves the type-appropriate Linkup subfolder (Documents, Images, Videos, Music, Archives, Downloads, Other)
+     * for an incoming shared file.
+     */
+    fun getReceivedDirectoryForFile(context: Context, fileName: String, mimeType: String? = null): File {
+        return com.example.data.local.LinkupStorageManager.getDestinationDirectoryForFile(
+            context = context,
+            fileName = fileName,
+            mimeType = mimeType,
+            isDownload = false
+        )
     }
 
     /**
@@ -62,15 +63,6 @@ object SafeStorageHelper {
      */
     fun createSafeDestinationFile(targetDir: File, rawFileName: String): File {
         val cleanName = sanitizeFileName(rawFileName)
-        val nameWithoutExt = cleanName.substringBeforeLast('.', cleanName)
-        val ext = if (cleanName.contains('.')) "." + cleanName.substringAfterLast('.') else ""
-
-        var candidate = File(targetDir, cleanName)
-        var counter = 1
-        while (candidate.exists()) {
-            candidate = File(targetDir, "$nameWithoutExt ($counter)$ext")
-            counter++
-        }
-        return candidate
+        return com.example.data.local.LinkupStorageManager.resolveUniqueFile(targetDir, cleanName)
     }
 }

@@ -650,14 +650,19 @@ class CloudStorageRepository(
     }
 
     fun getDefaultCloudDownloadDir(): File {
-        val docsOrDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val target = if (docsOrDownloads != null && (docsOrDownloads.exists() || docsOrDownloads.mkdirs())) {
-            File(docsOrDownloads, "LinkUp Drive")
-        } else {
-            File(context.filesDir, "cloud_downloads")
-        }
-        if (!target.exists()) target.mkdirs()
-        return target
+        return com.example.data.local.LinkupStorageManager.getSubfolder(
+            context,
+            com.example.data.local.LinkupFolderCategory.DOWNLOADS
+        )
+    }
+
+    fun getCloudDownloadDirForFile(fileName: String, mimeType: String? = null): File {
+        return com.example.data.local.LinkupStorageManager.getDestinationDirectoryForFile(
+            context = context,
+            fileName = fileName,
+            mimeType = mimeType,
+            isDownload = true
+        )
     }
 
     suspend fun indexDownloadedLocalFile(
@@ -666,22 +671,13 @@ class CloudStorageRepository(
         fileRepository: FileManagerRepository
     ) = withContext(Dispatchers.IO) {
         if (localFile.exists()) {
+            com.example.data.local.LinkupStorageManager.notifyMediaScanner(context, localFile)
             val mapped = fileRepository.mapToFileItem(localFile)
             indexedFileDao.upsertOne(IndexedFileEntity.fromFileItem(mapped))
         }
     }
 
     private fun resolveUniqueLocalFile(dir: File, originalName: String): File {
-        val candidate = File(dir, originalName)
-        if (!candidate.exists()) return candidate
-        val dot = originalName.lastIndexOf('.')
-        val base = if (dot > 0) originalName.substring(0, dot) else originalName
-        val ext = if (dot > 0) originalName.substring(dot) else ""
-        var index = 1
-        while (true) {
-            val next = File(dir, "$base ($index)$ext")
-            if (!next.exists()) return next
-            index++
-        }
+        return com.example.data.local.LinkupStorageManager.resolveUniqueFile(dir, originalName)
     }
 }

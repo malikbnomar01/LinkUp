@@ -22,40 +22,11 @@ sealed class ToolResult<out T> {
 object StorageOutputHelper {
 
     fun getOutputDirectory(context: Context, subfolder: String = "Documents"): File {
-        val root = StorageScannerEngine(context).getPrimaryStorageRoot()
-        val target = File(File(root, subfolder), "LinkUp")
-        if (!target.exists()) {
-            target.mkdirs()
-        }
-        return if (target.exists() && target.canWrite()) {
-            target
-        } else {
-            File(context.filesDir, "LinkUp/$subfolder").apply { if (!exists()) mkdirs() }
-        }
+        return com.example.data.local.LinkupStorageManager.getSubfolder(context, subfolder)
     }
 
     fun resolveUniqueFile(directory: File, desiredName: String, fallbackExt: String = ""): File {
-        if (!directory.exists()) directory.mkdirs()
-        val sanitized = desiredName.trim()
-            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-            .ifBlank { "LinkUp_Output_${System.currentTimeMillis()}" }
-        val finalName = if (fallbackExt.isNotBlank() && !sanitized.contains('.')) {
-            "$sanitized.${fallbackExt.trimStart('.')}"
-        } else {
-            sanitized
-        }
-        var candidate = File(directory, finalName)
-        if (!candidate.exists()) return candidate
-
-        val dotIdx = finalName.lastIndexOf('.')
-        val base = if (dotIdx > 0) finalName.substring(0, dotIdx) else finalName
-        val ext = if (dotIdx > 0) finalName.substring(dotIdx) else ""
-        var counter = 1
-        while (candidate.exists()) {
-            candidate = File(directory, "${base}_$counter$ext")
-            counter++
-        }
-        return candidate
+        return com.example.data.local.LinkupStorageManager.resolveUniqueFile(directory, desiredName, fallbackExt)
     }
 
     fun hasSufficientSpace(targetDir: File, requiredBytes: Long): Boolean {
@@ -73,6 +44,9 @@ object StorageOutputHelper {
     }
 
     fun getDefaultDownloadsDir(context: Context): File {
-        return getOutputDirectory(context, Environment.DIRECTORY_DOWNLOADS)
+        return com.example.data.local.LinkupStorageManager.getSubfolder(
+            context,
+            com.example.data.local.LinkupFolderCategory.DOWNLOADS
+        )
     }
 }

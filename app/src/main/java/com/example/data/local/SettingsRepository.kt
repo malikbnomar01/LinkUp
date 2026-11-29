@@ -69,10 +69,7 @@ class SettingsRepository(
     // Mirror to legacy SharedPreferences keys for seamless backward compatibility
     private val legacyHiddenPrefs = context.getSharedPreferences("linkup_preferences", Context.MODE_PRIVATE)
     private val defaultDownloadDir: String by lazy {
-        File(
-            StorageScannerEngine(context).getPrimaryStorageRoot(),
-            "${Environment.DIRECTORY_DOWNLOADS}/LinkUp"
-        ).absolutePath
+        LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.DOWNLOADS).absolutePath
     }
 
     private object Keys {

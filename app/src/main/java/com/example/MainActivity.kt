@@ -929,20 +929,21 @@ fun MainAppContent(
             } else if (activeToolId != null) {
                 // Separate Page for Each Tool with CONSERVING BOTH NAVIGATION BARS
                 when (activeToolId) {
-                    "linkup_share" -> LinkUpSharePage(
+                    "linkup_share", "nearby_devices" -> LinkUpSharePage(
                         allAvailableFiles = allIndexedOrLoadedFiles,
-                        onBackToTools = { activeToolId = null }
+                        onBackToTools = { activeToolId = null },
+                        onRequestStoragePermission = requestStorageAccess,
+                        onFilesChanged = {
+                            viewModel.refreshStorage()
+                            viewModel.galleryController.refresh(false)
+                            viewModel.videoController.refreshLibrary(false)
+                        }
                     )
                     "share_anything" -> ShareAnythingPage(
                         allFiles = allIndexedOrLoadedFiles,
                         onBack = { activeToolId = null },
-                        onOpenNearbyShare = { activeToolId = "nearby_devices" },
+                        onOpenNearbyShare = { activeToolId = "linkup_share" },
                         onOpenProtectedShare = { activeToolId = "remote_sharing" },
-                        onShowMessage = { msg -> viewModel.showSnackbar(msg) }
-                    )
-                    "nearby_devices" -> NearbyDevicesPage(
-                        allFiles = allIndexedOrLoadedFiles,
-                        onBack = { activeToolId = null },
                         onShowMessage = { msg -> viewModel.showSnackbar(msg) }
                     )
                     "video_player", "quick_videos", "videos" -> {
@@ -1224,7 +1225,9 @@ fun MainAppContent(
                         val images = allIndexedOrLoadedFiles.filter { it.category == FileCategory.IMAGES }
                         ImageEditorPage(
                             allImages = images,
-                            onSaveImage = { file, config, name -> viewModel.processImageOp(file, config, name) },
+                            onSaveImage = { file, config, name, conflictAction ->
+                                viewModel.processImageOp(file, config, name, conflictAction)
+                            },
                             onBack = { activeToolId = null },
                             onShowMessage = { msg -> viewModel.showSnackbar(msg) }
                         )
@@ -1235,7 +1238,9 @@ fun MainAppContent(
                             initialContent = activeTextEditorFile?.let {
                                 File(it.path).takeIf { f -> f.exists() && f.canRead() }?.readText()
                             } ?: "",
-                            onSave = { existing, name, content -> viewModel.saveTextDocumentOp(existing, name, content) },
+                            onSave = { existing, name, content, conflictAction ->
+                                viewModel.saveTextDocumentOp(existing, name, content, conflictAction)
+                            },
                             onBack = {
                                 viewModel.closeTextEditor()
                                 activeToolId = null

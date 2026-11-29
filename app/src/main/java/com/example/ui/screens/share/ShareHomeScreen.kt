@@ -1,8 +1,13 @@
 package com.example.ui.screens.share
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,18 +26,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,31 +42,28 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.graphicsLayer
-import com.example.share.util.ShareSoundManager
+import com.example.data.local.LinkupStorageManager
 import com.example.data.local.TransferRecordEntity
 import com.example.share.LinkUpShareManager
 import com.example.share.ShareScreenDestination
-import com.example.share.engine.NearbyTransferEngine
-import com.example.ui.components.GlassmorphicBadge
+import com.example.share.util.ShareSoundManager
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
@@ -72,14 +71,24 @@ import com.example.ui.theme.LightPrimaryBlue
 @Composable
 fun ShareHomeScreen(
     shareManager: LinkUpShareManager,
+    onRequestStoragePermission: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
 
     val recentTransfers by shareManager.recentTransfers.collectAsState(initial = emptyList())
-    val localIp = shareManager.nearbyEngine.getLocalIpAddress()
+    val customDeviceName by shareManager.customDeviceName.collectAsState()
+    val localIp by shareManager.localIp.collectAsState()
     val isAdvertising by shareManager.nearbyEngine.isAdvertising.collectAsState()
+    val isLocalConnected = remember(localIp) { shareManager.nearbyEngine.isLocalNetworkConnected() }
+    var storageStatus by remember { mutableStateOf(LinkupStorageManager.ensureLinkupStructure(context)) }
+
+    LaunchedEffect(Unit) {
+        shareManager.nearbyEngine.getLocalIpAddress()
+        storageStatus = LinkupStorageManager.ensureLinkupStructure(context)
+    }
 
     LazyColumn(
         modifier = modifier
@@ -87,7 +96,7 @@ fun ShareHomeScreen(
             .testTag("share_home_screen"),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Connection Status Banner - Simplified & Sleek
+        // 1. Device Status Banner
         item {
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -110,42 +119,46 @@ fun ShareHomeScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF10B981).copy(alpha = 0.15f)),
+                                .background(
+                                    if (isLocalConnected) Color(0xFF10B981).copy(alpha = 0.15f)
+                                    else Color(0xFFF59E0B).copy(alpha = 0.15f)
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(10.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF10B981))
+                                    .background(if (isLocalConnected) Color(0xFF10B981) else Color(0xFFF59E0B))
                             )
                         }
 
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = shareManager.nearbyEngine.deviceName,
+                                    text = customDeviceName,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (isAdvertising) "• Ready" else "• Idle",
+                                    text = if (isAdvertising) "• Ready" else if (isLocalConnected) "• Wi-Fi" else "• Offline",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = if (isAdvertising) Color(0xFF10B981) else primaryAccent
+                                    color = if (isLocalConnected) Color(0xFF10B981) else Color(0xFFF59E0B)
                                 )
                             }
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = localIp,
+                                text = if (isLocalConnected) "Local IP: $localIp" else "Connect both devices to the same Wi-Fi or Hotspot",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -153,12 +166,14 @@ fun ShareHomeScreen(
                     }
 
                     IconButton(
-                        onClick = { shareManager.navigateTo(ShareScreenDestination.NEARBY_RECEIVE) },
-                        modifier = Modifier.testTag("qr_pair_button")
+                        onClick = { shareManager.startNearbyReceiveFlow() },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("qr_pair_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.QrCode,
-                            contentDescription = "QR Pair",
+                            contentDescription = "Show Receive QR Code",
                             tint = primaryAccent
                         )
                     }
@@ -166,16 +181,60 @@ fun ShareHomeScreen(
             }
         }
 
-        // 2. Primary Hero Actions (Send & Receive Side-by-Side)
+        // 2. Storage Permission Recovery Banner (shown only if storage access is restricted)
+        if (storageStatus.needsStoragePermission && storageStatus.permissionMessage != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFF59E0B).copy(alpha = 0.12f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = Color(0xFFF59E0B),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = storageStatus.permissionMessage!!,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            lineHeight = 15.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = onRequestStoragePermission,
+                            colors = ButtonDefaults.buttonColors(containerColor = primaryAccent),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("share_grant_storage_btn")
+                        ) {
+                            Text("Grant", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Primary Two Choices: Send & Receive
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Action 1: Send Nearby
                 HeroShareCard(
                     title = "Send",
-                    subtitle = "Files & media",
+                    subtitle = "Choose files to share",
                     icon = Icons.Default.Send,
                     iconBgColor = Color(0xFF2563EB),
                     onClick = { shareManager.startNearbySendFlow() },
@@ -184,10 +243,9 @@ fun ShareHomeScreen(
                     testTag = "action_send_nearby"
                 )
 
-                // Action 2: Receive Nearby
                 HeroShareCard(
                     title = "Receive",
-                    subtitle = "From nearby",
+                    subtitle = "QR code & Wi-Fi",
                     icon = Icons.Default.Download,
                     iconBgColor = Color(0xFF10B981),
                     onClick = { shareManager.startNearbyReceiveFlow() },
@@ -198,38 +256,51 @@ fun ShareHomeScreen(
             }
         }
 
-        // 3. Remote Share & Settings (Clean secondary cards)
+        // 4. Saved Folder Info
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Mode 3: Remote Share — Premium
-                SimpleSecondaryActionCard(
-                    title = "Remote Share",
-                    subtitle = "Cloud link",
-                    icon = Icons.Default.Public,
-                    iconColor = Color(0xFF8B5CF6),
-                    badgeText = "PRO",
-                    badgeColor = Color(0xFFF59E0B),
-                    onClick = { shareManager.startRemoteShareFlow() },
-                    isDark = isDark,
-                    testTag = "action_remote_share"
-                )
-
-                // Mode 7: Settings for this sharing tool
-                SimpleSecondaryActionCard(
-                    title = "Share Settings",
-                    subtitle = "Preferences",
-                    icon = Icons.Default.Settings,
-                    iconColor = primaryAccent,
-                    badgeText = null,
-                    badgeColor = Color.Transparent,
-                    onClick = { shareManager.navigateTo(ShareScreenDestination.SHARE_SETTINGS) },
-                    isDark = isDark,
-                    testTag = "action_share_settings"
-                )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.55f else 0.75f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.35f) else Color(0xFFE2E8F0),
+                        RoundedCornerShape(12.dp)
+                    )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Folder,
+                        contentDescription = null,
+                        tint = Color(0xFFF59E0B),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Linkup Folder Organization",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Received files are saved to ${storageStatus.displayPath} by file type.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 14.sp
+                        )
+                    }
+                }
             }
         }
 
-        // 4. Recent Transfers Header & List
+        // 5. Recent Transfers Header & List
         item {
             Row(
                 modifier = Modifier
@@ -256,7 +327,9 @@ fun ShareHomeScreen(
 
                 TextButton(
                     onClick = { shareManager.navigateTo(ShareScreenDestination.TRANSFER_HISTORY) },
-                    modifier = Modifier.testTag("view_all_transfers_btn")
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("view_all_transfers_btn")
                 ) {
                     Text(
                         text = "View All (${recentTransfers.size})",
@@ -293,7 +366,7 @@ fun ShareHomeScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Transfers between devices will appear here automatically.",
+                            text = "Files you send or receive appear here.",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -362,12 +435,12 @@ private fun HeroShareCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(48.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(iconBgColor),
                 contentAlignment = Alignment.Center
@@ -376,125 +449,24 @@ private fun HeroShareCard(
                     imageVector = icon,
                     contentDescription = title,
                     tint = Color.White,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
 
             Column {
                 Text(
                     text = title,
-                    fontSize = 17.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun SimpleSecondaryActionCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    iconColor: Color,
-    badgeText: String?,
-    badgeColor: Color,
-    onClick: () -> Unit,
-    isDark: Boolean,
-    testTag: String
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.97f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
-        label = "secondary_scale"
-    )
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.75f else 0.85f),
-        tonalElevation = 1.dp,
-        modifier = Modifier
-            .graphicsLayer(scaleX = scale, scaleY = scale)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(
-                interactionSource = interactionSource,
-                indication = androidx.compose.material3.ripple(),
-                onClick = {
-                    ShareSoundManager.playClick()
-                    onClick()
-                }
-            )
-            .border(
-                1.dp,
-                if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.4f) else Color(0xFFE2E8F0),
-                RoundedCornerShape(14.dp)
-            )
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(iconColor.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = title,
-                        tint = iconColor,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = title,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        if (badgeText != null) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            GlassmorphicBadge(text = badgeText, badgeColor = badgeColor)
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = subtitle,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Icon(
-                imageVector = Icons.Default.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.size(18.dp)
-            )
         }
     }
 }
