@@ -90,7 +90,6 @@ fun PdfReaderModal(
     val totalPages = 8
     var zoomLevel by remember { mutableFloatStateOf(1.0f) }
     var readingTheme by remember { mutableStateOf("DARK") } // DARK, LIGHT, SEPIA
-    var searchQuery by remember { mutableStateOf("") }
 
     val bgColor = when (readingTheme) {
         "LIGHT" -> Color(0xFFF8FAFC)

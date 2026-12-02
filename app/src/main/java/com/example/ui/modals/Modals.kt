@@ -38,7 +38,6 @@ import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -86,7 +85,6 @@ import com.example.data.model.NoteItem
 import com.example.data.model.NotificationItem
 import com.example.data.model.StorageDevice
 import com.example.ui.components.FileItemRow
-import com.example.ui.components.GlobalSearchResultRow
 import com.example.ui.theme.DarkCyan
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
@@ -94,118 +92,6 @@ import com.example.ui.theme.LightCyan
 import com.example.ui.theme.LightPrimaryBlue
 import kotlinx.coroutines.launch
 import java.io.File
-
-// 1. Search Modal
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SearchModal(
-    files: List<FileItem>,
-    notes: List<NoteItem>,
-    externalAccounts: List<ExternalStorageAccount> = emptyList(),
-    onDismiss: () -> Unit,
-    onFileClick: (FileItem) -> Unit,
-    onNoteClick: (NoteItem) -> Unit
-) {
-    var query by remember { mutableStateOf("") }
-    val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
-    val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
-
-    val allSearchableFiles = remember(files, externalAccounts) {
-        val cloudFiles = externalAccounts.flatMap { it.files }
-        (files + cloudFiles).distinctBy { it.path }
-    }
-
-    val matchingFiles = remember(query, allSearchableFiles) {
-        if (query.isBlank()) emptyList()
-        else allSearchableFiles.filter { it.name.contains(query, ignoreCase = true) }
-    }
-    val matchingNotes = remember(query, notes) {
-        if (query.isBlank()) emptyList()
-        else notes.filter { it.title.contains(query, ignoreCase = true) || it.content.contains(query, ignoreCase = true) }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f),
-        title = {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Search local & cloud files, notes...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = primaryAccent) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear")
-                        }
-                    }
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        text = {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (query.isBlank()) {
-                    item {
-                        Text(
-                            text = "Type to search your local files, connected cloud drives, documents, and notes.",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else if (matchingFiles.isEmpty() && matchingNotes.isEmpty()) {
-                    item {
-                        Text(
-                            text = "No items found matching \"$query\"",
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                if (matchingFiles.isNotEmpty()) {
-                    item {
-                        Text("Files (${matchingFiles.size})", fontWeight = FontWeight.Bold, color = primaryAccent, fontSize = 14.sp)
-                    }
-                    items(matchingFiles) { file ->
-                        GlobalSearchResultRow(
-                            item = file,
-                            onClick = { onDismiss(); onFileClick(file) }
-                        )
-                    }
-                }
-
-                if (matchingNotes.isNotEmpty()) {
-                    item {
-                        Text("Notes (${matchingNotes.size})", fontWeight = FontWeight.Bold, color = primaryAccent, fontSize = 14.sp)
-                    }
-                    items(matchingNotes) { note ->
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onDismiss(); onNoteClick(note) }
-                                .padding(vertical = 4.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(note.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                Text(note.content, fontSize = 11.sp, maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        }
-    )
-}
 
 // 2. Notification Center Modal
 @OptIn(ExperimentalMaterial3Api::class)

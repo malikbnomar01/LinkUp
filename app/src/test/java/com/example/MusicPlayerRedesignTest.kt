@@ -1,8 +1,10 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
@@ -30,6 +32,10 @@ import com.example.data.music.MusicUiState
 import com.example.ui.screens.music.FullScreenMusicPlayer
 import com.example.ui.screens.music.MusicMainScreen
 import com.example.ui.screens.music.MusicMiniPlayer
+import com.example.ui.search.UnifiedSearchBarStrip
+import com.example.ui.search.UnifiedSearchTypeFilter
+import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.LinkUpTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -192,31 +198,47 @@ class MusicPlayerRedesignTest {
         val tracksByPath = state.allTracks.associateBy { it.path }
 
         composeRule.setContent {
-            MusicMainScreen(
-                state = state,
-                resolvePlaylistTracks = { pl -> pl.trackPaths.mapNotNull { tracksByPath[it] } },
-                onBack = {},
-                onPlayTrack = { _, _ -> },
-                onPlayAll = { _, _ -> },
-                onPlayNext = {},
-                onAddToQueue = {},
-                onToggleFavorite = {},
-                onCreatePlaylist = { _, _ -> },
-                onRenamePlaylist = { _, _ -> },
-                onDeletePlaylist = {},
-                onAddTrackToPlaylist = { _, _ -> },
-                onRemoveTrackFromPlaylist = { _, _ -> },
-                onMoveTrackInPlaylist = { _, _, _ -> },
-                onClearRecentlyPlayed = {},
-                onUpdateSettings = {},
-                onSetSleepTimer = {},
-                onCancelSleepTimer = {},
-                onRefreshConnections = {},
-                onClearMusicCache = { 0L },
-                onCheckUpdates = { "Up to date" },
-                onOpenFullPlayer = {},
-                onShowMessage = {}
-            )
+            var searchQuery by remember { mutableStateOf("") }
+            Column {
+                UnifiedSearchBarStrip(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    onClearQuery = { searchQuery = "" },
+                    onClose = { searchQuery = "" },
+                    placeholder = "Search music, artists & playlists",
+                    showTypeFilters = false,
+                    selectedFilter = UnifiedSearchTypeFilter.ALL,
+                    onSelectFilter = {},
+                    requestFocusOnMount = false
+                )
+                MusicMainScreen(
+                    state = state,
+                    resolvePlaylistTracks = { pl -> pl.trackPaths.mapNotNull { tracksByPath[it] } },
+                    onBack = {},
+                    onPlayTrack = { _, _ -> },
+                    onPlayAll = { _, _ -> },
+                    onPlayNext = {},
+                    onAddToQueue = {},
+                    onToggleFavorite = {},
+                    onCreatePlaylist = { _, _ -> },
+                    onRenamePlaylist = { _, _ -> },
+                    onDeletePlaylist = {},
+                    onAddTrackToPlaylist = { _, _ -> },
+                    onRemoveTrackFromPlaylist = { _, _ -> },
+                    onMoveTrackInPlaylist = { _, _, _ -> },
+                    onClearRecentlyPlayed = {},
+                    onUpdateSettings = {},
+                    onSetSleepTimer = {},
+                    onCancelSleepTimer = {},
+                    onRefreshConnections = {},
+                    onClearMusicCache = { 0L },
+                    onCheckUpdates = { "Up to date" },
+                    onOpenFullPlayer = {},
+                    onShowMessage = {},
+                    externalSearchQuery = searchQuery,
+                    onClearExternalSearch = { searchQuery = "" }
+                )
+            }
         }
 
         // Verify strictly 5 categories and NO Toolbox
@@ -227,16 +249,18 @@ class MusicPlayerRedesignTest {
         composeRule.onNodeWithTag("music_category_settings").assertExists()
         assertTrue(composeRule.onAllNodesWithText("Toolbox").fetchSemanticsNodes().isEmpty())
 
-        // Verify 4 All Songs sub-tabs & search filtering
+        // Verify 4 All Songs sub-tabs & unified search filtering
         composeRule.onNodeWithTag("music_subtab_songs").assertExists()
         composeRule.onNodeWithTag("music_subtab_artists").assertExists()
         composeRule.onNodeWithTag("music_subtab_albums").assertExists()
         composeRule.onNodeWithTag("music_subtab_folders").assertExists()
 
         composeRule.onNodeWithText("Midnight Echoes").assertIsDisplayed()
-        composeRule.onNodeWithTag("music_search_input").performTextInput("Crimson")
+        composeRule.onNodeWithTag("unified_search_input").performTextInput("Crimson")
         composeRule.onNodeWithText("Crimson Horizon").assertIsDisplayed()
         composeRule.onNodeWithText("Midnight Echoes").assertDoesNotExist()
+        composeRule.onNodeWithTag("unified_search_clear").performClick()
+        composeRule.waitForIdle()
 
         // Switch through Artists, Albums, Folders
         composeRule.onNodeWithTag("music_subtab_artists").performClick()
@@ -291,27 +315,41 @@ class MusicPlayerRedesignTest {
 
     @Test
     fun miniPlayerOpensFullScreenPlayerWithAllControls() {
-        val baseState = sampleUiState()
+        val baseState = sampleUiState().copy(queueTitle = "Late Night Mix")
         var currentState by mutableStateOf(baseState)
         var repeatMode by mutableStateOf(MusicRepeatMode.OFF)
         var shuffleEnabled by mutableStateOf(false)
+        var lastMessage by mutableStateOf<String?>(null)
 
         composeRule.setContent {
-            if (!currentState.isFullPlayerOpen) {
-                MusicMiniPlayer(
-                    state = currentState,
-                    onOpenFullPlayer = { currentState = currentState.copy(isFullPlayerOpen = true) },
+            LinkUpTheme(themeMode = AppThemeMode.BLACK) {
+                if (!currentState.isFullPlayerOpen) {
+                    MusicMiniPlayer(
+                        state = currentState,
+                        onOpenFullPlayer = { currentState = currentState.copy(isFullPlayerOpen = true) },
+                        onTogglePlayPause = { currentState = currentState.copy(isPlaying = !currentState.isPlaying) },
+                        onSkipNext = {}
+                    )
+                } else {
+                    FullScreenMusicPlayer(
+                        state = currentState.copy(repeatMode = repeatMode, isShuffleEnabled = shuffleEnabled),
+                        onCollapse = { currentState = currentState.copy(isFullPlayerOpen = false) },
                     onTogglePlayPause = { currentState = currentState.copy(isPlaying = !currentState.isPlaying) },
-                    onSkipNext = {}
-                )
-            } else {
-                FullScreenMusicPlayer(
-                    state = currentState.copy(repeatMode = repeatMode, isShuffleEnabled = shuffleEnabled),
-                    onCollapse = { currentState = currentState.copy(isFullPlayerOpen = false) },
-                    onTogglePlayPause = { currentState = currentState.copy(isPlaying = !currentState.isPlaying) },
-                    onSkipPrevious = {},
-                    onSkipNext = {},
-                    onSeekTo = {},
+                    onSkipPrevious = {
+                        val prevIdx = (currentState.currentQueueIndex - 1).coerceAtLeast(0)
+                        currentState = currentState.copy(
+                            currentQueueIndex = prevIdx,
+                            currentTrack = currentState.queue[prevIdx]
+                        )
+                    },
+                    onSkipNext = {
+                        val nextIdx = (currentState.currentQueueIndex + 1) % currentState.queue.size
+                        currentState = currentState.copy(
+                            currentQueueIndex = nextIdx,
+                            currentTrack = currentState.queue[nextIdx]
+                        )
+                    },
+                    onSeekTo = { ms -> currentState = currentState.copy(positionMs = ms) },
                     onToggleShuffle = { shuffleEnabled = !shuffleEnabled },
                     onCycleRepeat = {
                         repeatMode = when (repeatMode) {
@@ -320,13 +358,47 @@ class MusicPlayerRedesignTest {
                             MusicRepeatMode.ONE -> MusicRepeatMode.OFF
                         }
                     },
-                    onToggleFavorite = {},
-                    onJumpToQueueIndex = {},
-                    onRemoveFromQueue = {},
-                    onMoveQueueItem = { _, _ -> },
-                    onClearQueue = {},
-                    onShowMessage = {}
+                    onToggleFavorite = { trk ->
+                        val toggled = !trk.isFavorite
+                        val updatedQueue = currentState.queue.map {
+                            if (it.path == trk.path) it.copy(isFavorite = toggled) else it
+                        }
+                        currentState = currentState.copy(
+                            currentTrack = trk.copy(isFavorite = toggled),
+                            queue = updatedQueue
+                        )
+                    },
+                    onJumpToQueueIndex = { idx ->
+                        currentState = currentState.copy(
+                            currentQueueIndex = idx,
+                            currentTrack = currentState.queue[idx]
+                        )
+                    },
+                    onRemoveFromQueue = { idx ->
+                        val mutable = currentState.queue.toMutableList()
+                        mutable.removeAt(idx)
+                        val newIdx = currentState.currentQueueIndex.coerceAtMost(mutable.lastIndex)
+                        currentState = currentState.copy(
+                            queue = mutable,
+                            currentQueueIndex = newIdx,
+                            currentTrack = mutable.getOrNull(newIdx)
+                        )
+                    },
+                    onMoveQueueItem = { from, to ->
+                        val mutable = currentState.queue.toMutableList()
+                        val item = mutable.removeAt(from)
+                        mutable.add(to, item)
+                        val activePath = currentState.currentTrack?.path
+                        val newIdx = mutable.indexOfFirst { it.path == activePath }
+                        currentState = currentState.copy(queue = mutable, currentQueueIndex = newIdx)
+                    },
+                    onClearQueue = {
+                        currentState = currentState.copy(queue = emptyList(), currentTrack = null)
+                    },
+                    onShowMessage = { msg -> lastMessage = msg },
+                    audioSessionIdProvider = { -1 }
                 )
+                }
             }
         }
 
@@ -337,21 +409,105 @@ class MusicPlayerRedesignTest {
         composeRule.onNodeWithTag("music_mini_player").performClick()
         composeRule.waitForIdle()
 
-        // Full-screen player renders all controls including Queue and Lyrics
+        // LinkUp background atmosphere, minimal top bar, artwork, title/artist, favorite heart, progress
         composeRule.onNodeWithTag("full_screen_music_player").assertIsDisplayed()
+        composeRule.onNodeWithTag("full_player_linkup_background").assertExists()
+        composeRule.onNodeWithTag("full_player_collapse").assertExists()
+        composeRule.onNodeWithTag("full_player_more_button").assertExists()
+        composeRule.onNodeWithTag("full_player_artwork").assertIsDisplayed()
         composeRule.onNodeWithTag("full_player_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("full_player_artist").assertIsDisplayed()
+        composeRule.onNodeWithTag("full_player_current_time").assertIsDisplayed()
+        composeRule.onNodeWithTag("full_player_total_time").assertIsDisplayed()
         composeRule.onNodeWithTag("full_player_progress_slider").assertExists()
-        composeRule.onNodeWithTag("full_player_previous_button").assertExists()
-        composeRule.onNodeWithTag("full_player_play_pause_button").assertExists()
-        composeRule.onNodeWithTag("full_player_next_button").assertExists()
-        composeRule.onNodeWithTag("full_player_shuffle_button").performClick()
-        assertTrue(shuffleEnabled)
+
+        // Favorite toggle synchronizes state
+        assertTrue(currentState.currentTrack!!.isFavorite)
+        composeRule.onNodeWithTag("full_player_favorite_button").performClick()
+        composeRule.waitForIdle()
+        assertFalse(currentState.currentTrack!!.isFavorite)
+
+        // Main horizontal playback controls
         composeRule.onNodeWithTag("full_player_repeat_button").performClick()
         assertEquals(MusicRepeatMode.ALL, repeatMode)
-        composeRule.onNodeWithTag("full_player_favorite_button").assertExists()
-        composeRule.onNodeWithTag("full_player_lyrics_button").performClick()
+        composeRule.onNodeWithTag("full_player_previous_button").assertExists()
+        composeRule.onNodeWithTag("full_player_play_pause_button").performClick()
+        assertFalse(currentState.isPlaying)
+        composeRule.onNodeWithTag("full_player_next_button").assertExists()
+
+        // Minimal bottom controls: Equalizer + Volume icon + Volume slider
+        composeRule.onNodeWithTag("full_player_equalizer_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Equalizer is not supported on this device", lastMessage)
+        composeRule.onNodeWithTag("full_player_volume_icon").assertExists()
+        composeRule.onNodeWithTag("full_player_volume_slider").assertExists()
+
+        // More options menu exposes Lyrics
+        composeRule.onNodeWithTag("full_player_more_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("full_player_menu_lyrics").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Line 1: Walking through the night\nLine 2: Neon skyline glowing bright").assertIsDisplayed()
+
+        // Queue bottom sheet shows playlist name, song count, shuffle/repeat, reorder, remove & jump-to-play
         composeRule.onNodeWithTag("full_player_queue_button").performClick()
-        composeRule.onNodeWithText("Playback Queue").assertIsDisplayed()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("full_player_queue_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("queue_sheet_title").assertIsDisplayed()
+        composeRule.onNodeWithText("Late Night Mix").assertIsDisplayed()
+        composeRule.onNodeWithText("2 songs").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("full_player_shuffle_button").performClick()
+        assertTrue(shuffleEnabled)
+        composeRule.onNodeWithTag("full_player_queue_repeat_button").performClick()
+        assertEquals(MusicRepeatMode.ONE, repeatMode)
+
+        // Jump to second track
+        composeRule.onNodeWithTag("queue_item_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Crimson Horizon", currentState.currentTrack?.title)
+
+        // Reorder and remove
+        composeRule.onNodeWithTag("queue_move_down_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Crimson Horizon", currentState.queue.first().title)
+
+        composeRule.onNodeWithTag("queue_remove_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, currentState.queue.size)
+    }
+
+    @Test
+    fun fullScreenMusicPlayerAdaptsToLinkUpLightTheme() {
+        val state = sampleUiState().copy(isFullPlayerOpen = true)
+
+        composeRule.setContent {
+            LinkUpTheme(themeMode = AppThemeMode.LIGHT) {
+                FullScreenMusicPlayer(
+                    state = state,
+                    onCollapse = {},
+                    onTogglePlayPause = {},
+                    onSkipPrevious = {},
+                    onSkipNext = {},
+                    onSeekTo = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFavorite = {},
+                    onJumpToQueueIndex = {},
+                    onRemoveFromQueue = {},
+                    onMoveQueueItem = { _, _ -> },
+                    onClearQueue = {},
+                    onShowMessage = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("full_screen_music_player").assertIsDisplayed()
+        composeRule.onNodeWithTag("full_player_linkup_background").assertExists()
+        composeRule.onNodeWithTag("full_player_artwork").assertIsDisplayed()
+        composeRule.onNodeWithTag("full_player_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("full_player_play_pause_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("full_player_equalizer_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("full_player_volume_slider").assertIsDisplayed()
     }
 }

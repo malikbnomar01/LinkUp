@@ -24,8 +24,8 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PieChart
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -142,7 +142,7 @@ fun AiFileAssistantPage(
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        imageVector = if (isUser) Icons.Default.Search else Icons.Default.AutoAwesome,
+                                        imageVector = if (isUser) Icons.Default.Person else Icons.Default.AutoAwesome,
                                         contentDescription = null,
                                         tint = if (isUser) Color.White else Color(0xFFF59E0B),
                                         modifier = Modifier.size(14.dp)

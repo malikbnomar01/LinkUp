@@ -97,6 +97,9 @@ import com.example.data.model.StorageScanState
 import com.example.data.model.StorageSource
 import com.example.ui.components.FileItemRow
 import com.example.ui.screens.cloud.CloudBrowserBody
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.viewmodel.FileSortBy
 import com.example.ui.viewmodel.ViewMode
@@ -169,6 +172,9 @@ fun FilesScreen(
     onListCloudSubfoldersForPicker: suspend (String, String) -> List<CloudFileItem> = { _, _ -> emptyList() },
     onCancelCloudTransfer: (String) -> Unit = {},
     onDismissCloudTransfer: (String) -> Unit = {},
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
@@ -244,7 +250,13 @@ fun FilesScreen(
         if (showHiddenFiles) raw else raw.filter { !it.isHidden }
     }
 
-    val filteredFiles = remember(baseList, sortBy, sortAscending, folderFirstSorting) {
+    val isSearchFiltering = externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL
+    val filteredFiles = remember(baseList, sortBy, sortAscending, folderFirstSorting, externalSearchQuery, externalTypeFilter) {
+        val searchFiltered = if (isSearchFiltering) {
+            baseList.filter { UnifiedSearchMatcher.matchesFileItem(it, externalSearchQuery, externalTypeFilter) }
+        } else {
+            baseList
+        }
         val itemComparator = Comparator<FileItem> { a, b ->
             if (folderFirstSorting && a.isDirectory != b.isDirectory) {
                 return@Comparator if (a.isDirectory) -1 else 1
@@ -257,7 +269,7 @@ fun FilesScreen(
             }
             if (sortAscending) cmp else -cmp
         }
-        baseList.sortedWith(itemComparator)
+        searchFiltered.sortedWith(itemComparator)
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -353,6 +365,9 @@ fun FilesScreen(
                         onDismissTransfer = onDismissCloudTransfer,
                         showInlineToolbar = true,
                         onNavigateUpFolder = onNavigateBackCloudFolder,
+                        externalSearchQuery = externalSearchQuery,
+                        externalTypeFilter = externalTypeFilter,
+                        onClearExternalSearch = onClearExternalSearch,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -485,7 +500,13 @@ fun FilesScreen(
                         .padding(bottom = 96.dp, start = 24.dp, end = 24.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (!hasStoragePermission) {
+                    if (isSearchFiltering) {
+                        UnifiedSearchEmptyState(
+                            query = externalSearchQuery,
+                            onClearSearch = onClearExternalSearch,
+                            testTag = "files_search_empty_state"
+                        )
+                    } else if (!hasStoragePermission) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.8f else 0.95f),

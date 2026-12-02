@@ -139,6 +139,7 @@ data class MusicUiState(
     val recentlyPlayed: List<MusicRecentlyPlayedItem> = emptyList(),
     val currentTrack: MusicTrack? = null,
     val queue: List<MusicTrack> = emptyList(),
+    val queueTitle: String = "Now Playing",
     val currentQueueIndex: Int = -1,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,

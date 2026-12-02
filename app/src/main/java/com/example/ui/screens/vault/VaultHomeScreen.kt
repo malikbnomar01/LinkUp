@@ -46,7 +46,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Note
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
@@ -96,6 +95,9 @@ import com.example.data.model.SecureVaultItem
 import com.example.share.util.ShareSoundManager
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.screens.toolpages.ToolPageLayout
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -114,7 +116,10 @@ fun VaultHomeScreen(
     onOpenImport: () -> Unit,
     onOpenSettings: () -> Unit,
     onLockVault: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -122,7 +127,6 @@ fun VaultHomeScreen(
     val allItems by vaultRepository.allSecuredItems.collectAsState(initial = emptyList())
     val totalSizeBytes by vaultRepository.totalSize.collectAsState(initial = 0L)
 
-    var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
     var selectedFolder by remember { mutableStateOf("All") }
     var sortBy by remember { mutableStateOf(VaultSortBy.DATE_DESC) }
@@ -152,11 +156,9 @@ fun VaultHomeScreen(
     }
 
     // Filter and sort items
-    val filteredItems = remember(allItems, searchQuery, selectedCategory, selectedFolder, sortBy) {
+    val filteredItems = remember(allItems, externalSearchQuery, externalTypeFilter, selectedCategory, selectedFolder, sortBy) {
         allItems.filter { item ->
-            val matchesSearch = searchQuery.isBlank() ||
-                item.title.contains(searchQuery, ignoreCase = true) ||
-                (item.originalFileName?.contains(searchQuery, ignoreCase = true) == true)
+            val matchesSearch = UnifiedSearchMatcher.matchesVaultItem(item, externalSearchQuery, externalTypeFilter)
 
             val matchesCategory = when (selectedCategory) {
                 "All" -> true
@@ -265,36 +267,18 @@ fun VaultHomeScreen(
                     )
                 }
 
-                // Search Bar & Sorting
+                // View Toggle Row
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("Search private files...", fontSize = 13.sp) },
-                            leadingIcon = {
-                                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                            },
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { searchQuery = "" }) {
-                                        Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color(0xFF0D9488),
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                            )
+                        Text(
+                            text = "${filteredItems.size} secured items",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
                         // Grid vs List view toggle
@@ -510,10 +494,17 @@ fun VaultHomeScreen(
                 // File Items
                 if (filteredItems.isEmpty()) {
                     item {
-                        EmptyVaultState(
-                            hasItemsInVault = allItems.isNotEmpty(),
-                            onImportClick = onOpenImport
-                        )
+                        if (externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL) {
+                            UnifiedSearchEmptyState(
+                                query = externalSearchQuery,
+                                onClearSearch = onClearExternalSearch
+                            )
+                        } else {
+                            EmptyVaultState(
+                                hasItemsInVault = allItems.isNotEmpty(),
+                                onImportClick = onOpenImport
+                            )
+                        }
                     }
                 } else {
                     items(filteredItems, key = { it.id }) { item ->

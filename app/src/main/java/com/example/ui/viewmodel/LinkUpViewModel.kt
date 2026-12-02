@@ -315,9 +315,15 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     val hasClipboardContent: Boolean get() = _clipboardFiles.value.isNotEmpty()
     private var isCutOperation: Boolean = false
 
-    // Modals
-    private val _isSearchOpen = MutableStateFlow(false)
-    val isSearchOpen: StateFlow<Boolean> = _isSearchOpen.asStateFlow()
+    // Unified Top-Bar Context Search
+    private val _isSearchExpanded = MutableStateFlow(false)
+    val isSearchExpanded: StateFlow<Boolean> = _isSearchExpanded.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchTypeFilter = MutableStateFlow(com.example.ui.search.UnifiedSearchTypeFilter.ALL)
+    val searchTypeFilter: StateFlow<com.example.ui.search.UnifiedSearchTypeFilter> = _searchTypeFilter.asStateFlow()
 
     private val _isNotificationCenterOpen = MutableStateFlow(false)
     val isNotificationCenterOpen: StateFlow<Boolean> = _isNotificationCenterOpen.asStateFlow()
@@ -421,6 +427,15 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             hiddenRepository.reloadAndReconcile()
             favoriteRepository.reconcileAndMigrateLegacyFavorites()
+            val audioFavPaths = favoriteRepository.getFavoritesSnapshot()
+                .filter { it.category == FileCategory.AUDIO }
+                .map { it.path }
+                .toSet()
+            if (audioFavPaths.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    musicController.mergeExternalFavoritePaths(audioFavPaths)
+                }
+            }
         }
         refreshZipFilesList()
         galleryController.refresh(showIndicator = false)
@@ -930,6 +945,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleFavorite(item: FileItem) {
         viewModelScope.launch {
             val nowFav = favoriteRepository.toggleFavorite(item)
+            if (item.category == FileCategory.AUDIO) {
+                musicController.setFavorite(item.path, nowFav)
+            }
             galleryController.syncFavoriteFlagsFromStore()
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
@@ -940,6 +958,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     fun removeFavoriteItem(item: FavoriteItem) {
         viewModelScope.launch {
             favoriteRepository.removeFavorite(item)
+            if (item.category == FileCategory.AUDIO) {
+                musicController.setFavorite(item.path, false)
+            }
             galleryController.syncFavoriteFlagsFromStore()
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
@@ -951,6 +972,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         if (items.isEmpty()) return
         viewModelScope.launch {
             val count = favoriteRepository.removeFavoritesBatch(items)
+            items.filter { it.category == FileCategory.AUDIO }.forEach {
+                musicController.setFavorite(it.path, false)
+            }
             galleryController.syncFavoriteFlagsFromStore()
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
@@ -1381,9 +1405,32 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Modal Triggers
-    fun openSearch() { _isSearchOpen.value = true }
-    fun closeSearch() { _isSearchOpen.value = false }
+    // Unified Top-Bar Search Controls
+    fun openSearch() { _isSearchExpanded.value = true }
+    fun closeSearch() {
+        _isSearchExpanded.value = false
+    }
+    fun toggleSearch() {
+        if (_isSearchExpanded.value) {
+            resetSearchState()
+        } else {
+            _isSearchExpanded.value = true
+        }
+    }
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+    fun clearSearchQuery() {
+        _searchQuery.value = ""
+    }
+    fun setSearchTypeFilter(filter: com.example.ui.search.UnifiedSearchTypeFilter) {
+        _searchTypeFilter.value = filter
+    }
+    fun resetSearchState() {
+        _isSearchExpanded.value = false
+        _searchQuery.value = ""
+        _searchTypeFilter.value = com.example.ui.search.UnifiedSearchTypeFilter.ALL
+    }
 
     fun openNotificationCenter() {
         _isNotificationCenterOpen.value = true
@@ -1519,6 +1566,16 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
 
     fun playMusicTrack(track: MusicTrack, queue: List<MusicTrack>) {
         musicController.playTrack(track, queue)
+    }
+
+    fun toggleMusicFavorite(track: MusicTrack) {
+        val nowFav = musicController.toggleFavorite(track.path)
+        viewModelScope.launch {
+            favoriteRepository.setFavorite(track.toFileItem(), nowFav)
+            loadDirectory(_currentPath.value)
+            refreshRecentFiles()
+            showSnackbar(if (nowFav) "Added to Favorites" else "Removed from Favorites")
+        }
     }
 
     fun resolvePlaylistTracks(playlist: MusicPlaylist): List<MusicTrack> {

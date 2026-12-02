@@ -32,7 +32,6 @@ import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AlertDialog
@@ -81,6 +80,9 @@ import com.example.data.processing.ToolResult
 import com.example.ui.components.ArchiveProgressOverlayDialog
 import com.example.ui.components.ExtractZipDialog
 import com.example.ui.components.FolderPickerDialog
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
@@ -119,7 +121,11 @@ fun ZipToolScreen(
     onRefreshZipList: () -> Unit = {},
     onBack: () -> Unit,
     onShowMessage: (String) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {},
+    onActiveTabChanged: (Int) -> Unit = {}
 ) {
     var activeTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
     val scope = rememberCoroutineScope()
@@ -148,7 +154,6 @@ fun ZipToolScreen(
     var isCreating by remember { mutableStateOf(false) }
 
     // Tab 1 state: Existing ZIP Files list
-    var zipSearchQuery by remember { mutableStateOf("") }
     var inspectingZipItem by remember { mutableStateOf<FileItem?>(null) }
     var inspectedInfo by remember { mutableStateOf<ArchiveInspection?>(null) }
     var inspectError by remember { mutableStateOf<String?>(null) }
@@ -159,6 +164,14 @@ fun ZipToolScreen(
     var renameInputText by remember { mutableStateOf("") }
     var deleteTargetZip by remember { mutableStateOf<FileItem?>(null) }
 
+    val filteredDirectoryItems = remember(directoryItems, externalSearchQuery, externalTypeFilter) {
+        if (externalSearchQuery.isBlank() && externalTypeFilter == UnifiedSearchTypeFilter.ALL) {
+            directoryItems
+        } else {
+            directoryItems.filter { UnifiedSearchMatcher.matchesFileItem(it, externalSearchQuery, externalTypeFilter) }
+        }
+    }
+
     LaunchedEffect(browsePath) {
         isLoadingBrowse = true
         directoryItems = listDirectoryItems(browsePath)
@@ -166,6 +179,7 @@ fun ZipToolScreen(
     }
 
     LaunchedEffect(activeTab) {
+        onActiveTabChanged(activeTab)
         if (activeTab == 1) {
             onRefreshZipList()
         }
@@ -575,20 +589,29 @@ fun ZipToolScreen(
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
-                    } else if (directoryItems.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "This folder is empty",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    } else if (filteredDirectoryItems.isEmpty()) {
+                        if (externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                UnifiedSearchEmptyState(
+                                    query = externalSearchQuery,
+                                    onClearSearch = onClearExternalSearch
+                                )
+                            }
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "This folder is empty",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            items(directoryItems, key = { it.path }) { item ->
+                            items(filteredDirectoryItems, key = { it.path }) { item ->
                                 val isChecked = selectedSources.containsKey(item.path)
                                 Card(
                                     shape = RoundedCornerShape(12.dp),
@@ -807,48 +830,41 @@ fun ZipToolScreen(
                 }
             } else {
                 // Tab 1: Existing ZIP Files list
-                OutlinedTextField(
-                    value = zipSearchQuery,
-                    onValueChange = { zipSearchQuery = it },
-                    placeholder = { Text("Search ZIP files...") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (zipSearchQuery.isNotEmpty()) {
-                            IconButton(onClick = { zipSearchQuery = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear search")
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("zip_files_search_input")
-                )
-
-                val visibleZips = remember(zipFiles, zipSearchQuery) {
-                    val q = zipSearchQuery.trim().lowercase()
-                    if (q.isEmpty()) zipFiles
+                val visibleZips = remember(zipFiles, externalSearchQuery) {
+                    if (externalSearchQuery.isBlank()) zipFiles
                     else zipFiles.filter {
-                        it.name.lowercase().contains(q) || it.parentDirectory.lowercase().contains(q)
+                        UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, it.name, it.parentDirectory)
                     }
                 }
 
                 if (visibleZips.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(
-                                imageVector = Icons.Default.FolderZip,
-                                contentDescription = null,
-                                tint = Color.Gray,
-                                modifier = Modifier.size(44.dp)
+                    if (externalSearchQuery.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        ) {
+                            UnifiedSearchEmptyState(
+                                query = externalSearchQuery,
+                                onClearSearch = onClearExternalSearch
                             )
-                            Text("No ZIP files found", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(
+                                    imageVector = Icons.Default.FolderZip,
+                                    contentDescription = null,
+                                    tint = Color.Gray,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                                Text("No ZIP files found", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            }
                         }
                     }
                 } else {

@@ -63,6 +63,8 @@ fun LinkUpTopBar(
     onProfileClick: () -> Unit,
     unreadNotifications: Int = 0,
     onNotificationsClick: (() -> Unit)? = null,
+    isSearchActive: Boolean = false,
+    showSearchButton: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
@@ -147,62 +149,78 @@ fun LinkUpTopBar(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            // Action 1: Search Pill (Light mode) or Circular Search Button (Dark mode)
-            if (!isDark) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (prefs.frostedGlassEnabled) 0.75f else 1f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable(onClick = onSearchClick)
-                        .testTag("topbar_search_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Search",
-                            tint = primaryAccent,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.action_search),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            } else {
-                IconButton(
-                    onClick = onSearchClick,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("topbar_search_button")
-                ) {
-                    Box(
+            // Action 1: Single Unified Search Entry Point in Top Navigation Bar
+            if (showSearchButton) {
+                if (!isDark) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (isSearchActive) {
+                            primaryAccent.copy(alpha = 0.16f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (prefs.frostedGlassEnabled) 0.75f else 1f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSearchActive) primaryAccent else MaterialTheme.colorScheme.outline
+                        ),
                         modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.dp, primaryAccent.copy(alpha = 0.45f), CircleShape),
-                        contentAlignment = Alignment.Center
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable(onClick = onSearchClick)
+                            .testTag("topbar_search_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Search",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Search",
+                                tint = primaryAccent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.action_search),
+                                fontSize = 11.sp,
+                                fontWeight = if (isSearchActive) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSearchActive) primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    IconButton(
+                        onClick = onSearchClick,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("topbar_search_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSearchActive) primaryAccent.copy(alpha = 0.28f)
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isSearchActive) primaryAccent else primaryAccent.copy(alpha = 0.45f),
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Search",
+                                tint = if (isSearchActive) primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+            }
 
             // Action 2: Theme-accented Premium Pill
             Surface(

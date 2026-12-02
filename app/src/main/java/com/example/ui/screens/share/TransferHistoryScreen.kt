@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -36,7 +35,6 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,6 +55,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.TransferRecordEntity
 import com.example.share.LinkUpShareManager
 import com.example.ui.components.GlassmorphicBadge
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
@@ -74,17 +74,18 @@ enum class HistoryFilter {
 @Composable
 fun TransferHistoryScreen(
     shareManager: LinkUpShareManager,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    externalSearchQuery: String = "",
+    onClearExternalSearch: () -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
 
     val allTransfers by shareManager.allTransfers.collectAsState(initial = emptyList())
     var selectedFilter by remember { mutableStateOf(HistoryFilter.ALL) }
-    var searchQuery by remember { mutableStateOf("") }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
 
-    val filteredTransfers = remember(allTransfers, selectedFilter, searchQuery) {
+    val filteredTransfers = remember(allTransfers, selectedFilter, externalSearchQuery) {
         allTransfers.filter { record ->
             val matchFilter = when (selectedFilter) {
                 HistoryFilter.ALL -> true
@@ -95,9 +96,11 @@ fun TransferHistoryScreen(
                 HistoryFilter.COMPLETED -> record.state == "COMPLETED"
                 HistoryFilter.FAILED -> record.state == "FAILED" || record.state == "CANCELLED" || record.state == "REJECTED"
             }
-            val matchQuery = searchQuery.isBlank() ||
-                record.fileNamesSummary.contains(searchQuery, ignoreCase = true) ||
-                record.peerName.contains(searchQuery, ignoreCase = true)
+            val matchQuery = UnifiedSearchMatcher.matchesAnyField(
+                externalSearchQuery,
+                record.fileNamesSummary,
+                record.peerName
+            )
             matchFilter && matchQuery
         }
     }
@@ -148,21 +151,6 @@ fun TransferHistoryScreen(
             }
         }
 
-        // Search Input Field
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Filter by filename or peer...", fontSize = 12.sp) },
-            leadingIcon = {
-                Icon(Icons.Default.Search, contentDescription = null, tint = primaryAccent, modifier = Modifier.size(18.dp))
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("history_search_input")
-        )
-
         // Filter Pills Row
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
@@ -192,37 +180,44 @@ fun TransferHistoryScreen(
 
         // History Records List
         if (filteredTransfers.isEmpty()) {
-            Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            ) {
-                Column(
-                    modifier = Modifier.padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+            if (externalSearchQuery.isNotBlank()) {
+                UnifiedSearchEmptyState(
+                    query = externalSearchQuery,
+                    onClearSearch = onClearExternalSearch
+                )
+            } else {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.History,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                        modifier = Modifier.size(40.dp)
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "No matching transfer records",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Your completed, cancelled and failed transfers will appear here persistently.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(
+                        modifier = Modifier.padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "No matching transfer records",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Your completed, cancelled and failed transfers will appear here persistently.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         } else {

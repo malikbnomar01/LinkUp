@@ -110,6 +110,9 @@ import com.example.data.model.FileItem
 import com.example.data.model.NoteItem
 import com.example.data.model.StorageDevice
 import com.example.share.util.ShareSoundManager
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkPrimaryBackground
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -158,6 +161,9 @@ fun ExploreScreen(
     musicUiState: com.example.data.music.MusicUiState? = null,
     onMusicPrevious: (() -> Unit)? = null,
     onMusicNext: (() -> Unit)? = null,
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -238,6 +244,63 @@ fun ExploreScreen(
     }
     val tasksState = remember(displayTasks) { mutableStateListOf(*displayTasks.toTypedArray()) }
 
+    val isSearchFiltering = externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL
+    val showProverbCard = !isSearchFiltering || (
+        externalTypeFilter == UnifiedSearchTypeFilter.ALL &&
+            UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, todayProverb.proverb, todayProverb.meaning, "Daily Wisdom")
+        )
+    val matchingShortcuts = if (!isSearchFiltering) currentShortcuts
+    else if (externalTypeFilter == UnifiedSearchTypeFilter.ALL) currentShortcuts.filter {
+        UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, it.title, it.toolId)
+    } else emptyList()
+    val showShortcutsCard = !isSearchFiltering || matchingShortcuts.isNotEmpty() ||
+        (externalTypeFilter == UnifiedSearchTypeFilter.ALL && UnifiedSearchMatcher.matchesQuery("My Shortcuts", externalSearchQuery))
+
+    val activeMusicTrackTitle = musicUiState?.currentTrack?.title ?: musicUiState?.allTracks?.firstOrNull()?.title ?: "Music Player"
+    val activeMusicArtist = musicUiState?.currentTrack?.artist ?: "Music"
+    val showMusicCard = !isSearchFiltering || (
+        (externalTypeFilter == UnifiedSearchTypeFilter.ALL || externalTypeFilter == UnifiedSearchTypeFilter.MUSIC) &&
+            UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, activeMusicTrackTitle, activeMusicArtist, "Music Player")
+        )
+    val showVideoCard = !isSearchFiltering || (
+        (externalTypeFilter == UnifiedSearchTypeFilter.ALL || externalTypeFilter == UnifiedSearchTypeFilter.VIDEOS) &&
+            UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, "Video Player", "Nature Wonders", "Travel Channel")
+        )
+    val showMediaRow = showMusicCard || showVideoCard
+
+    val matchingPictures = if (!isSearchFiltering) accessibleImages
+    else if (externalTypeFilter == UnifiedSearchTypeFilter.ALL || externalTypeFilter == UnifiedSearchTypeFilter.IMAGES) {
+        accessibleImages.filter { UnifiedSearchMatcher.matchesQuery(it.title, externalSearchQuery) }
+    } else emptyList()
+    val showPicturesCard = !isSearchFiltering || matchingPictures.isNotEmpty()
+
+    val matchingTasks = if (!isSearchFiltering) tasksState
+    else if (externalTypeFilter == UnifiedSearchTypeFilter.ALL || externalTypeFilter == UnifiedSearchTypeFilter.DOCUMENTS) {
+        tasksState.filter { UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, it.title, it.dateOrStatus) }
+    } else emptyList()
+    val showTasksCard = !isFreeUser && (!isSearchFiltering || matchingTasks.isNotEmpty())
+
+    val matchingActivities = if (!isSearchFiltering) activities
+    else if (externalTypeFilter == UnifiedSearchTypeFilter.ALL) {
+        activities.filter { UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, it.action, it.fileName) }
+    } else {
+        activities.filter { act ->
+            val ext = act.fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            val matchesFilter = when (externalTypeFilter) {
+                UnifiedSearchTypeFilter.MUSIC -> ext in setOf("mp3", "m4a", "aac", "flac", "wav", "ogg")
+                UnifiedSearchTypeFilter.VIDEOS -> ext in setOf("mp4", "mkv", "avi", "mov", "webm")
+                UnifiedSearchTypeFilter.IMAGES -> ext in setOf("jpg", "jpeg", "png", "gif", "webp")
+                UnifiedSearchTypeFilter.DOCUMENTS -> ext in setOf("pdf", "doc", "docx", "txt", "rtf")
+                UnifiedSearchTypeFilter.FOLDERS -> ext.isEmpty()
+                UnifiedSearchTypeFilter.ALL -> true
+            }
+            matchesFilter && UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, act.action, act.fileName)
+        }
+    }
+    val showActivityCard = !isSearchFiltering || matchingActivities.isNotEmpty()
+
+    val hasAnySearchMatch = showProverbCard || showShortcutsCard || showMediaRow || showPicturesCard || showTasksCard || showActivityCard
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -245,11 +308,21 @@ fun ExploreScreen(
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (isSearchFiltering && !hasAnySearchMatch) {
+            item {
+                UnifiedSearchEmptyState(
+                    query = externalSearchQuery,
+                    onClearSearch = onClearExternalSearch,
+                    testTag = "explore_search_empty_state"
+                )
+            }
+        }
         // =========================================================================
         // 1. DAILY PROVERBS WIDGET (Replaces old advertisement area)
         // Keeps original background gradient, size, shape, and position.
         // =========================================================================
-        item {
+        if (showProverbCard) {
+            item {
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -427,6 +500,7 @@ fun ExploreScreen(
                 }
             }
         }
+        }
 
         // =========================================================================
         // 2. MY SHORTCUTS WIDGET
@@ -434,7 +508,8 @@ fun ExploreScreen(
         // Customizable, saves user configuration, expired premium shortcuts locked.
         // Background click opens Shortcut Management.
         // =========================================================================
-        item {
+        if (showShortcutsCard) {
+            item {
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = cardBg),
@@ -522,7 +597,7 @@ fun ExploreScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(horizontal = 2.dp)
                     ) {
-                        items(currentShortcuts) { shortcut ->
+                        items(matchingShortcuts) { shortcut ->
                             val isLocked = shortcut.isPremium && isSubscriptionExpired
                             val itemCardBg = if (isDark) Color(0xFF0F2038) else Color(0xFFF8FAFC)
                             val itemBorder = if (isDark) Color(0xFF1E3A8A) else Color(0xFFE2E8F0)
@@ -638,18 +713,21 @@ fun ExploreScreen(
                 }
             }
         }
+        }
 
         // =========================================================================
         // 3. MEDIA ROW: Side-by-Side Dual Players
         // Left: Music Player (Track, Artist, Progress, Previous/Play/Next) -> opens Full Music Player
         // Right: Video Player (Video Name, Channel, exactly 4 controls: Prev, Play, Next, Mute) -> opens Full Video Player
         // =========================================================================
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Left: Music Player Card
+        if (showMediaRow) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (showMusicCard) {
+                    // Left: Music Player Card
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = cardBg),
@@ -841,7 +919,9 @@ fun ExploreScreen(
                         }
                     }
                 }
+                }
 
+                if (showVideoCard) {
                 // Right: Video Player Card (Exactly 4 controls: Previous, Play/Pause, Next, Mute/Unmute)
                 Card(
                     shape = RoundedCornerShape(20.dp),
@@ -992,7 +1072,9 @@ fun ExploreScreen(
                         }
                     }
                 }
+                }
             }
+        }
         }
 
         // =========================================================================
@@ -1000,7 +1082,8 @@ fun ExploreScreen(
         // Horizontal swipeable browsing, opens photo viewer dialog, View All opens gallery.
         // Background click opens Image Gallery.
         // =========================================================================
-        item {
+        if (showPicturesCard) {
+            item {
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = cardBg),
@@ -1076,7 +1159,7 @@ fun ExploreScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(horizontal = 2.dp)
                     ) {
-                        items(accessibleImages) { pic ->
+                        items(matchingPictures) { pic ->
                             Box(
                                 modifier = Modifier
                                     .width(105.dp)
@@ -1145,6 +1228,7 @@ fun ExploreScreen(
                 }
             }
         }
+        }
 
         // =========================================================================
         // 5. BLOCK NOTE TASKS (Premium-only widget)
@@ -1153,7 +1237,7 @@ fun ExploreScreen(
         // Available and synchronized with Block Note tool for Active Premium
         // Background click or View All Tasks opens Block Note tool
         // =========================================================================
-        if (!isFreeUser) {
+        if (showTasksCard) {
             item {
                 Card(
                     shape = RoundedCornerShape(20.dp),
@@ -1432,7 +1516,8 @@ fun ExploreScreen(
         // Clicking an event opens details and location.
         // Background click or View All Activity opens complete activity history.
         // =========================================================================
-        item {
+        if (showActivityCard) {
+            item {
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = cardBg),
@@ -1504,7 +1589,7 @@ fun ExploreScreen(
                     Spacer(modifier = Modifier.height(10.dp))
 
                     // Real activity events
-                    val displayActivities = activities.take(3)
+                    val displayActivities = matchingActivities.take(3)
                     displayActivities.forEachIndexed { idx, activity ->
                         val itemIcon = getActivityIcon(activity.iconType)
                         val formattedTime = formatTimestamp(activity.timestampMillis)
@@ -1632,6 +1717,7 @@ fun ExploreScreen(
                     }
                 }
             }
+        }
         }
     }
 

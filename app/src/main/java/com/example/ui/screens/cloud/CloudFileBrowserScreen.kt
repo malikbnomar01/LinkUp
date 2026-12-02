@@ -95,10 +95,11 @@ import com.example.data.cloud.CloudBrowserError
 import com.example.data.cloud.CloudBrowserUiState
 import com.example.data.cloud.CloudFileItem
 import com.example.data.cloud.CloudTransferTask
-import com.example.ui.components.CategorySearchBar
-import com.example.ui.components.EmptySearchResultsState
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.screens.toolpages.ToolPageLayout
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.util.AppFormatting
 import com.example.util.LocalAppPreferences
@@ -125,7 +126,10 @@ fun CloudFileBrowserScreen(
     onDeleteItem: (CloudFileItem) -> Unit,
     onListSubfoldersForPicker: suspend (String, String) -> List<CloudFileItem>,
     onCancelTransfer: (String) -> Unit,
-    onDismissTransfer: (String) -> Unit
+    onDismissTransfer: (String) -> Unit,
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {}
 ) {
     val accentColor = LocalAppPreferences.current.accentColor
     val brandColor = Color(account.provider.brandColorHex)
@@ -207,7 +211,10 @@ fun CloudFileBrowserScreen(
             externalShowCreateFolderDialog = showCreateFolderDialog,
             onExternalDismissCreateFolderDialog = { showCreateFolderDialog = false },
             externalTriggerUpload = { uploadPickerLauncher.launch(arrayOf("*/*")) },
-            externalTriggerCreateFolder = { showCreateFolderDialog = true }
+            externalTriggerCreateFolder = { showCreateFolderDialog = true },
+            externalSearchQuery = externalSearchQuery,
+            externalTypeFilter = externalTypeFilter,
+            onClearExternalSearch = onClearExternalSearch
         )
     }
 }
@@ -239,13 +246,15 @@ fun CloudBrowserBody(
     externalShowCreateFolderDialog: Boolean = false,
     onExternalDismissCreateFolderDialog: () -> Unit = {},
     externalTriggerUpload: (() -> Unit)? = null,
-    externalTriggerCreateFolder: (() -> Unit)? = null
+    externalTriggerCreateFolder: (() -> Unit)? = null,
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val accentColor = LocalAppPreferences.current.accentColor
     val brandColor = Color(account.provider.brandColorHex)
 
-    var searchQuery by remember(account.id, browserState.currentFolderId) { mutableStateOf("") }
     var internalCreateFolderDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<CloudFileItem?>(null) }
     var deleteTarget by remember { mutableStateOf<CloudFileItem?>(null) }
@@ -266,11 +275,11 @@ fun CloudBrowserBody(
         activeTransfers.filter { it.accountId == account.id }
     }
 
-    val filteredCloudItems = remember(browserState.items, searchQuery) {
-        val q = searchQuery.trim()
-        if (q.isEmpty()) browserState.items
+    val isSearchFiltering = externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL
+    val filteredCloudItems = remember(browserState.items, externalSearchQuery, externalTypeFilter) {
+        if (!isSearchFiltering) browserState.items
         else browserState.items.filter { item ->
-            item.name.contains(q, ignoreCase = true)
+            UnifiedSearchMatcher.matchesCloudItem(item, externalSearchQuery, externalTypeFilter)
         }
     }
 
@@ -359,16 +368,6 @@ fun CloudBrowserBody(
                 )
             }
         }
-
-        // Independent Cloud-only search bar
-        CategorySearchBar(
-            query = searchQuery,
-            onQueryChange = { searchQuery = it },
-            placeholder = "Search in ${account.storageName}...",
-            testTagPrefix = "cloud_search",
-            accentColor = accentColor,
-            modifier = Modifier.padding(bottom = 6.dp)
-        )
 
         // Breadcrumb bar
         if (browserState.breadcrumbs.isNotEmpty()) {
@@ -533,13 +532,12 @@ fun CloudBrowserBody(
                 }
             }
 
-            filteredCloudItems.isEmpty() && searchQuery.isNotBlank() -> {
-                EmptySearchResultsState(
-                    query = searchQuery.trim(),
-                    categoryLabel = "cloud files",
-                    accentColor = brandColor,
-                    onClearSearch = { searchQuery = "" },
+            filteredCloudItems.isEmpty() && isSearchFiltering -> {
+                UnifiedSearchEmptyState(
+                    query = externalSearchQuery,
+                    onClearSearch = onClearExternalSearch,
                     testTag = "cloud_search_empty_state",
+                    accentColor = brandColor,
                     modifier = Modifier.fillMaxSize()
                 )
             }

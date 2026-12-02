@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -43,7 +42,6 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,13 +60,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
 import com.example.data.model.StorageDevice
 import com.example.data.music.AllSongsSubTab
 import com.example.data.music.MusicAlbum
@@ -93,10 +91,11 @@ fun MusicAllSongsTab(
     onToggleHideShortClips: (Boolean) -> Unit,
     onToggleHideSmallFiles: (Boolean) -> Unit,
     onToggleExcludeVoice: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    externalSearchQuery: String = "",
+    onClearExternalSearch: () -> Unit = {}
 ) {
     var selectedSubTab by remember { mutableStateOf(AllSongsSubTab.SONGS) }
-    var searchQuery by remember { mutableStateOf("") }
     var sortOption by remember { mutableStateOf(MusicSortOption.TITLE) }
     var sortAscending by remember { mutableStateOf(true) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -110,19 +109,20 @@ fun MusicAllSongsTab(
 
     val displayedTracks = remember(
         state.allTracks,
-        searchQuery,
+        externalSearchQuery,
         sortOption,
         sortAscending,
         onlyFavoritesFilter
     ) {
-        val q = searchQuery.trim().lowercase()
         val queried = state.allTracks.filter { track ->
-            val matchesQuery = q.isBlank() ||
-                track.title.lowercase().contains(q) ||
-                track.artist.lowercase().contains(q) ||
-                track.album.lowercase().contains(q) ||
-                track.folderName.lowercase().contains(q) ||
-                track.fileName.lowercase().contains(q)
+            val matchesQuery = UnifiedSearchMatcher.matchesAnyField(
+                externalSearchQuery,
+                track.title,
+                track.artist,
+                track.album,
+                track.folderName,
+                track.fileName
+            )
             val matchesFav = !onlyFavoritesFilter || track.isFavorite
             matchesQuery && matchesFav
         }
@@ -137,30 +137,26 @@ fun MusicAllSongsTab(
         if (sortAscending) queried.sortedWith(comparator) else queried.sortedWith(comparator.reversed())
     }
 
-    val filteredArtists = remember(state.artists, searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        val base = if (q.isBlank()) state.artists else state.artists.filter {
-            it.name.lowercase().contains(q) || it.tracks.any { t -> t.title.lowercase().contains(q) }
+    val filteredArtists = remember(state.artists, externalSearchQuery, sortAscending) {
+        val base = if (externalSearchQuery.isBlank()) state.artists else state.artists.filter {
+            UnifiedSearchMatcher.matchesQuery(it.name, externalSearchQuery) ||
+                it.tracks.any { t -> UnifiedSearchMatcher.matchesQuery(t.title, externalSearchQuery) }
         }
         if (sortAscending) base else base.reversed()
     }
 
-    val filteredAlbums = remember(state.albums, searchQuery, sortAscending) {
-        val q = searchQuery.trim().lowercase()
-        val base = if (q.isBlank()) state.albums else state.albums.filter {
-            it.name.lowercase().contains(q) ||
-                it.artist.lowercase().contains(q) ||
-                it.tracks.any { t -> t.title.lowercase().contains(q) }
+    val filteredAlbums = remember(state.albums, externalSearchQuery, sortAscending) {
+        val base = if (externalSearchQuery.isBlank()) state.albums else state.albums.filter {
+            UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, it.name, it.artist) ||
+                it.tracks.any { t -> UnifiedSearchMatcher.matchesQuery(t.title, externalSearchQuery) }
         }
         if (sortAscending) base else base.reversed()
     }
 
-    val filteredFolders = remember(state.folders, searchQuery, sortAscending) {
-        val q = searchQuery.trim().lowercase()
-        val base = if (q.isBlank()) state.folders else state.folders.filter {
-            it.name.lowercase().contains(q) ||
-                it.path.lowercase().contains(q) ||
-                it.tracks.any { t -> t.title.lowercase().contains(q) }
+    val filteredFolders = remember(state.folders, externalSearchQuery, sortAscending) {
+        val base = if (externalSearchQuery.isBlank()) state.folders else state.folders.filter {
+            UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, it.name, it.path) ||
+                it.tracks.any { t -> UnifiedSearchMatcher.matchesQuery(t.title, externalSearchQuery) }
         }
         if (sortAscending) base else base.reversed()
     }
@@ -169,6 +165,8 @@ fun MusicAllSongsTab(
     if (activeDetail != null) {
         AllSongsDetailView(
             detail = activeDetail,
+            externalSearchQuery = externalSearchQuery,
+            onClearExternalSearch = onClearExternalSearch,
             currentTrackPath = state.currentTrack?.path,
             isPlaying = state.isPlaying,
             onBack = { drillDown = null },
@@ -214,7 +212,7 @@ fun MusicAllSongsTab(
             }
         }
 
-        // Search + Sort + Filter Controls
+        // Sort + Filter Controls
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -222,66 +220,18 @@ fun MusicAllSongsTab(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MusicPalette.SurfaceDark)
-                    .border(1.dp, MusicPalette.BorderSubtle, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Default.Search,
-                    contentDescription = "Search Music",
-                    tint = MusicPalette.TextSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    if (searchQuery.isEmpty()) {
-                        Text(
-                            text = "Search music...",
-                            color = MusicPalette.TextMuted,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = MusicPalette.TextPrimary,
-                            fontSize = 14.sp
-                        ),
-                        cursorBrush = SolidColor(MusicPalette.RedAccent),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("music_search_input")
-                    )
-                }
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(
-                        onClick = { searchQuery = "" },
-                        modifier = Modifier
-                            .size(32.dp)
-                            .testTag("music_search_clear")
-                    ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Clear Search",
-                            tint = MusicPalette.TextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
+            Text(
+                text = when (selectedSubTab) {
+                    AllSongsSubTab.SONGS -> "${displayedTracks.size} songs"
+                    AllSongsSubTab.ARTISTS -> "${filteredArtists.size} artists"
+                    AllSongsSubTab.ALBUMS -> "${filteredAlbums.size} albums"
+                    AllSongsSubTab.FOLDERS -> "${filteredFolders.size} folders"
+                },
+                color = MusicPalette.TextSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
 
             Box {
                 IconButton(
@@ -415,15 +365,20 @@ fun MusicAllSongsTab(
             when (subTab) {
                 AllSongsSubTab.SONGS -> {
                     if (displayedTracks.isEmpty()) {
-                        MusicEmptyState(
-                            icon = Icons.Default.MusicNote,
-                            title = if (searchQuery.isBlank()) "No Songs" else "No Matches",
-                            subtitle = if (searchQuery.isBlank()) {
-                                "Device audio tracks will appear here."
-                            } else {
-                                "Try a different query or filter."
+                        if (externalSearchQuery.isNotBlank()) {
+                            Box(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                                UnifiedSearchEmptyState(
+                                    query = externalSearchQuery,
+                                    onClearSearch = onClearExternalSearch
+                                )
                             }
-                        )
+                        } else {
+                            MusicEmptyState(
+                                icon = Icons.Default.MusicNote,
+                                title = "No Songs",
+                                subtitle = "Device audio tracks will appear here."
+                            )
+                        }
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
@@ -488,11 +443,20 @@ fun MusicAllSongsTab(
 
                 AllSongsSubTab.ARTISTS -> {
                     if (filteredArtists.isEmpty()) {
-                        MusicEmptyState(
-                            icon = Icons.Default.Person,
-                            title = "No Artists",
-                            subtitle = "Indexed tracks will group by artist here."
-                        )
+                        if (externalSearchQuery.isNotBlank()) {
+                            Box(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                                UnifiedSearchEmptyState(
+                                    query = externalSearchQuery,
+                                    onClearSearch = onClearExternalSearch
+                                )
+                            }
+                        } else {
+                            MusicEmptyState(
+                                icon = Icons.Default.Person,
+                                title = "No Artists",
+                                subtitle = "Indexed tracks will group by artist here."
+                            )
+                        }
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
@@ -546,11 +510,20 @@ fun MusicAllSongsTab(
 
                 AllSongsSubTab.ALBUMS -> {
                     if (filteredAlbums.isEmpty()) {
-                        MusicEmptyState(
-                            icon = Icons.Default.Album,
-                            title = "No Albums",
-                            subtitle = "Albums from audio tags appear here."
-                        )
+                        if (externalSearchQuery.isNotBlank()) {
+                            Box(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                                UnifiedSearchEmptyState(
+                                    query = externalSearchQuery,
+                                    onClearSearch = onClearExternalSearch
+                                )
+                            }
+                        } else {
+                            MusicEmptyState(
+                                icon = Icons.Default.Album,
+                                title = "No Albums",
+                                subtitle = "Albums from audio tags appear here."
+                            )
+                        }
                     } else {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(2),
@@ -616,11 +589,20 @@ fun MusicAllSongsTab(
 
                 AllSongsSubTab.FOLDERS -> {
                     if (filteredFolders.isEmpty()) {
-                        MusicEmptyState(
-                            icon = Icons.Default.Folder,
-                            title = "No Folders",
-                            subtitle = "Folders with audio tracks appear here."
-                        )
+                        if (externalSearchQuery.isNotBlank()) {
+                            Box(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                                UnifiedSearchEmptyState(
+                                    query = externalSearchQuery,
+                                    onClearSearch = onClearExternalSearch
+                                )
+                            }
+                        } else {
+                            MusicEmptyState(
+                                icon = Icons.Default.Folder,
+                                title = "No Folders",
+                                subtitle = "Folders with audio tracks appear here."
+                            )
+                        }
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
@@ -689,6 +671,8 @@ fun MusicAllSongsTab(
 @Composable
 private fun AllSongsDetailView(
     detail: AllSongsDrillDown,
+    externalSearchQuery: String = "",
+    onClearExternalSearch: () -> Unit = {},
     currentTrackPath: String?,
     isPlaying: Boolean,
     onBack: () -> Unit,
@@ -696,7 +680,7 @@ private fun AllSongsDetailView(
     onPlayAll: (List<MusicTrack>, Boolean) -> Unit,
     onMoreTrackClick: (MusicTrack) -> Unit
 ) {
-    val (title, subtitle, artwork, tracks) = when (detail) {
+    val (title, subtitle, artwork, rawTracks) = when (detail) {
         is AllSongsDrillDown.Artist -> Quadruple(
             detail.artist.name,
             "Artist • ${detail.artist.trackCount} songs",
@@ -715,6 +699,18 @@ private fun AllSongsDetailView(
             null,
             detail.folder.tracks
         )
+    }
+    val tracks = remember(rawTracks, externalSearchQuery) {
+        if (externalSearchQuery.isBlank()) rawTracks
+        else rawTracks.filter {
+            UnifiedSearchMatcher.matchesAnyField(
+                externalSearchQuery,
+                it.title,
+                it.artist,
+                it.album,
+                it.fileName
+            )
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -743,6 +739,7 @@ private fun AllSongsDetailView(
         ) {
             Button(
                 onClick = { onPlayAll(tracks, false) },
+                enabled = tracks.isNotEmpty(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MusicPalette.RedAccent,
@@ -759,6 +756,7 @@ private fun AllSongsDetailView(
             }
             OutlinedButton(
                 onClick = { onPlayAll(tracks, true) },
+                enabled = tracks.isNotEmpty(),
                 border = androidx.compose.foundation.BorderStroke(1.dp, MusicPalette.BorderSubtle),
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = MusicPalette.SurfaceDark,
@@ -776,19 +774,28 @@ private fun AllSongsDetailView(
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            items(tracks, key = { it.path }) { track ->
-                MusicTrackRow(
-                    track = track,
-                    isCurrentTrack = track.path == currentTrackPath,
-                    isPlaying = isPlaying && track.path == currentTrackPath,
-                    onClick = { onPlayTrack(track, tracks) },
-                    onMoreClick = { onMoreTrackClick(track) }
+        if (tracks.isEmpty() && externalSearchQuery.isNotBlank()) {
+            Box(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                UnifiedSearchEmptyState(
+                    query = externalSearchQuery,
+                    onClearSearch = onClearExternalSearch
                 )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(tracks, key = { it.path }) { track ->
+                    MusicTrackRow(
+                        track = track,
+                        isCurrentTrack = track.path == currentTrackPath,
+                        isPlaying = isPlaying && track.path == currentTrackPath,
+                        onClick = { onPlayTrack(track, tracks) },
+                        onMoreClick = { onMoreTrackClick(track) }
+                    )
+                }
             }
         }
     }

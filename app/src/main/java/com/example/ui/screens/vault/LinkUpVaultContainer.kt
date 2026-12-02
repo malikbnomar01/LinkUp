@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.local.SecureVaultRepository
 import com.example.data.local.VaultManager
 import com.example.data.model.FileItem
+import com.example.ui.search.UnifiedSearchTypeFilter
 
 /**
  * LinkUpVaultContainer
@@ -42,7 +43,11 @@ fun LinkUpVaultContainer(
     vaultRepository: SecureVaultRepository,
     onBackToTools: () -> Unit,
     onOpenPremiumPaywall: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {},
+    onModeChanged: (VaultScreenMode) -> Unit = {}
 ) {
     var isAuthenticated by remember { mutableStateOf(false) }
 
@@ -55,6 +60,10 @@ fun LinkUpVaultContainer(
                 else -> VaultScreenMode.ENTRY // Free users start at Entry with upgrade lock
             }
         )
+    }
+
+    LaunchedEffect(currentMode) {
+        onModeChanged(currentMode)
     }
 
     // Auto-Lock monitoring with Lifecycle
@@ -180,7 +189,10 @@ fun LinkUpVaultContainer(
                             currentMode = VaultScreenMode.AUTH
                             onShowMessage("Vault locked")
                         },
-                        onShowMessage = onShowMessage
+                        onShowMessage = onShowMessage,
+                        externalSearchQuery = externalSearchQuery,
+                        externalTypeFilter = externalTypeFilter,
+                        onClearExternalSearch = onClearExternalSearch
                     )
                 }
 
@@ -192,7 +204,10 @@ fun LinkUpVaultContainer(
                         onBack = {
                             currentMode = VaultScreenMode.HOME
                         },
-                        onShowMessage = onShowMessage
+                        onShowMessage = onShowMessage,
+                        externalSearchQuery = externalSearchQuery,
+                        externalTypeFilter = externalTypeFilter,
+                        onClearExternalSearch = onClearExternalSearch
                     )
                 }
 

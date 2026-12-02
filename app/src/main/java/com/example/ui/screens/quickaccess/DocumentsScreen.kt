@@ -83,10 +83,10 @@ import com.example.data.local.StorageScannerEngine
 import com.example.data.model.DocumentClassifier
 import com.example.data.model.DocumentFilter
 import com.example.data.model.FileItem
-import com.example.ui.components.CategorySearchBar
-import com.example.ui.components.EmptySearchResultsState
 import com.example.ui.components.getFileIcon
 import com.example.ui.screens.toolpages.ToolPageLayout
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.util.AppFormatting
 import com.example.util.LocalAppPreferences
@@ -121,13 +121,14 @@ fun DocumentsScreen(
     onBack: () -> Unit,
     favoritePaths: Set<String> = emptySet(),
     onToggleFavorite: (FileItem) -> Unit = {},
+    externalSearchQuery: String = "",
+    onClearExternalSearch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val appPrefs = LocalAppPreferences.current
     val primaryAccent = appPrefs.accentColor
 
-    var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(DocumentFilter.ALL) }
     var docForRename by remember { mutableStateOf<FileItem?>(null) }
     var folderPickerRequest by remember { mutableStateOf<FolderPickerRequest?>(null) }
@@ -143,19 +144,15 @@ fun DocumentsScreen(
             .toList()
     }
 
-    val filteredDocuments = remember(documents, selectedFilter, searchQuery) {
-        val q = searchQuery.trim().lowercase()
+    val filteredDocuments = remember(documents, selectedFilter, externalSearchQuery) {
         documents.filter { doc ->
             DocumentClassifier.matchesFilter(doc, selectedFilter) &&
-                (q.isBlank() ||
-                    doc.name.lowercase().contains(q) ||
-                    doc.extension.lowercase().contains(q) ||
-                    doc.path.lowercase().contains(q))
+                UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, doc.name, doc.extension, doc.path)
         }
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(selectedFilter, searchQuery) {
+    LaunchedEffect(selectedFilter, externalSearchQuery) {
         listState.scrollToItem(0)
     }
 
@@ -171,15 +168,6 @@ fun DocumentsScreen(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // 0. Independent Documents-only search bar
-            CategorySearchBar(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                placeholder = "Search documents...",
-                testTagPrefix = "documents_search",
-                accentColor = primaryAccent
-            )
-
             // 1. Filter bar at the top
             LazyRow(
                 modifier = Modifier
@@ -310,13 +298,12 @@ fun DocumentsScreen(
                     }
                 }
 
-                filteredDocuments.isEmpty() && searchQuery.isNotBlank() -> {
-                    EmptySearchResultsState(
-                        query = searchQuery,
-                        categoryLabel = "documents",
-                        accentColor = primaryAccent,
-                        onClearSearch = { searchQuery = "" },
+                filteredDocuments.isEmpty() && externalSearchQuery.isNotBlank() -> {
+                    UnifiedSearchEmptyState(
+                        query = externalSearchQuery,
+                        onClearSearch = onClearExternalSearch,
                         testTag = "documents_search_empty_state",
+                        accentColor = primaryAccent,
                         modifier = Modifier.fillMaxSize().padding(bottom = 80.dp)
                     )
                 }

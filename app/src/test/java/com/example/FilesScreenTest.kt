@@ -1,5 +1,10 @@
 package com.example
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -7,6 +12,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import com.example.ui.search.UnifiedSearchBarStrip
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.data.cloud.CloudAccount
 import com.example.data.cloud.CloudBreadcrumb
 import com.example.data.cloud.CloudBrowserUiState
@@ -199,46 +207,67 @@ class FilesScreenTest {
 
         composeRule.setContent {
             LinkUpTheme {
-                FilesScreen(
-                    currentSource = StorageSource.GOOGLE_DRIVE,
-                    availableSources = listOf(StorageSource.LOCAL),
-                    currentPath = "/storage/emulated/0",
-                    files = emptyList(),
-                    viewMode = ViewMode.LIST,
-                    sortBy = FileSortBy.NAME,
-                    sortAscending = true,
-                    selectedCategory = FileCategory.ALL,
-                    selectedFiles = emptySet(),
-                    isMultiSelectMode = false,
-                    hasClipboard = false,
-                    onSourceChange = {},
-                    onNavigateTo = {},
-                    onNavigateUp = {},
-                    onToggleViewMode = {},
-                    onSortChange = {},
-                    onCategoryChange = {},
-                    onFileClick = {},
-                    onFileLongClick = {},
-                    onFileFavoriteToggle = {},
-                    onFileMoreClick = {},
-                    onSelectAll = {},
-                    onClearSelection = {},
-                    onDeleteSelected = {},
-                    onCopySelected = {},
-                    onCutSelected = {},
-                    onPasteClipboard = {},
-                    onCompressSelected = {},
-                    onCreateFolder = {},
-                    onCreateTextFile = { _, _ -> },
-                    cloudAccounts = listOf(driveAccount),
-                    cloudBrowserState = browserState
-                )
+                var query by remember { mutableStateOf("") }
+                var filter by remember { mutableStateOf(UnifiedSearchTypeFilter.ALL) }
+                Column {
+                    UnifiedSearchBarStrip(
+                        query = query,
+                        onQueryChange = { query = it },
+                        onClearQuery = { query = "" },
+                        onClose = { query = "" },
+                        placeholder = "Search cloud files",
+                        showTypeFilters = true,
+                        selectedFilter = filter,
+                        onSelectFilter = { filter = it },
+                        requestFocusOnMount = false
+                    )
+                    FilesScreen(
+                        currentSource = StorageSource.GOOGLE_DRIVE,
+                        availableSources = listOf(StorageSource.LOCAL),
+                        currentPath = "/storage/emulated/0",
+                        files = emptyList(),
+                        viewMode = ViewMode.LIST,
+                        sortBy = FileSortBy.NAME,
+                        sortAscending = true,
+                        selectedCategory = FileCategory.ALL,
+                        selectedFiles = emptySet(),
+                        isMultiSelectMode = false,
+                        hasClipboard = false,
+                        onSourceChange = {},
+                        onNavigateTo = {},
+                        onNavigateUp = {},
+                        onToggleViewMode = {},
+                        onSortChange = {},
+                        onCategoryChange = {},
+                        onFileClick = {},
+                        onFileLongClick = {},
+                        onFileFavoriteToggle = {},
+                        onFileMoreClick = {},
+                        onSelectAll = {},
+                        onClearSelection = {},
+                        onDeleteSelected = {},
+                        onCopySelected = {},
+                        onCutSelected = {},
+                        onPasteClipboard = {},
+                        onCompressSelected = {},
+                        onCreateFolder = {},
+                        onCreateTextFile = { _, _ -> },
+                        cloudAccounts = listOf(driveAccount),
+                        cloudBrowserState = browserState,
+                        externalSearchQuery = query,
+                        externalTypeFilter = filter,
+                        onClearExternalSearch = { query = "" }
+                    )
+                }
             }
         }
 
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("cloud_search_input").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithTag("cloud_search_input").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithText("DriveReport.pdf").assertIsDisplayed()
+        composeRule.onNodeWithTag("unified_search_input").performTextInput("DriveReport")
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("DriveReport.pdf").assertIsDisplayed()
     }
 }

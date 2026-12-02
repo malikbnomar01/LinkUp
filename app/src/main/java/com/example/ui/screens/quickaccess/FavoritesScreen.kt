@@ -92,7 +92,6 @@ import com.example.data.model.FavoriteFilter
 import com.example.data.model.FavoriteItem
 import com.example.data.model.FavoriteSortBy
 import com.example.data.model.FileCategory
-import com.example.ui.components.CategorySearchBar
 import com.example.ui.components.EmptySearchResultsState
 import com.example.ui.components.FileDestinationMode
 import com.example.ui.components.FileDestinationPickerDialog
@@ -100,6 +99,8 @@ import com.example.ui.components.FileMoveToTrashConfirmDialog
 import com.example.ui.components.FileRenameDialog
 import com.example.ui.components.getFileIcon
 import com.example.ui.screens.toolpages.ToolPageLayout
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.util.LocalAppPreferences
 import kotlinx.coroutines.Dispatchers
@@ -121,13 +122,16 @@ fun FavoritesScreen(
     onDeleteItem: (FavoriteItem) -> Unit = {},
     getQuickFolders: () -> List<File> = { emptyList() },
     listSubdirectories: suspend (String) -> List<File> = { emptyList() },
-    onCreateFolder: suspend (String, String) -> File? = { _, _ -> null }
+    onCreateFolder: suspend (String, String) -> File? = { _, _ -> null },
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val appPrefs = LocalAppPreferences.current
     val primaryAccent = appPrefs.accentColor
 
-    var searchQuery by remember { mutableStateOf("") }
+    val isSearchFiltering = externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL
     var selectedFilter by remember { mutableStateOf(FavoriteFilter.ALL) }
     var sortBy by remember { mutableStateOf(FavoriteSortBy.NAME) }
     var sortAscending by remember { mutableStateOf(true) }
@@ -154,11 +158,10 @@ fun FavoritesScreen(
         selectedKeys = emptySet()
     }
 
-    val filteredSortedItems = remember(favoriteItems, selectedFilter, searchQuery, sortBy, sortAscending) {
-        val trimmedQuery = searchQuery.trim()
+    val filteredSortedItems = remember(favoriteItems, selectedFilter, externalSearchQuery, externalTypeFilter, sortBy, sortAscending) {
         val filtered = favoriteItems.filter { item ->
             item.matchesFilter(selectedFilter) &&
-                (trimmedQuery.isEmpty() || item.name.contains(trimmedQuery, ignoreCase = true))
+                UnifiedSearchMatcher.matchesFavoriteItem(item, externalSearchQuery, externalTypeFilter)
         }
         val comparator = Comparator<FavoriteItem> { a, b ->
             val cmp = when (sortBy) {
@@ -182,7 +185,7 @@ fun FavoritesScreen(
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(selectedFilter, searchQuery, sortBy, sortAscending) {
+    LaunchedEffect(selectedFilter, externalSearchQuery, externalTypeFilter, sortBy, sortAscending) {
         listState.scrollToItem(0)
     }
 
@@ -291,17 +294,7 @@ fun FavoritesScreen(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (!isSelectionMode) {
-                CategorySearchBar(
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
-                    placeholder = "Search favorites...",
-                    testTagPrefix = "favorites_search",
-                    accentColor = primaryAccent
-                )
-            }
-
-            // Filter bar directly below the search bar
+            // Filter bar directly below the title
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -398,12 +391,12 @@ fun FavoritesScreen(
                     }
                 }
 
-                filteredSortedItems.isEmpty() && searchQuery.isNotBlank() -> {
+                filteredSortedItems.isEmpty() && isSearchFiltering -> {
                     EmptySearchResultsState(
-                        query = searchQuery.trim(),
+                        query = externalSearchQuery.trim(),
                         categoryLabel = "favorites",
                         accentColor = primaryAccent,
-                        onClearSearch = { searchQuery = "" },
+                        onClearSearch = onClearExternalSearch,
                         testTag = "favorites_search_empty_state",
                         modifier = Modifier
                             .fillMaxSize()

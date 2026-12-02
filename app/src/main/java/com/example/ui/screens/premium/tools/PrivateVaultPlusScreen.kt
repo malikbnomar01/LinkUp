@@ -68,6 +68,8 @@ import com.example.data.processing.ToolResult
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.components.ToolOutputBanner
 import com.example.ui.screens.toolpages.ToolPageLayout
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
@@ -89,7 +91,10 @@ fun PrivateVaultPlusScreen(
         ToolResult.Error("Encrypted backup handler not configured.")
     },
     onBack: () -> Unit,
-    onShowMessage: (String) -> Unit = {}
+    onShowMessage: (String) -> Unit = {},
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
@@ -104,7 +109,6 @@ fun PrivateVaultPlusScreen(
     var selectedCategory by remember { mutableStateOf("All") }
     var showAddNoteDialog by remember { mutableStateOf(false) }
     var showImportFileDialog by remember { mutableStateOf(false) }
-    var fileImportQuery by remember { mutableStateOf("") }
     var noteTitle by remember { mutableStateOf("") }
     var noteBody by remember { mutableStateOf("") }
     var noteCategory by remember { mutableStateOf("Confidential") }
@@ -120,8 +124,8 @@ fun PrivateVaultPlusScreen(
     var backupFile by remember { mutableStateOf<File?>(null) }
 
     val categories = listOf("All", "Confidential", "Files", "Notes")
-    val filteredItems = remember(securedItems, selectedCategory) {
-        when (selectedCategory) {
+    val filteredItems = remember(securedItems, selectedCategory, externalSearchQuery, externalTypeFilter) {
+        val catFiltered = when (selectedCategory) {
             "All" -> securedItems
             "Confidential" -> securedItems.filter {
                 it.category.contains("CONFIDENTIAL", ignoreCase = true) ||
@@ -132,6 +136,7 @@ fun PrivateVaultPlusScreen(
             "Notes" -> securedItems.filter { it.itemType == "NOTE" }
             else -> securedItems
         }
+        catFiltered.filter { UnifiedSearchMatcher.matchesVaultItem(it, externalSearchQuery, externalTypeFilter) }
     }
 
     ToolPageLayout(
@@ -477,23 +482,15 @@ fun PrivateVaultPlusScreen(
     }
 
     if (showImportFileDialog) {
-        val candidates = remember(allFiles, fileImportQuery) {
-            val q = fileImportQuery.trim().lowercase()
-            allFiles.filter { !it.isDirectory && (q.isEmpty() || it.name.lowercase().contains(q)) }.take(40)
+        val candidates = remember(allFiles) {
+            allFiles.filter { !it.isDirectory }.take(40)
         }
         AlertDialog(
             onDismissRequest = { showImportFileDialog = false },
             title = { Text("Encrypt File into Vault", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = fileImportQuery,
-                        onValueChange = { fileImportQuery = it },
-                        placeholder = { Text("Search indexed files...") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    LazyColumn(modifier = Modifier.heightIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LazyColumn(modifier = Modifier.heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(candidates, key = { it.path }) { f ->
                             Row(
                                 modifier = Modifier

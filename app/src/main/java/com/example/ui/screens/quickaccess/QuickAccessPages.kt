@@ -152,11 +152,16 @@ fun QuickAccessDownloadsPage(
     onCreateSampleDownload: (String) -> Unit,
     onOpenFile: (FileItem) -> Unit,
     onBrowseFiles: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    externalSearchQuery: String = "",
+    externalTypeFilter: com.example.ui.search.UnifiedSearchTypeFilter = com.example.ui.search.UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
     val context = LocalContext.current
+    val isSearchFiltering = externalSearchQuery.isNotBlank() ||
+        externalTypeFilter != com.example.ui.search.UnifiedSearchTypeFilter.ALL
 
     val downloadFiles = remember(allFiles) {
         allFiles.filter { !it.isDirectory }
@@ -164,8 +169,8 @@ fun QuickAccessDownloadsPage(
 
     var selectedFilter by remember { mutableStateOf("All") }
 
-    val filteredDownloads = remember(downloadFiles, selectedFilter) {
-        when (selectedFilter) {
+    val filteredDownloads = remember(downloadFiles, selectedFilter, externalSearchQuery, externalTypeFilter) {
+        val byCategory = when (selectedFilter) {
             "Documents" -> downloadFiles.filter {
                 it.category == FileCategory.DOCUMENTS ||
                     it.category == FileCategory.PDF ||
@@ -184,6 +189,13 @@ fun QuickAccessDownloadsPage(
                 it.category == FileCategory.APK || it.extension.equals("apk", ignoreCase = true)
             }
             else -> downloadFiles
+        }
+        byCategory.filter {
+            com.example.ui.search.UnifiedSearchMatcher.matchesFileItem(
+                it,
+                externalSearchQuery,
+                externalTypeFilter
+            )
         }
     }
 
@@ -297,7 +309,15 @@ fun QuickAccessDownloadsPage(
                 )
             }
 
-            if (filteredDownloads.isEmpty()) {
+            if (filteredDownloads.isEmpty() && isSearchFiltering) {
+                item {
+                    com.example.ui.search.UnifiedSearchEmptyState(
+                        query = externalSearchQuery,
+                        onClearSearch = onClearExternalSearch,
+                        testTag = "downloads_search_empty_state"
+                    )
+                }
+            } else if (filteredDownloads.isEmpty()) {
                 item {
                     Card(
                         shape = RoundedCornerShape(12.dp),

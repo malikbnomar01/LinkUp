@@ -65,11 +65,18 @@ enum class DocumentReaderSortBy(val label: String) {
     SIZE("Size")
 }
 
+enum class DocumentPageViewMode(val label: String) {
+    NORMAL("Normal"),
+    HORIZONTAL("Horizontal"),
+    DOUBLE("Double")
+}
+
 data class DocumentReadingProgress(
     val pageIndex: Int = 0,
     val scrollOffsetPx: Int = 0,
     val zoomScale: Float = 1f,
     val fitToWidth: Boolean = true,
+    val pageViewMode: DocumentPageViewMode = DocumentPageViewMode.NORMAL,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
@@ -88,11 +95,15 @@ class DocumentReadingProgressStore(context: Context) {
         val raw = prefs.getString(canonicalKey(path), null) ?: return null
         return try {
             val json = JSONObject(raw)
+            val modeName = json.optString("pageViewMode", DocumentPageViewMode.NORMAL.name)
+            val mode = DocumentPageViewMode.entries.firstOrNull { it.name == modeName }
+                ?: DocumentPageViewMode.NORMAL
             DocumentReadingProgress(
                 pageIndex = json.optInt("pageIndex", 0).coerceAtLeast(0),
                 scrollOffsetPx = json.optInt("scrollOffsetPx", 0).coerceAtLeast(0),
-                zoomScale = json.optDouble("zoomScale", 1.0).toFloat().coerceIn(0.6f, 2.5f),
+                zoomScale = json.optDouble("zoomScale", 1.0).toFloat().coerceIn(0.75f, 3.0f),
                 fitToWidth = json.optBoolean("fitToWidth", true),
+                pageViewMode = mode,
                 updatedAtMs = json.optLong("updatedAtMs", 0L)
             )
         } catch (_: Exception) {
@@ -106,6 +117,7 @@ class DocumentReadingProgressStore(context: Context) {
             put("scrollOffsetPx", progress.scrollOffsetPx.coerceAtLeast(0))
             put("zoomScale", progress.zoomScale.toDouble())
             put("fitToWidth", progress.fitToWidth)
+            put("pageViewMode", progress.pageViewMode.name)
             put("updatedAtMs", progress.updatedAtMs)
         }.toString()
         prefs.edit().putString(canonicalKey(path), payload).commit()
@@ -244,7 +256,7 @@ class DocumentContentEngine(
         if (!file.exists() || !file.isFile || !file.canRead()) {
             return@withContext ToolResult.Error("PDF file is missing or unreadable.")
         }
-        val bucketWidth = ((targetWidthPx.coerceIn(320, 2200) + 63) / 64) * 64
+        val bucketWidth = ((targetWidthPx.coerceIn(320, 2800) + 63) / 64) * 64
         val canonical = StorageScannerEngine.safeCanonicalPath(file)
         val cacheKey = "$canonical|${file.lastModified()}|$pageIndexZeroBased|$bucketWidth"
         synchronized(pageBitmapCache) {
@@ -272,6 +284,36 @@ class DocumentContentEngine(
         rendered
     }
 
+    suspend fun renderPdfPageThumbnail(
+        file: File,
+        pageIndexZeroBased: Int,
+        targetWidthPx: Int = 260
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        if (!file.exists() || !file.isFile || !file.canRead() || file.length() == 0L) {
+            return@withContext null
+        }
+        val bucketWidth = targetWidthPx.coerceIn(96, 360)
+        val canonical = StorageScannerEngine.safeCanonicalPath(file)
+        val cacheKey = "thumb|$canonical|${file.lastModified()}|$pageIndexZeroBased|$bucketWidth"
+        synchronized(thumbnailCache) {
+            thumbnailCache.get(cacheKey)?.takeIf { !it.isRecycled }?.let { return@withContext it }
+        }
+        val bmp = pdfMutex.withLock {
+            synchronized(thumbnailCache) {
+                thumbnailCache.get(cacheKey)?.takeIf { !it.isRecycled }?.let { return@withLock it }
+            }
+            val res = renderWithActivePdfRenderer(file, canonical, pageIndexZeroBased, bucketWidth)
+                ?: renderWithPdfBoxFallback(file, pageIndexZeroBased, bucketWidth)
+            (res as? ToolResult.Success)?.data
+        }
+        if (bmp != null && !bmp.isRecycled) {
+            synchronized(thumbnailCache) {
+                thumbnailCache.put(cacheKey, bmp)
+            }
+        }
+        bmp
+    }
+
     suspend fun renderPdfThumbnail(item: FileItem, targetWidthPx: Int = 128): Bitmap? =
         withContext(Dispatchers.IO) {
             val ext = item.extension.ifBlank { item.name.substringAfterLast('.', "") }.lowercase(Locale.ROOT)
@@ -279,25 +321,7 @@ class DocumentContentEngine(
                 return@withContext null
             }
             val file = File(item.path)
-            if (!file.exists() || !file.isFile || !file.canRead() || file.length() == 0L) {
-                return@withContext null
-            }
-            val canonical = StorageScannerEngine.safeCanonicalPath(file)
-            val cacheKey = "thumb|$canonical|${file.lastModified()}|$targetWidthPx"
-            synchronized(thumbnailCache) {
-                thumbnailCache.get(cacheKey)?.takeIf { !it.isRecycled }?.let { return@withContext it }
-            }
-            val bmp = pdfMutex.withLock {
-                val res = renderWithActivePdfRenderer(file, canonical, 0, targetWidthPx.coerceIn(72, 200))
-                    ?: renderWithPdfBoxFallback(file, 0, targetWidthPx.coerceIn(72, 200))
-                (res as? ToolResult.Success)?.data
-            }
-            if (bmp != null && !bmp.isRecycled) {
-                synchronized(thumbnailCache) {
-                    thumbnailCache.put(cacheKey, bmp)
-                }
-            }
-            bmp
+            renderPdfPageThumbnail(file, 0, targetWidthPx.coerceIn(72, 200))
         }
 
     suspend fun closeActivePdf() {
@@ -353,7 +377,7 @@ class DocumentContentEngine(
             val safeIdx = pageIndexZeroBased.coerceIn(0, renderer.pageCount - 1)
             renderer.openPage(safeIdx).use { page ->
                 val aspect = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
-                val w = targetWidthPx.coerceIn(72, 2200)
+                val w = targetWidthPx.coerceIn(72, 2800)
                 val h = (w * aspect).roundToInt().coerceAtLeast(72)
                 val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 bmp.eraseColor(Color.WHITE)
@@ -381,7 +405,7 @@ class DocumentContentEngine(
                 val page = doc.getPage(safeIdx)
                 val mediaBox = page?.mediaBox
                 val widthPts = mediaBox?.width?.takeIf { it > 0f } ?: 595f
-                val dpi = ((targetWidthPx.toFloat() / widthPts) * 72f).coerceIn(36f, 220f)
+                val dpi = ((targetWidthPx.toFloat() / widthPts) * 72f).coerceIn(36f, 280f)
                 val renderer = PDFRenderer(doc)
                 val bmp = renderer.renderImageWithDPI(safeIdx, dpi)
                 ToolResult.Success(bmp, "Rendered page ${safeIdx + 1}")
@@ -1057,8 +1081,8 @@ class DocumentContentEngine(
     }
 
     companion object {
-        private const val MAX_PAGE_CACHE_KB = 16 * 1024
-        private const val MAX_THUMB_CACHE_KB = 4 * 1024
+        private const val MAX_PAGE_CACHE_KB = 32 * 1024
+        private const val MAX_THUMB_CACHE_KB = 12 * 1024
         private const val MAX_XML_ENTRY_BYTES = 4 * 1024 * 1024
         private const val MAX_TEXT_BYTES = 2 * 1024 * 1024
         private const val MAX_DISPLAY_CHARS = 450_000

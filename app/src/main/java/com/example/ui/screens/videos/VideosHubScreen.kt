@@ -94,14 +94,14 @@ import com.example.data.video.VideoPlaybackState
 import com.example.data.video.VideoUiState
 import com.example.data.video.VideosSortBy
 import com.example.data.video.formatVideoDuration
-import com.example.ui.components.CategorySearchBar
-import com.example.ui.components.EmptySearchResultsState
 import com.example.ui.components.FileDestinationMode
 import com.example.ui.components.FileDestinationPickerDialog
 import com.example.ui.components.FileMoveToTrashConfirmDialog
 import com.example.ui.components.FileRenameDialog
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.screens.toolpages.ToolPageLayout
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.util.LocalAppPreferences
 import java.io.File
@@ -141,12 +141,13 @@ fun VideosHubScreen(
     onDeleteVideo: (VideoItem) -> Unit = {},
     getQuickFolders: () -> List<File> = { emptyList() },
     listSubdirectories: suspend (String) -> List<File> = { emptyList() },
-    onCreateFolder: suspend (String, String) -> File? = { _, _ -> null }
+    onCreateFolder: suspend (String, String) -> File? = { _, _ -> null },
+    externalSearchQuery: String = "",
+    onClearExternalSearch: () -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val accent = LocalAppPreferences.current.accentColor
 
-    var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
     var videosSortBy by remember { mutableStateOf(VideosSortBy.DATE_DESC) }
     var isVideosGridView by remember { mutableStateOf(false) }
@@ -171,25 +172,19 @@ fun VideosHubScreen(
         }
     }
 
-    val filteredFilms = remember(libraryState.films, searchQuery) {
-        val q = searchQuery.trim()
-        if (q.isEmpty()) libraryState.films
+    val filteredFilms = remember(libraryState.films, externalSearchQuery) {
+        if (externalSearchQuery.isBlank()) libraryState.films
         else libraryState.films.filter {
-            it.title.contains(q, ignoreCase = true) ||
-                it.name.contains(q, ignoreCase = true) ||
-                it.folderName.contains(q, ignoreCase = true)
+            UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, it.title, it.name, it.folderName)
         }
     }
 
-    val sortedRegularVideos = remember(libraryState.regularVideos, videosSortBy, searchQuery) {
-        val q = searchQuery.trim()
-        val matching = if (q.isEmpty()) {
+    val sortedRegularVideos = remember(libraryState.regularVideos, videosSortBy, externalSearchQuery) {
+        val matching = if (externalSearchQuery.isBlank()) {
             libraryState.regularVideos
         } else {
             libraryState.regularVideos.filter {
-                it.title.contains(q, ignoreCase = true) ||
-                    it.name.contains(q, ignoreCase = true) ||
-                    it.folderName.contains(q, ignoreCase = true)
+                UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, it.title, it.name, it.folderName)
             }
         }
         when (videosSortBy) {
@@ -200,13 +195,10 @@ fun VideosHubScreen(
         }
     }
 
-    val filteredShorts = remember(libraryState.shorts, searchQuery) {
-        val q = searchQuery.trim()
-        if (q.isEmpty()) libraryState.shorts
+    val filteredShorts = remember(libraryState.shorts, externalSearchQuery) {
+        if (externalSearchQuery.isBlank()) libraryState.shorts
         else libraryState.shorts.filter {
-            it.title.contains(q, ignoreCase = true) ||
-                it.name.contains(q, ignoreCase = true) ||
-                it.folderName.contains(q, ignoreCase = true)
+            UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, it.title, it.name, it.folderName)
         }
     }
 
@@ -243,14 +235,6 @@ fun VideosHubScreen(
                     onRequestPermission = onRequestPermissions
                 )
             }
-
-            CategorySearchBar(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                placeholder = "Search videos...",
-                testTagPrefix = "videos_search",
-                accentColor = accent
-            )
 
             // Strictly 3 categories: Films, Videos, Shorts using LinkUp's existing segmented pill UI
             Row(
@@ -306,13 +290,12 @@ fun VideosHubScreen(
             }
 
             when (selectedCategory) {
-                VideoCategory.FILMS -> if (libraryState.films.isNotEmpty() && filteredFilms.isEmpty() && searchQuery.isNotBlank()) {
-                    EmptySearchResultsState(
-                        query = searchQuery.trim(),
-                        categoryLabel = "films",
-                        accentColor = accent,
-                        onClearSearch = { searchQuery = "" },
+                VideoCategory.FILMS -> if (libraryState.films.isNotEmpty() && filteredFilms.isEmpty() && externalSearchQuery.isNotBlank()) {
+                    UnifiedSearchEmptyState(
+                        query = externalSearchQuery,
+                        onClearSearch = onClearExternalSearch,
                         testTag = "videos_search_empty_state",
+                        accentColor = accent,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -347,13 +330,12 @@ fun VideosHubScreen(
                     )
                 }
 
-                VideoCategory.VIDEOS -> if (libraryState.regularVideos.isNotEmpty() && sortedRegularVideos.isEmpty() && searchQuery.isNotBlank()) {
-                    EmptySearchResultsState(
-                        query = searchQuery.trim(),
-                        categoryLabel = "videos",
-                        accentColor = accent,
-                        onClearSearch = { searchQuery = "" },
+                VideoCategory.VIDEOS -> if (libraryState.regularVideos.isNotEmpty() && sortedRegularVideos.isEmpty() && externalSearchQuery.isNotBlank()) {
+                    UnifiedSearchEmptyState(
+                        query = externalSearchQuery,
+                        onClearSearch = onClearExternalSearch,
                         testTag = "videos_search_empty_state",
+                        accentColor = accent,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -382,13 +364,12 @@ fun VideosHubScreen(
                     )
                 }
 
-                VideoCategory.SHORTS -> if (libraryState.shorts.isNotEmpty() && filteredShorts.isEmpty() && searchQuery.isNotBlank()) {
-                    EmptySearchResultsState(
-                        query = searchQuery.trim(),
-                        categoryLabel = "shorts",
-                        accentColor = accent,
-                        onClearSearch = { searchQuery = "" },
+                VideoCategory.SHORTS -> if (libraryState.shorts.isNotEmpty() && filteredShorts.isEmpty() && externalSearchQuery.isNotBlank()) {
+                    UnifiedSearchEmptyState(
+                        query = externalSearchQuery,
+                        onClearSearch = onClearExternalSearch,
                         testTag = "videos_search_empty_state",
+                        accentColor = accent,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)

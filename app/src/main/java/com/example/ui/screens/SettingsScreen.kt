@@ -83,6 +83,8 @@ import com.example.ui.screens.settings.LanguageSettingsPage
 import com.example.ui.screens.settings.NotificationsSettingsPage
 import com.example.ui.screens.settings.PrivacySecuritySettingsPage
 import com.example.ui.screens.settings.SettingsSubPage
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.viewmodel.FileSortBy
@@ -172,7 +174,10 @@ fun SettingsScreen(
     onToggleNotifyVibrate: (Boolean) -> Unit = {},
     onSendTestNotification: () -> Unit = {},
     onPermissionUpdated: () -> Unit = {},
-    onRunDiagnostics: (suspend () -> DiagnosticReport)? = null
+    onRunDiagnostics: (suspend () -> DiagnosticReport)? = null,
+    externalSearchQuery: String = "",
+    onClearExternalSearch: () -> Unit = {},
+    onSubPageChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -194,6 +199,10 @@ fun SettingsScreen(
 
     var currentSubPage by remember { mutableStateOf<SettingsSubPage?>(null) }
     var showLogoutDialog by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(currentSubPage) {
+        onSubPageChanged(currentSubPage != null)
+    }
 
     // Intercept back press when inside a settings sub-page to smoothly return to the main Settings list
     BackHandler(enabled = currentSubPage != null) {
@@ -356,6 +365,72 @@ fun SettingsScreen(
             }
 
             null -> {
+                val isSearching = externalSearchQuery.isNotBlank()
+                val matchesProfile = !isSearching || UnifiedSearchMatcher.matchesAnyField(
+                    externalSearchQuery,
+                    displayFullName,
+                    displayUsername,
+                    "Profile",
+                    "Account"
+                )
+                val settingsRows = listOf(
+                    Triple(
+                        Triple(stringResource(R.string.settings_row_account), stringResource(R.string.settings_row_account_desc), Icons.Default.Person),
+                        Color(0xFF0284C7) to "setting_row_account",
+                        SettingsSubPage.ACCOUNT
+                    ),
+                    Triple(
+                        Triple(stringResource(R.string.settings_row_privacy), stringResource(R.string.settings_row_privacy_desc), Icons.Default.Security),
+                        Color(0xFF0D9488) to "setting_row_privacy_security",
+                        SettingsSubPage.PRIVACY_SECURITY
+                    ),
+                    Triple(
+                        Triple(stringResource(R.string.settings_row_notifications), stringResource(R.string.settings_row_notifications_desc), Icons.Default.Notifications),
+                        Color(0xFF8B5CF6) to "setting_row_notifications",
+                        SettingsSubPage.NOTIFICATIONS
+                    ),
+                    Triple(
+                        Triple(stringResource(R.string.settings_row_appearance), stringResource(R.string.settings_row_appearance_desc), Icons.Default.Palette),
+                        Color(0xFFF59E0B) to "setting_row_appearance",
+                        SettingsSubPage.APPEARANCE
+                    ),
+                    Triple(
+                        Triple(stringResource(R.string.settings_row_data_storage), stringResource(R.string.settings_row_data_storage_desc), Icons.Default.Storage),
+                        Color(0xFF0284C7) to "setting_row_data_storage",
+                        SettingsSubPage.DATA_STORAGE
+                    ),
+                    Triple(
+                        Triple(stringResource(R.string.settings_row_home_shortcuts), stringResource(R.string.settings_row_home_shortcuts_desc), Icons.Default.AddToHomeScreen),
+                        Color(0xFF10B981) to "setting_row_home_shortcuts",
+                        SettingsSubPage.HOME_SHORTCUTS
+                    ),
+                    Triple(
+                        Triple(stringResource(R.string.settings_row_language), stringResource(R.string.settings_row_language_desc), Icons.Default.Language),
+                        Color(0xFF0D9488) to "setting_row_language",
+                        SettingsSubPage.LANGUAGE
+                    ),
+                    Triple(
+                        Triple(stringResource(R.string.settings_row_help), stringResource(R.string.settings_row_help_desc), Icons.Default.HelpOutline),
+                        Color(0xFF10B981) to "setting_row_help_support",
+                        SettingsSubPage.HELP_SUPPORT
+                    ),
+                    Triple(
+                        Triple(
+                            stringResource(R.string.settings_row_about),
+                            "Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}), changelog, legal",
+                            Icons.Default.Info
+                        ),
+                        Color(0xFF64748B) to "setting_row_about",
+                        SettingsSubPage.ABOUT
+                    )
+                )
+                val matchingRows = if (!isSearching) settingsRows else settingsRows.filter { (info, _, _) ->
+                    UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, info.first, info.second)
+                }
+                val isSignedIn = currentUser != null
+                val authLabel = if (isSignedIn) stringResource(R.string.settings_logout) else "Sign In"
+                val matchesAuth = !isSearching || UnifiedSearchMatcher.matchesQuery(authLabel, externalSearchQuery)
+
                 LazyColumn(
                     modifier = modifier
                         .fillMaxSize()
@@ -382,231 +457,176 @@ fun SettingsScreen(
                         }
                     }
 
+                    if (isSearching && !matchesProfile && matchingRows.isEmpty() && !matchesAuth) {
+                        item {
+                            UnifiedSearchEmptyState(
+                                query = externalSearchQuery,
+                                onClearSearch = onClearExternalSearch,
+                                testTag = "settings_search_empty_state"
+                            )
+                        }
+                    }
+
                     // B. User Profile Card -> Opens Account & Profile separate page
-                    item {
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.75f else 0.85f)
-                            ),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(
-                                    0.5.dp,
-                                    if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.6f) else Color(0xFFD4E9F8),
-                                    RoundedCornerShape(16.dp)
-                                )
-                                .clickable { currentSubPage = SettingsSubPage.ACCOUNT }
-                                .testTag("settings_profile_card")
-                        ) {
-                            Row(
+                    if (matchesProfile) {
+                        item {
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.75f else 0.85f)
+                                ),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .border(
+                                        0.5.dp,
+                                        if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.6f) else Color(0xFFD4E9F8),
+                                        RoundedCornerShape(16.dp)
+                                    )
+                                    .clickable { currentSubPage = SettingsSubPage.ACCOUNT }
+                                    .testTag("settings_profile_card")
                             ) {
-                                Box(
+                                Row(
                                     modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(Brush.linearGradient(listOf(primaryAccent, Color(0xFF0D9488)))),
-                                    contentAlignment = Alignment.Center
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(avatarInitials, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .background(Brush.linearGradient(listOf(primaryAccent, Color(0xFF0D9488)))),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(avatarInitials, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    }
 
-                                Spacer(modifier = Modifier.width(14.dp))
+                                    Spacer(modifier = Modifier.width(14.dp))
 
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = displayFullName,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = displayFullName,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = displayUsername,
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = "Profile Details",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = displayUsername,
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
-
-                                Icon(
-                                    imageVector = Icons.Default.ChevronRight,
-                                    contentDescription = "Profile Details",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
                             }
                         }
                     }
 
                     // C. Settings Features List -> Each opens its own dedicated separate page
-                    item {
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.75f else 0.85f)
-                            ),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(
-                                    0.5.dp,
-                                    if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.6f) else Color(0xFFD4E9F8),
-                                    RoundedCornerShape(16.dp)
-                                )
-                        ) {
-                            Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                                SettingItemRow(
-                                    title = stringResource(R.string.settings_row_account),
-                                    desc = stringResource(R.string.settings_row_account_desc),
-                                    icon = Icons.Default.Person,
-                                    iconColor = Color(0xFF0284C7),
-                                    tagKey = "setting_row_account",
-                                    onClick = { currentSubPage = SettingsSubPage.ACCOUNT }
-                                )
-
-                                SettingItemRow(
-                                    title = stringResource(R.string.settings_row_privacy),
-                                    desc = stringResource(R.string.settings_row_privacy_desc),
-                                    icon = Icons.Default.Security,
-                                    iconColor = Color(0xFF0D9488),
-                                    tagKey = "setting_row_privacy_security",
-                                    onClick = { currentSubPage = SettingsSubPage.PRIVACY_SECURITY }
-                                )
-
-                                SettingItemRow(
-                                    title = stringResource(R.string.settings_row_notifications),
-                                    desc = stringResource(R.string.settings_row_notifications_desc),
-                                    icon = Icons.Default.Notifications,
-                                    iconColor = Color(0xFF8B5CF6),
-                                    tagKey = "setting_row_notifications",
-                                    onClick = { currentSubPage = SettingsSubPage.NOTIFICATIONS }
-                                )
-
-                                SettingItemRow(
-                                    title = stringResource(R.string.settings_row_appearance),
-                                    desc = stringResource(R.string.settings_row_appearance_desc),
-                                    icon = Icons.Default.Palette,
-                                    iconColor = Color(0xFFF59E0B),
-                                    tagKey = "setting_row_appearance",
-                                    onClick = { currentSubPage = SettingsSubPage.APPEARANCE }
-                                )
-
-                                SettingItemRow(
-                                    title = stringResource(R.string.settings_row_data_storage),
-                                    desc = stringResource(R.string.settings_row_data_storage_desc),
-                                    icon = Icons.Default.Storage,
-                                    iconColor = Color(0xFF0284C7),
-                                    tagKey = "setting_row_data_storage",
-                                    onClick = { currentSubPage = SettingsSubPage.DATA_STORAGE }
-                                )
-
-                                SettingItemRow(
-                                    title = stringResource(R.string.settings_row_home_shortcuts),
-                                    desc = stringResource(R.string.settings_row_home_shortcuts_desc),
-                                    icon = Icons.Default.AddToHomeScreen,
-                                    iconColor = Color(0xFF10B981),
-                                    tagKey = "setting_row_home_shortcuts",
-                                    onClick = { currentSubPage = SettingsSubPage.HOME_SHORTCUTS }
-                                )
-
-                                SettingItemRow(
-                                    title = stringResource(R.string.settings_row_language),
-                                    desc = stringResource(R.string.settings_row_language_desc),
-                                    icon = Icons.Default.Language,
-                                    iconColor = Color(0xFF0D9488),
-                                    tagKey = "setting_row_language",
-                                    onClick = { currentSubPage = SettingsSubPage.LANGUAGE }
-                                )
-
-                                SettingItemRow(
-                                    title = stringResource(R.string.settings_row_help),
-                                    desc = stringResource(R.string.settings_row_help_desc),
-                                    icon = Icons.Default.HelpOutline,
-                                    iconColor = Color(0xFF10B981),
-                                    tagKey = "setting_row_help_support",
-                                    onClick = { currentSubPage = SettingsSubPage.HELP_SUPPORT }
-                                )
-
-                                SettingItemRow(
-                                    title = stringResource(R.string.settings_row_about),
-                                    desc = "Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}), changelog, legal",
-                                    icon = Icons.Default.Info,
-                                    iconColor = Color(0xFF64748B),
-                                    tagKey = "setting_row_about",
-                                    onClick = { currentSubPage = SettingsSubPage.ABOUT }
-                                )
+                    if (matchingRows.isNotEmpty()) {
+                        item {
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.75f else 0.85f)
+                                ),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(
+                                        0.5.dp,
+                                        if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.6f) else Color(0xFFD4E9F8),
+                                        RoundedCornerShape(16.dp)
+                                    )
+                            ) {
+                                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                    matchingRows.forEach { (info, meta, targetSubPage) ->
+                                        SettingItemRow(
+                                            title = info.first,
+                                            desc = info.second,
+                                            icon = info.third,
+                                            iconColor = meta.first,
+                                            tagKey = meta.second,
+                                            onClick = { currentSubPage = targetSubPage }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
                     // D. Log Out / Sign In row
-                    item {
-                        val isSignedIn = currentUser != null
-                        val rowTint = if (isSignedIn) Color(0xFFEF4444) else primaryAccent
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.75f else 0.85f)
-                            ),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(
-                                    0.5.dp,
-                                    rowTint.copy(alpha = 0.3f),
-                                    RoundedCornerShape(16.dp)
-                                )
-                                .clickable {
-                                    if (isSignedIn) {
-                                        showLogoutDialog = true
-                                    } else {
-                                        onOpenLogin()
-                                    }
-                                }
-                                .testTag("settings_logout_row")
-                        ) {
-                            Row(
+                    if (matchesAuth) {
+                        item {
+                            val rowTint = if (isSignedIn) Color(0xFFEF4444) else primaryAccent
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.75f else 0.85f)
+                                ),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .border(
+                                        0.5.dp,
+                                        rowTint.copy(alpha = 0.3f),
+                                        RoundedCornerShape(16.dp)
+                                    )
+                                    .clickable {
+                                        if (isSignedIn) {
+                                            showLogoutDialog = true
+                                        } else {
+                                            onOpenLogin()
+                                        }
+                                    }
+                                    .testTag("settings_logout_row")
                             ) {
-                                Box(
+                                Row(
                                     modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(rowTint.copy(alpha = 0.15f)),
-                                    contentAlignment = Alignment.Center
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(rowTint.copy(alpha = 0.15f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isSignedIn) Icons.Default.ExitToApp else Icons.AutoMirrored.Filled.Login,
+                                            contentDescription = authLabel,
+                                            tint = rowTint,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.width(14.dp))
+
+                                    Text(
+                                        text = authLabel,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = rowTint,
+                                        modifier = Modifier.weight(1f)
+                                    )
+
                                     Icon(
-                                        imageVector = if (isSignedIn) Icons.Default.ExitToApp else Icons.AutoMirrored.Filled.Login,
-                                        contentDescription = if (isSignedIn) stringResource(R.string.settings_logout) else "Sign In",
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = null,
                                         tint = rowTint,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
-
-                                Spacer(modifier = Modifier.width(14.dp))
-
-                                Text(
-                                    text = if (isSignedIn) stringResource(R.string.settings_logout) else "Sign In",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = rowTint,
-                                    modifier = Modifier.weight(1f)
-                                )
-
-                                Icon(
-                                    imageVector = Icons.Default.ChevronRight,
-                                    contentDescription = null,
-                                    tint = rowTint,
-                                    modifier = Modifier.size(18.dp)
-                                )
                             }
                         }
                     }

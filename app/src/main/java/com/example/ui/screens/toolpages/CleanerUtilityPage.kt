@@ -76,6 +76,9 @@ import com.example.data.processing.DuplicateGroupResult
 import com.example.data.processing.FileUtilityEngine
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.components.GlassmorphicLabel
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
@@ -97,6 +100,9 @@ fun CleanerUtilityPage(
     initialMode: CleanerMode = CleanerMode.LARGE_FILES,
     onScanDuplicates: (suspend () -> List<DuplicateGroupResult>)? = null,
     onOpenFile: (FileItem) -> Unit = {},
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
@@ -112,10 +118,13 @@ fun CleanerUtilityPage(
     val duplicateGroups = remember { mutableStateListOf<DuplicateGroupResult>() }
     var scanNonce by remember { mutableIntStateOf(0) }
 
-    val largeFiles = remember(allFiles, minSizeThresholdMb) {
+    val baseLargeFiles = remember(allFiles, minSizeThresholdMb) {
         val minBytes = minSizeThresholdMb.toLong() * 1024L * 1024L
         allFiles.filter { !it.isDirectory && it.sizeBytes >= minBytes }
             .sortedByDescending { it.sizeBytes }
+    }
+    val largeFiles = remember(baseLargeFiles, externalSearchQuery, externalTypeFilter) {
+        baseLargeFiles.filter { UnifiedSearchMatcher.matchesFileItem(it, externalSearchQuery, externalTypeFilter) }
     }
 
     LaunchedEffect(allFiles, activeMode, scanNonce) {
@@ -132,8 +141,18 @@ fun CleanerUtilityPage(
         }
     }
 
-    val duplicateExtraFiles = remember(duplicateGroups.size, duplicateGroups.toList()) {
-        duplicateGroups.flatMap { group -> group.files.drop(1) }
+    val filteredDuplicateGroups = remember(duplicateGroups.size, duplicateGroups.toList(), externalSearchQuery, externalTypeFilter) {
+        if (externalSearchQuery.isBlank() && externalTypeFilter == UnifiedSearchTypeFilter.ALL) {
+            duplicateGroups.toList()
+        } else {
+            duplicateGroups.filter { group ->
+                group.files.any { UnifiedSearchMatcher.matchesFileItem(it, externalSearchQuery, externalTypeFilter) }
+            }
+        }
+    }
+
+    val duplicateExtraFiles = remember(filteredDuplicateGroups) {
+        filteredDuplicateGroups.flatMap { group -> group.files.drop(1) }
     }
 
     val activeDisplayFiles = when (activeMode) {
@@ -341,26 +360,35 @@ fun CleanerUtilityPage(
                         .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = Color(0xFF10B981),
-                            modifier = Modifier.size(54.dp)
+                    val hasSourceItems = if (activeMode == CleanerMode.LARGE_FILES) baseLargeFiles.isNotEmpty() else duplicateGroups.isNotEmpty()
+                    if (hasSourceItems && (externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL)) {
+                        UnifiedSearchEmptyState(
+                            query = externalSearchQuery,
+                            onClearSearch = if (externalSearchQuery.isNotBlank()) onClearExternalSearch else null,
+                            testTag = "cleaner_search_empty_state"
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = if (activeMode == CleanerMode.LARGE_FILES) "No files above ${minSizeThresholdMb}MB" else "No exact SHA-256 duplicates detected",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = if (allFiles.isEmpty()) "Grant storage permission and rescan your device to analyze files." else "No redundant items matched this filter.",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = Color(0xFF10B981),
+                                modifier = Modifier.size(54.dp)
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = if (activeMode == CleanerMode.LARGE_FILES) "No files above ${minSizeThresholdMb}MB" else "No exact SHA-256 duplicates detected",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = if (allFiles.isEmpty()) "Grant storage permission and rescan your device to analyze files." else "No redundant items matched this filter.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             } else if (activeMode == CleanerMode.DUPLICATE_ENTRIES) {
@@ -371,7 +399,7 @@ fun CleanerUtilityPage(
                         .testTag("cleaner_items_list"),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(duplicateGroups, key = { it.sha256Hash }) { group ->
+                    items(filteredDuplicateGroups, key = { it.sha256Hash }) { group ->
                         val keepFile = group.files.first()
                         val copies = group.files.drop(1)
                         Card(

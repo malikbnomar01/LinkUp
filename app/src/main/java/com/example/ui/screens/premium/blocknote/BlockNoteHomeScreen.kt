@@ -45,7 +45,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -59,8 +58,6 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -85,6 +82,8 @@ import com.example.data.model.Note
 import com.example.data.model.Notebook
 import com.example.share.util.ShareSoundManager
 import com.example.ui.components.GlassmorphicBadge
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -101,12 +100,13 @@ fun BlockNoteHomeScreen(
     onOpenNotebooks: () -> Unit,
     onOpenDataSecurity: () -> Unit,
     onOpenSettings: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    externalSearchQuery: String = "",
+    onClearExternalSearch: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("All") }
     var selectedNotebookFilter by remember { mutableStateOf<String?>(null) }
     var isGridView by remember { mutableStateOf(false) }
@@ -114,12 +114,15 @@ fun BlockNoteHomeScreen(
 
     val filterTabs = listOf("All", "Pinned", "Checklists", "Reminders", "Private")
 
-    val filteredNotes = remember(allNotes, searchQuery, selectedFilter, selectedNotebookFilter) {
+    val filteredNotes = remember(allNotes, externalSearchQuery, selectedFilter, selectedNotebookFilter) {
         allNotes.filter { note ->
-            val matchesSearch = searchQuery.isBlank() ||
-                note.title.contains(searchQuery, ignoreCase = true) ||
-                note.content.contains(searchQuery, ignoreCase = true) ||
-                note.tags.contains(searchQuery, ignoreCase = true)
+            val matchesSearch = UnifiedSearchMatcher.matchesAnyField(
+                externalSearchQuery,
+                note.title,
+                note.content,
+                note.tags,
+                note.notebookName
+            )
 
             val matchesNotebook = selectedNotebookFilter == null || note.notebookName == selectedNotebookFilter
 
@@ -195,35 +198,6 @@ fun BlockNoteHomeScreen(
                         }
                     }
                 }
-            }
-
-            // Search Bar
-            item {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search notes, tags, or contents...", fontSize = 13.sp) },
-                    leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = "Search", modifier = Modifier.size(18.dp))
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("block_note_search_field"),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFF6366F1),
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                    )
-                )
             }
 
             // Quick Create Strip: New Note, Checklist, Notebook, Drawing
@@ -390,13 +364,20 @@ fun BlockNoteHomeScreen(
             // Notes List
             if (filteredNotes.isEmpty()) {
                 item {
-                    EmptyBlockNoteState(
-                        filter = selectedFilter,
-                        onCreate = {
-                            ShareSoundManager.playClick()
-                            onOpenNote(Note(title = "", content = ""))
-                        }
-                    )
+                    if (externalSearchQuery.isNotBlank()) {
+                        UnifiedSearchEmptyState(
+                            query = externalSearchQuery,
+                            onClearSearch = onClearExternalSearch
+                        )
+                    } else {
+                        EmptyBlockNoteState(
+                            filter = selectedFilter,
+                            onCreate = {
+                                ShareSoundManager.playClick()
+                                onOpenNote(Note(title = "", content = ""))
+                            }
+                        )
+                    }
                 }
             } else {
                 items(filteredNotes, key = { it.id }) { note ->

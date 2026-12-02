@@ -99,6 +99,9 @@ import com.example.data.model.TrashItem
 import com.example.data.model.TrashSortBy
 import com.example.ui.components.getFileIcon
 import com.example.ui.screens.toolpages.ToolPageLayout
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.util.AppFormatting
 import com.example.util.BiometricAuthHelper
@@ -124,10 +127,14 @@ fun TrashScreen(
     onDismissMissingLocation: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onBack: () -> Unit,
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
+    val isSearchFiltering = externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL
     val appPrefs = LocalAppPreferences.current
     val primaryAccent = appPrefs.accentColor
     val bioCapabilities = remember(context) { BiometricAuthHelper.getHardwareCapabilities(context) }
@@ -181,8 +188,11 @@ fun TrashScreen(
         selectedIds = emptySet()
     }
 
-    val filteredSortedItems = remember(trashItems, selectedFilter, sortBy, sortAscending) {
-        val filtered = trashItems.filter { it.matchesFilter(selectedFilter) }
+    val filteredSortedItems = remember(trashItems, selectedFilter, externalSearchQuery, externalTypeFilter, sortBy, sortAscending) {
+        val filtered = trashItems.filter {
+            it.matchesFilter(selectedFilter) &&
+                UnifiedSearchMatcher.matchesTrashItem(it, externalSearchQuery, externalTypeFilter)
+        }
         val comparator = Comparator<TrashItem> { a, b ->
             val cmp = when (sortBy) {
                 TrashSortBy.NAME -> a.name.compareTo(b.name, ignoreCase = true)
@@ -203,7 +213,7 @@ fun TrashScreen(
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(selectedFilter, sortBy, sortAscending) {
+    LaunchedEffect(selectedFilter, externalSearchQuery, externalTypeFilter, sortBy, sortAscending) {
         listState.scrollToItem(0)
     }
 
@@ -476,6 +486,17 @@ fun TrashScreen(
                             )
                         }
                     }
+                }
+
+                filteredSortedItems.isEmpty() && isSearchFiltering -> {
+                    UnifiedSearchEmptyState(
+                        query = externalSearchQuery,
+                        onClearSearch = onClearExternalSearch,
+                        testTag = "trash_search_empty_state",
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = 80.dp)
+                    )
                 }
 
                 filteredSortedItems.isEmpty() -> {

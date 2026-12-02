@@ -113,11 +113,20 @@ class MusicPlayerController(
         _state.value = _state.value.copy(
             currentTrack = snapshot.track,
             queue = listOf(snapshot.track),
+            queueTitle = "Now Playing",
             currentQueueIndex = 0,
             positionMs = snapshot.positionMs,
             durationMs = snapshot.track.durationMs.coerceAtLeast(0L),
             isPlaying = false
         )
+    }
+
+    fun getAudioSessionId(): Int {
+        return try {
+            ensurePlayer()?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+        } catch (_: Throwable) {
+            C.AUDIO_SESSION_ID_UNSET
+        }
     }
 
     suspend fun ensureLibraryLoadedFromStorage() {
@@ -380,20 +389,66 @@ class MusicPlayerController(
         )
     }
 
-    fun playTrack(track: MusicTrack, queueSource: List<MusicTrack> = _state.value.allTracks) {
+    fun setQueueTitle(title: String) {
+        if (title.isNotBlank()) {
+            _state.value = _state.value.copy(queueTitle = title)
+        }
+    }
+
+    private fun inferQueueTitle(queueSource: List<MusicTrack>): String {
+        val st = _state.value
+        if (queueSource.isEmpty()) return "Now Playing"
+        val sourcePaths = queueSource.map { it.path }
+        if (st.favoriteTracks.isNotEmpty() && sourcePaths == st.favoriteTracks.map { it.path }) {
+            return "Favorites"
+        }
+        st.playlists.firstOrNull { pl ->
+            val resolved = resolvePlaylistTracks(pl).map { it.path }
+            resolved.isNotEmpty() && resolved == sourcePaths
+        }?.let { return it.name }
+        st.albums.firstOrNull { alb ->
+            alb.tracks.isNotEmpty() && alb.tracks.map { it.path } == sourcePaths
+        }?.let { return it.name }
+        st.artists.firstOrNull { art ->
+            art.tracks.isNotEmpty() && art.tracks.map { it.path } == sourcePaths
+        }?.let { return it.name }
+        st.folders.firstOrNull { folder ->
+            folder.tracks.isNotEmpty() && folder.tracks.map { it.path } == sourcePaths
+        }?.let { return it.name }
+        if (st.recentlyPlayed.isNotEmpty() && sourcePaths == st.recentlyPlayed.map { it.track.path }) {
+            return "Recently Played"
+        }
+        if (st.allTracks.isNotEmpty() && sourcePaths == st.allTracks.map { it.path }) {
+            return "All Songs"
+        }
+        return if (queueSource.size == 1) queueSource.first().album.takeIf {
+            it.isNotBlank() && it != "Unknown Album"
+        } ?: "Now Playing" else "Now Playing"
+    }
+
+    fun playTrack(
+        track: MusicTrack,
+        queueSource: List<MusicTrack> = _state.value.allTracks,
+        queueTitle: String = inferQueueTitle(queueSource)
+    ) {
         val activeQueue = if (queueSource.any { it.path == track.path }) {
             queueSource
         } else {
             listOf(track) + queueSource
         }
         val index = activeQueue.indexOfFirst { it.path == track.path }.coerceAtLeast(0)
-        loadAndStartTrack(track = activeQueue[index], queue = activeQueue, index = index)
+        loadAndStartTrack(
+            track = activeQueue[index],
+            queue = activeQueue,
+            index = index,
+            queueTitle = queueTitle
+        )
     }
 
     fun playFileItem(fileItem: FileItem) {
         val existing = allRawTracks.firstOrNull { it.path == fileItem.path }
         if (existing != null) {
-            playTrack(existing, _state.value.allTracks.ifEmpty { listOf(existing) })
+            playTrack(existing, _state.value.allTracks.ifEmpty { listOf(existing) }, "All Songs")
             return
         }
         val folderFile = File(fileItem.path).parentFile
@@ -412,19 +467,28 @@ class MusicPlayerController(
             isFavorite = store.getFavoritePaths().contains(fileItem.path),
             contentUriString = fileItem.contentUriString
         )
-        playTrack(fallbackTrack, listOf(fallbackTrack) + _state.value.allTracks)
+        playTrack(fallbackTrack, listOf(fallbackTrack) + _state.value.allTracks, "Now Playing")
     }
 
-    fun playAll(tracks: List<MusicTrack>, shuffle: Boolean = false) {
+    fun playAll(
+        tracks: List<MusicTrack>,
+        shuffle: Boolean = false,
+        queueTitle: String = inferQueueTitle(tracks)
+    ) {
         if (tracks.isEmpty()) return
         val ordered = if (shuffle) tracks.shuffled() else tracks
         if (shuffle && !_state.value.isShuffleEnabled) {
             _state.value = _state.value.copy(isShuffleEnabled = true)
         }
-        loadAndStartTrack(track = ordered.first(), queue = ordered, index = 0)
+        loadAndStartTrack(track = ordered.first(), queue = ordered, index = 0, queueTitle = queueTitle)
     }
 
-    private fun loadAndStartTrack(track: MusicTrack, queue: List<MusicTrack>, index: Int) {
+    private fun loadAndStartTrack(
+        track: MusicTrack,
+        queue: List<MusicTrack>,
+        index: Int,
+        queueTitle: String = _state.value.queueTitle
+    ) {
         store.recordRecentlyPlayed(track.path)
         store.savePlaybackSnapshot(track, 0L)
         val player = ensurePlayer()
@@ -433,6 +497,7 @@ class MusicPlayerController(
         _state.value = _state.value.copy(
             currentTrack = track,
             queue = queue,
+            queueTitle = queueTitle.ifBlank { "Now Playing" },
             currentQueueIndex = index,
             positionMs = 0L,
             durationMs = track.durationMs.coerceAtLeast(0L),
@@ -699,6 +764,7 @@ class MusicPlayerController(
         _state.value = _state.value.copy(
             currentTrack = null,
             queue = emptyList(),
+            queueTitle = "Now Playing",
             currentQueueIndex = -1,
             isPlaying = false,
             positionMs = 0L,
@@ -712,6 +778,26 @@ class MusicPlayerController(
         val nowFav = store.toggleFavorite(trackPath)
         rebuildDerivedCollections()
         return nowFav
+    }
+
+    fun setFavorite(trackPath: String, favorite: Boolean) {
+        store.setFavorite(trackPath, favorite)
+        rebuildDerivedCollections()
+    }
+
+    fun mergeExternalFavoritePaths(favoritePaths: Set<String>) {
+        if (favoritePaths.isEmpty()) return
+        var changed = false
+        val currentFavs = store.getFavoritePaths()
+        favoritePaths.forEach { path ->
+            if (path.isNotBlank() && !currentFavs.contains(path)) {
+                store.setFavorite(path, true)
+                changed = true
+            }
+        }
+        if (changed) {
+            rebuildDerivedCollections()
+        }
     }
 
     fun createPlaylist(name: String, initialTrackPaths: List<String> = emptyList()): MusicPlaylist {

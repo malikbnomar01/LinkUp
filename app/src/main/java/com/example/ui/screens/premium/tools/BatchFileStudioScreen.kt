@@ -22,7 +22,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Preview
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,6 +61,9 @@ import com.example.data.processing.ToolResult
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.components.ToolOutputBanner
 import com.example.ui.screens.toolpages.ToolPageLayout
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
@@ -96,17 +98,18 @@ fun BatchFileStudioScreen(
     onBatchMoveOrCopy: suspend (List<FileItem>, String, Boolean) -> ToolResult<Int>,
     onBatchOrganize: suspend (List<FileItem>) -> ToolResult<Int>,
     onBack: () -> Unit,
-    onShowMessage: (String) -> Unit = {}
+    onShowMessage: (String) -> Unit = {},
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryColor = if (isDark) DarkElectricBlue else LightPrimaryBlue
     val scope = rememberCoroutineScope()
     val utilityEngine = remember { FileUtilityEngine() }
 
-    var searchFilter by remember { mutableStateOf("") }
-    val selectableFiles = remember(allFiles, searchFilter) {
-        val q = searchFilter.trim().lowercase()
-        allFiles.filter { !it.isDirectory && (q.isEmpty() || it.name.lowercase().contains(q)) }
+    val selectableFiles = remember(allFiles, externalSearchQuery, externalTypeFilter) {
+        allFiles.filter { !it.isDirectory && UnifiedSearchMatcher.matchesFileItem(it, externalSearchQuery, externalTypeFilter) }
     }
 
     var operationType by remember { mutableStateOf(BatchOperationType.RENAME_PATTERN) }
@@ -210,15 +213,6 @@ fun BatchFileStudioScreen(
                             Text(StorageDevice.formatBytes(selectedFiles.sumOf { it.sizeBytes }), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         }
 
-                        OutlinedTextField(
-                            value = searchFilter,
-                            onValueChange = { searchFilter = it },
-                            placeholder = { Text("Search across ${allFiles.count { !it.isDirectory }} files...") },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             TextButton(onClick = {
                                 val existingPaths = selectedFiles.map { it.path }.toSet()
@@ -232,7 +226,15 @@ fun BatchFileStudioScreen(
                         }
 
                         if (selectableFiles.isEmpty()) {
-                            Text("No matching files found.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (allFiles.any { !it.isDirectory } && (externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL)) {
+                                UnifiedSearchEmptyState(
+                                    query = externalSearchQuery,
+                                    onClearSearch = if (externalSearchQuery.isNotBlank()) onClearExternalSearch else null,
+                                    testTag = "batch_studio_search_empty_state"
+                                )
+                            } else {
+                                Text("No matching files found.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         } else {
                             LazyColumn(modifier = Modifier.height(170.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 items(selectableFiles.take(100), key = { it.path }) { f ->

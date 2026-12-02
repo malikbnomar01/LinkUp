@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.Visibility
@@ -40,6 +39,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -65,6 +65,9 @@ import com.example.data.processing.ToolResult
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.components.ToolOutputBanner
 import com.example.ui.screens.toolpages.ToolPageLayout
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
@@ -92,28 +95,35 @@ fun AdvancedArchiveManagerScreen(
         ToolResult.Error("Integrity check unavailable")
     },
     onBack: () -> Unit,
-    onShowMessage: (String) -> Unit = {}
+    onShowMessage: (String) -> Unit = {},
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {},
+    onModeChanged: (ArchiveMode) -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryColor = if (isDark) DarkElectricBlue else LightPrimaryBlue
     val scope = rememberCoroutineScope()
 
     var mode by remember { mutableStateOf(ArchiveMode.CREATE) }
-    var fileFilterQuery by remember { mutableStateOf("") }
+    LaunchedEffect(mode) { onModeChanged(mode) }
+
     var archiveName by remember { mutableStateOf("LinkUp_Archive_${System.currentTimeMillis() % 1000}") }
     var compressionLevel by remember { mutableIntStateOf(6) } // 2=Fast, 6=Normal, 9=Ultra
     var isPasswordEnabled by remember { mutableStateOf(false) }
     var passwordInput by remember { mutableStateOf("") }
     var extractPassword by remember { mutableStateOf("") }
 
-    val selectableFiles = remember(allFiles, fileFilterQuery) {
-        val base = allFiles.filter { !it.isDirectory }
-        if (fileFilterQuery.isBlank()) base else base.filter { it.name.contains(fileFilterQuery, ignoreCase = true) }
+    val selectableFiles = remember(allFiles, externalSearchQuery, externalTypeFilter) {
+        allFiles.filter { !it.isDirectory && UnifiedSearchMatcher.matchesFileItem(it, externalSearchQuery, externalTypeFilter) }
     }
     val selectedFiles = remember { mutableStateListOf<FileItem>() }
 
-    val zipArchives = remember(allFiles) {
+    val allZipArchives = remember(allFiles) {
         allFiles.filter { !it.isDirectory && it.extension.equals("zip", ignoreCase = true) }
+    }
+    val zipArchives = remember(allZipArchives, externalSearchQuery) {
+        allZipArchives.filter { UnifiedSearchMatcher.matchesQuery(it.name, externalSearchQuery) }
     }
     var selectedArchiveForExtract by remember(zipArchives) {
         mutableStateOf(zipArchives.firstOrNull())
@@ -208,18 +218,16 @@ fun AdvancedArchiveManagerScreen(
                                 )
                             }
 
-                            OutlinedTextField(
-                                value = fileFilterQuery,
-                                onValueChange = { fileFilterQuery = it },
-                                placeholder = { Text("Search indexed files...") },
-                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
                             if (selectableFiles.isEmpty()) {
-                                Text("No matching files in indexed storage.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (allFiles.any { !it.isDirectory } && (externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL)) {
+                                    UnifiedSearchEmptyState(
+                                        query = externalSearchQuery,
+                                        onClearSearch = if (externalSearchQuery.isNotBlank()) onClearExternalSearch else null,
+                                        testTag = "archive_manager_search_empty_state"
+                                    )
+                                } else {
+                                    Text("No matching files in indexed storage.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             } else {
                                 LazyColumn(
                                     modifier = Modifier.height(190.dp),
@@ -338,11 +346,19 @@ fun AdvancedArchiveManagerScreen(
                             }
 
                             if (zipArchives.isEmpty()) {
-                                Text(
-                                    "No .zip files found in indexed storage. Create a ZIP archive first or rescan storage.",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (allZipArchives.isNotEmpty() && externalSearchQuery.isNotBlank()) {
+                                    UnifiedSearchEmptyState(
+                                        query = externalSearchQuery,
+                                        onClearSearch = onClearExternalSearch,
+                                        testTag = "archive_extract_search_empty_state"
+                                    )
+                                } else {
+                                    Text(
+                                        "No .zip files found in indexed storage. Create a ZIP archive first or rescan storage.",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             } else {
                                 LazyColumn(
                                     modifier = Modifier.height(170.dp),

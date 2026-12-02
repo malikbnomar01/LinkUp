@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,13 +21,20 @@ import com.example.data.model.Note
 fun BlockNoteMainContainer(
     noteRepository: NoteRepository,
     onBackToTools: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    externalSearchQuery: String = "",
+    onClearExternalSearch: () -> Unit = {},
+    onScreenChanged: (BlockNoteScreen) -> Unit = {}
 ) {
     var currentScreen by remember { mutableStateOf(BlockNoteScreen.HOME) }
     var activeNote by remember { mutableStateOf<Note?>(null) }
 
     val allNotes by noteRepository.allNotes.collectAsState(initial = emptyList())
     val notebooks by noteRepository.allNotebooks.collectAsState(initial = emptyList())
+
+    LaunchedEffect(currentScreen) {
+        onScreenChanged(currentScreen)
+    }
 
     BackHandler {
         if (currentScreen != BlockNoteScreen.HOME) {
@@ -68,7 +76,9 @@ fun BlockNoteMainContainer(
                     onOpenSettings = {
                         currentScreen = BlockNoteScreen.SETTINGS
                     },
-                    onShowMessage = onShowMessage
+                    onShowMessage = onShowMessage,
+                    externalSearchQuery = externalSearchQuery,
+                    onClearExternalSearch = onClearExternalSearch
                 )
             }
             BlockNoteScreen.NOTE_EDITOR -> {

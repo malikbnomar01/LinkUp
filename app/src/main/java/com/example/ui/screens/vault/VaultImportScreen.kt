@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -78,6 +77,9 @@ import com.example.data.model.FileItem
 import com.example.share.util.ShareSoundManager
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.screens.toolpages.ToolPageLayout
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -94,11 +96,13 @@ fun VaultImportScreen(
     vaultManager: VaultManager,
     vaultRepository: SecureVaultRepository,
     onBack: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
 
-    var searchQuery by remember { mutableStateOf("") }
     var selectedCategoryFilter by remember { mutableStateOf("All") }
     var selectedDestinationFolder by remember { mutableStateOf("Personal") }
     var showFolderDropdown by remember { mutableStateOf(false) }
@@ -120,9 +124,9 @@ fun VaultImportScreen(
     val privateFolders = vaultManager.getPrivateFolders()
 
     // Filter available files
-    val filteredFiles = remember(availableFiles, searchQuery, selectedCategoryFilter) {
+    val filteredFiles = remember(availableFiles, externalSearchQuery, externalTypeFilter, selectedCategoryFilter) {
         availableFiles.filter { file ->
-            val matchesSearch = searchQuery.isBlank() || file.name.contains(searchQuery, ignoreCase = true)
+            val matchesSearch = UnifiedSearchMatcher.matchesFileItem(file, externalSearchQuery, externalTypeFilter)
             val matchesCategory = when (selectedCategoryFilter) {
                 "All" -> true
                 "Photos" -> file.category == FileCategory.IMAGES
@@ -164,30 +168,6 @@ fun VaultImportScreen(
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Search & Filter
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search files to import...", fontSize = 13.sp) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFF0D9488),
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                    )
-                )
-
                 // Category Filter Pills
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -306,13 +286,26 @@ fun VaultImportScreen(
 
                 // Available Files List
                 if (filteredFiles.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("No matching files found in device storage.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        ) {
+                            UnifiedSearchEmptyState(
+                                query = externalSearchQuery,
+                                onClearSearch = onClearExternalSearch
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("No matching files found in device storage.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 } else {
                     LazyColumn(

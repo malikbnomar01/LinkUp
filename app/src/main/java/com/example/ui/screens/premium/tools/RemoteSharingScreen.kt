@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,6 +64,9 @@ import com.example.data.processing.ToolResult
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.components.ToolOutputBanner
 import com.example.ui.screens.toolpages.ToolPageLayout
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
@@ -78,7 +80,10 @@ fun RemoteSharingScreen(
     allFiles: List<FileItem>,
     onCreateProtectedBundle: suspend (List<FileItem>, String, String?) -> ToolResult<ArchiveInspection>,
     onBack: () -> Unit,
-    onShowMessage: (String) -> Unit = {}
+    onShowMessage: (String) -> Unit = {},
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
@@ -86,10 +91,8 @@ fun RemoteSharingScreen(
     val scope = rememberCoroutineScope()
     val utilityEngine = remember { FileUtilityEngine() }
 
-    var searchQuery by remember { mutableStateOf("") }
-    val selectable = remember(allFiles, searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        allFiles.filter { !it.isDirectory && (q.isEmpty() || it.name.lowercase().contains(q)) }
+    val selectable = remember(allFiles, externalSearchQuery, externalTypeFilter) {
+        allFiles.filter { !it.isDirectory && UnifiedSearchMatcher.matchesFileItem(it, externalSearchQuery, externalTypeFilter) }
     }
     val selectedFiles = remember { mutableStateListOf<FileItem>() }
 
@@ -129,33 +132,32 @@ fun RemoteSharingScreen(
                             GlassmorphicBadge(text = StorageDevice.formatBytes(selectedFiles.sumOf { it.sizeBytes }), badgeColor = primaryColor)
                         }
 
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("Search indexed files...") },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        LazyColumn(modifier = Modifier.height(160.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            items(selectable.take(60), key = { it.path }) { f ->
-                                val checked = selectedFiles.any { it.path == f.path }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { if (checked) selectedFiles.removeAll { it.path == f.path } else selectedFiles.add(f) }
-                                        .padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(
-                                        checked = checked,
-                                        onCheckedChange = { chk -> if (chk) selectedFiles.add(f) else selectedFiles.removeAll { it.path == f.path } },
-                                        colors = CheckboxDefaults.colors(checkedColor = primaryColor)
-                                    )
-                                    Text(f.name, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(f.formattedSize, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (selectable.isEmpty() && allFiles.any { !it.isDirectory } && (externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL)) {
+                            UnifiedSearchEmptyState(
+                                query = externalSearchQuery,
+                                onClearSearch = if (externalSearchQuery.isNotBlank()) onClearExternalSearch else null,
+                                testTag = "remote_sharing_search_empty_state"
+                            )
+                        } else {
+                            LazyColumn(modifier = Modifier.height(160.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                items(selectable.take(60), key = { it.path }) { f ->
+                                    val checked = selectedFiles.any { it.path == f.path }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { if (checked) selectedFiles.removeAll { it.path == f.path } else selectedFiles.add(f) }
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = { chk -> if (chk) selectedFiles.add(f) else selectedFiles.removeAll { it.path == f.path } },
+                                            colors = CheckboxDefaults.colors(checkedColor = primaryColor)
+                                        )
+                                        Text(f.name, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(f.formattedSize, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                             }
                         }

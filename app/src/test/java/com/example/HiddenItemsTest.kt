@@ -1,12 +1,19 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextInput
+import com.example.ui.search.UnifiedSearchBarStrip
+import com.example.ui.search.UnifiedSearchTypeFilter
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.FileManagerRepository
 import com.example.data.local.HiddenItemRecord
@@ -178,10 +185,28 @@ class HiddenItemsTest {
 
         composeRule.setContent {
             LinkUpTheme {
-                HiddenFilesPage(
-                    hiddenRecords = records,
-                    onBack = {}
-                )
+                var query by remember { mutableStateOf("") }
+                var filter by remember { mutableStateOf(UnifiedSearchTypeFilter.ALL) }
+                Column {
+                    UnifiedSearchBarStrip(
+                        query = query,
+                        onQueryChange = { query = it },
+                        onClearQuery = { query = "" },
+                        onClose = { query = "" },
+                        placeholder = "Search hidden items",
+                        showTypeFilters = true,
+                        selectedFilter = filter,
+                        onSelectFilter = { filter = it },
+                        requestFocusOnMount = false
+                    )
+                    HiddenFilesPage(
+                        hiddenRecords = records,
+                        onBack = {},
+                        externalSearchQuery = query,
+                        externalTypeFilter = filter,
+                        onClearExternalSearch = { query = "" }
+                    )
+                }
             }
         }
 
@@ -190,7 +215,7 @@ class HiddenItemsTest {
         composeRule.onNodeWithText("/storage/emulated/0/Documents/PassportScan.pdf").assertIsDisplayed()
         composeRule.onNodeWithText("VacationPhotos").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("hidden_search_input").performTextInput("Passport")
+        composeRule.onNodeWithTag("unified_search_input").performTextInput("Passport")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("PassportScan.pdf").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("VacationPhotos").fetchSemanticsNodes().isEmpty())

@@ -61,7 +61,6 @@ import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
@@ -132,6 +131,9 @@ import com.example.ui.components.GlassmorphicLabel
 import com.example.ui.components.LocalAuthPromptDialog
 import com.example.ui.components.StorageBreakdownDonutDashboard
 import com.example.ui.components.ToolOutputBanner
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
@@ -148,12 +150,18 @@ fun ShareAnythingPage(
     onOpenNearbyShare: () -> Unit = {},
     onOpenProtectedShare: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val regularFiles = remember(allFiles) { allFiles.filter { !it.isDirectory } }
-    var selectedPaths by remember(regularFiles) {
-        mutableStateOf(regularFiles.firstOrNull()?.let { setOf(it.path) } ?: emptySet())
+    val baseRegularFiles = remember(allFiles) { allFiles.filter { !it.isDirectory } }
+    val regularFiles = remember(baseRegularFiles, externalSearchQuery, externalTypeFilter) {
+        baseRegularFiles.filter { UnifiedSearchMatcher.matchesFileItem(it, externalSearchQuery, externalTypeFilter) }
+    }
+    var selectedPaths by remember(baseRegularFiles) {
+        mutableStateOf(baseRegularFiles.firstOrNull()?.let { setOf(it.path) } ?: emptySet())
     }
     var showQrSummary by remember { mutableStateOf(false) }
 
@@ -202,36 +210,51 @@ fun ShareAnythingPage(
                 }
             }
 
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                items(regularFiles, key = { it.path }) { file ->
-                    val isSel = file.path in selectedPaths
-                    Card(
-                        shape = RoundedCornerShape(10.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isSel) primaryAccent.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                selectedPaths = if (isSel) selectedPaths - file.path else selectedPaths + file.path
-                            }
-                    ) {
-                        Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = isSel,
-                                onCheckedChange = { checked ->
-                                    selectedPaths = if (checked) selectedPaths + file.path else selectedPaths - file.path
+            if (regularFiles.isEmpty() && (externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    UnifiedSearchEmptyState(
+                        query = externalSearchQuery,
+                        onClearSearch = if (externalSearchQuery.isNotBlank()) onClearExternalSearch else null,
+                        testTag = "share_anything_search_empty_state"
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(regularFiles, key = { it.path }) { file ->
+                        val isSel = file.path in selectedPaths
+                        Card(
+                            shape = RoundedCornerShape(10.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isSel) primaryAccent.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedPaths = if (isSel) selectedPaths - file.path else selectedPaths + file.path
                                 }
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(file.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(file.formattedSize, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        ) {
+                            Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = isSel,
+                                    onCheckedChange = { checked ->
+                                        selectedPaths = if (checked) selectedPaths + file.path else selectedPaths - file.path
+                                    }
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(file.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(file.formattedSize, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
@@ -1216,10 +1239,16 @@ fun SecureTransferPage(
     onCreateEncryptedArchive: (suspend (List<FileItem>, String, String?) -> ToolResult<ArchiveInspection>)? = null,
     onBack: () -> Unit,
     onShowMessage: (String) -> Unit = {},
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val regularFiles = remember(allFiles) { allFiles.filter { !it.isDirectory } }
-    var selectedFile by remember(regularFiles) { mutableStateOf(regularFiles.firstOrNull()) }
+    val baseRegularFiles = remember(allFiles) { allFiles.filter { !it.isDirectory } }
+    val regularFiles = remember(baseRegularFiles, externalSearchQuery, externalTypeFilter) {
+        baseRegularFiles.filter { UnifiedSearchMatcher.matchesFileItem(it, externalSearchQuery, externalTypeFilter) }
+    }
+    var selectedFile by remember(baseRegularFiles) { mutableStateOf(baseRegularFiles.firstOrNull()) }
     var passphrase by remember { mutableStateOf("") }
     var sha256Digest by remember { mutableStateOf<String?>(null) }
     var isProcessing by remember { mutableStateOf(false) }
@@ -1276,31 +1305,46 @@ fun SecureTransferPage(
 
             Text("Select File to Encrypt & Package (${regularFiles.size}):", fontSize = 13.sp, fontWeight = FontWeight.Bold)
 
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                items(regularFiles, key = { it.path }) { file ->
-                    val isSel = file.path == selectedFile?.path
-                    Card(
-                        shape = RoundedCornerShape(10.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isSel) primaryAccent.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selectedFile = file }
-                    ) {
-                        Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Key, contentDescription = null, tint = primaryAccent, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(file.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(file.formattedSize, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (regularFiles.isEmpty() && (externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    UnifiedSearchEmptyState(
+                        query = externalSearchQuery,
+                        onClearSearch = if (externalSearchQuery.isNotBlank()) onClearExternalSearch else null,
+                        testTag = "secure_transfer_search_empty_state"
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(regularFiles, key = { it.path }) { file ->
+                        val isSel = file.path == selectedFile?.path
+                        Card(
+                            shape = RoundedCornerShape(10.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isSel) primaryAccent.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedFile = file }
+                        ) {
+                            Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Key, contentDescription = null, tint = primaryAccent, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(file.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(file.formattedSize, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (isSel) Text("Ready", color = primaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
-                            if (isSel) Text("Ready", color = primaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1382,12 +1426,14 @@ fun HiddenFilesPage(
     onDeleteRecord: (com.example.data.local.HiddenItemRecord) -> Unit = {},
     listFolderChildren: (com.example.data.local.HiddenItemRecord) -> List<FileItem> = { emptyList() },
     onBack: () -> Unit,
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
 
-    var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(HiddenItemsFilter.ALL) }
 
     var folderInspectRecord by remember { mutableStateOf<com.example.data.local.HiddenItemRecord?>(null) }
@@ -1398,8 +1444,7 @@ fun HiddenFilesPage(
     var showMovePicker by remember { mutableStateOf(false) }
     var deleteRecord by remember { mutableStateOf<com.example.data.local.HiddenItemRecord?>(null) }
 
-    val filteredRecords = remember(hiddenRecords, searchQuery, activeFilter) {
-        val q = searchQuery.trim().lowercase()
+    val filteredRecords = remember(hiddenRecords, externalSearchQuery, externalTypeFilter, activeFilter) {
         hiddenRecords.filter { rec ->
             val matchesFilter = when (activeFilter) {
                 HiddenItemsFilter.ALL -> true
@@ -1410,11 +1455,14 @@ fun HiddenFilesPage(
                 HiddenItemsFilter.DOCUMENTS -> !rec.isDirectory &&
                     (rec.categoryName == FileCategory.DOCUMENTS.name || rec.categoryName == FileCategory.PDF.name)
             }
-            val matchesSearch = q.isEmpty() ||
-                rec.displayName.lowercase().contains(q) ||
-                rec.originalPath.lowercase().contains(q) ||
-                rec.itemTypeLabel.lowercase().contains(q)
-            matchesFilter && matchesSearch
+            val matchesUnifiedType = UnifiedSearchMatcher.matchesFileType(rec.toFileItem(), externalTypeFilter)
+            val matchesSearch = UnifiedSearchMatcher.matchesAnyField(
+                externalSearchQuery,
+                rec.displayName,
+                rec.originalPath,
+                rec.itemTypeLabel
+            )
+            matchesFilter && matchesUnifiedType && matchesSearch
         }
     }
 
@@ -1642,25 +1690,6 @@ fun HiddenFilesPage(
                 .testTag("hidden_files_page"),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search hidden files & folders...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("hidden_files_search_input")
-            )
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1683,21 +1712,29 @@ fun HiddenFilesPage(
                         .weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.VisibilityOff,
-                            contentDescription = null,
-                            tint = Color.Gray,
-                            modifier = Modifier.size(44.dp)
+                    if (hiddenRecords.isNotEmpty() && (externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL)) {
+                        UnifiedSearchEmptyState(
+                            query = externalSearchQuery,
+                            onClearSearch = if (externalSearchQuery.isNotBlank()) onClearExternalSearch else null,
+                            testTag = "hidden_files_search_empty_state"
                         )
-                        Text(
-                            text = if (hiddenRecords.isEmpty()) "No hidden items" else "No matching hidden items",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                    } else {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.VisibilityOff,
+                                contentDescription = null,
+                                tint = Color.Gray,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Text(
+                                text = if (hiddenRecords.isEmpty()) "No hidden items" else "No matching hidden items",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             } else {

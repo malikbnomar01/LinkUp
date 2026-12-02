@@ -38,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,7 +102,10 @@ fun MusicMainScreen(
     onDeleteTrack: (MusicTrack) -> Unit = {},
     getQuickFolders: () -> List<File> = { emptyList() },
     listSubdirectories: suspend (String) -> List<File> = { emptyList() },
-    onCreateFolder: suspend (String, String) -> File? = { _, _ -> null }
+    onCreateFolder: suspend (String, String) -> File? = { _, _ -> null },
+    externalSearchQuery: String = "",
+    onClearExternalSearch: () -> Unit = {},
+    onSectionChanged: (MusicSection) -> Unit = {}
 ) {
     val context = LocalContext.current
     var selectedSection by remember(initialSection) { mutableStateOf(initialSection) }
@@ -112,6 +116,10 @@ fun MusicMainScreen(
     var renameTrack by remember { mutableStateOf<MusicTrack?>(null) }
     var destinationTarget by remember { mutableStateOf<Pair<MusicTrack, FileDestinationMode>?>(null) }
     var deleteConfirmTrack by remember { mutableStateOf<MusicTrack?>(null) }
+
+    LaunchedEffect(selectedSection) {
+        onSectionChanged(selectedSection)
+    }
 
     BackHandler(enabled = true) {
         if (selectedSection != MusicSection.ALL_SONGS) {
@@ -309,7 +317,9 @@ fun MusicMainScreen(
                         },
                         onToggleExcludeVoice = { enabled ->
                             onUpdateSettings { it.copy(excludeVoiceRecordings = enabled) }
-                        }
+                        },
+                        externalSearchQuery = externalSearchQuery,
+                        onClearExternalSearch = onClearExternalSearch
                     )
 
                     MusicSection.PLAYLISTS -> MusicPlaylistsTab(
@@ -341,7 +351,9 @@ fun MusicMainScreen(
                         onMoreTrackClick = { trk, srcPl ->
                             menuSourcePlaylist = srcPl
                             menuTrack = trk
-                        }
+                        },
+                        externalSearchQuery = externalSearchQuery,
+                        onClearExternalSearch = onClearExternalSearch
                     )
 
                     MusicSection.FAVORITES -> MusicFavoritesTab(
@@ -352,7 +364,9 @@ fun MusicMainScreen(
                         onMoreTrackClick = { trk ->
                             menuSourcePlaylist = null
                             menuTrack = trk
-                        }
+                        },
+                        externalSearchQuery = externalSearchQuery,
+                        onClearExternalSearch = onClearExternalSearch
                     )
 
                     MusicSection.RECENTLY_PLAYED -> MusicRecentlyPlayedTab(
@@ -365,7 +379,9 @@ fun MusicMainScreen(
                         onMoreTrackClick = { trk ->
                             menuSourcePlaylist = null
                             menuTrack = trk
-                        }
+                        },
+                        externalSearchQuery = externalSearchQuery,
+                        onClearExternalSearch = onClearExternalSearch
                     )
 
                     MusicSection.SETTINGS -> MusicSettingsScreen(

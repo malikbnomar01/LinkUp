@@ -30,9 +30,15 @@ object SafeStorageHelper {
      */
     fun hasAvailableSpace(directory: File, requiredBytes: Long): Boolean {
         return try {
-            val stat = StatFs(directory.path)
-            val available = stat.availableBlocksLong * stat.blockSizeLong
-            available > (requiredBytes + 5 * 1024 * 1024) // Buffer of at least 5MB
+            val probeDir = if (directory.exists()) directory else (directory.parentFile ?: directory)
+            val stat = StatFs(probeDir.path)
+            if (stat.blockCountLong <= 0L || stat.totalBytes <= 0L) {
+                val usable = probeDir.usableSpace
+                if (usable > 0L) usable > (requiredBytes + 5 * 1024 * 1024) else true
+            } else {
+                val available = stat.availableBlocksLong * stat.blockSizeLong
+                available > (requiredBytes + 5 * 1024 * 1024) // Buffer of at least 5MB
+            }
         } catch (e: Exception) {
             true // Fallback if stat fails
         }

@@ -64,6 +64,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.music.MusicPlaylist
 import com.example.data.music.MusicTrack
 import com.example.data.music.MusicUiState
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
 
 @Composable
 fun MusicPlaylistsTab(
@@ -78,7 +80,9 @@ fun MusicPlaylistsTab(
     onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
     onPlayAll: (List<MusicTrack>, Boolean) -> Unit,
     onMoreTrackClick: (MusicTrack, MusicPlaylist?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    externalSearchQuery: String = "",
+    onClearExternalSearch: () -> Unit = {}
 ) {
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -87,6 +91,15 @@ fun MusicPlaylistsTab(
 
     val openPlaylist = remember(selectedPlaylistId, state.playlists) {
         state.playlists.firstOrNull { it.id == selectedPlaylistId }
+    }
+    val filteredPlaylists = remember(state.playlists, externalSearchQuery) {
+        if (externalSearchQuery.isBlank()) state.playlists
+        else state.playlists.filter { playlist ->
+            UnifiedSearchMatcher.matchesQuery(playlist.name, externalSearchQuery) ||
+                resolvePlaylistTracks(playlist).any { trk ->
+                    UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, trk.title, trk.artist, trk.fileName)
+                }
+        }
     }
 
     BackHandler(enabled = openPlaylist != null) {
@@ -98,6 +111,8 @@ fun MusicPlaylistsTab(
         PlaylistDetailScreen(
             playlist = openPlaylist,
             tracks = tracks,
+            externalSearchQuery = externalSearchQuery,
+            onClearExternalSearch = onClearExternalSearch,
             allAvailableTracks = state.allTracks,
             currentTrackPath = state.currentTrack?.path,
             isPlaying = state.isPlaying,
@@ -140,21 +155,30 @@ fun MusicPlaylistsTab(
                 }
             }
 
-            if (state.playlists.isEmpty()) {
-                MusicEmptyState(
-                    icon = Icons.AutoMirrored.Filled.QueueMusic,
-                    title = "No Playlists",
-                    subtitle = "Create a playlist to group your tracks.",
-                    actionLabel = "Create Playlist",
-                    onAction = { showCreateDialog = true }
-                )
+            if (filteredPlaylists.isEmpty()) {
+                if (externalSearchQuery.isNotBlank()) {
+                    Box(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                        UnifiedSearchEmptyState(
+                            query = externalSearchQuery,
+                            onClearSearch = onClearExternalSearch
+                        )
+                    }
+                } else {
+                    MusicEmptyState(
+                        icon = Icons.AutoMirrored.Filled.QueueMusic,
+                        title = "No Playlists",
+                        subtitle = "Create a playlist to group your tracks.",
+                        actionLabel = "Create Playlist",
+                        onAction = { showCreateDialog = true }
+                    )
+                }
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(state.playlists, key = { it.id }) { playlist ->
+                    items(filteredPlaylists, key = { it.id }) { playlist ->
                         val resolved = resolvePlaylistTracks(playlist)
                         val coverArt = resolved.firstOrNull { it.artworkCachePath != null }?.artworkCachePath
                         var menuOpen by remember { mutableStateOf(false) }
@@ -299,6 +323,8 @@ fun MusicPlaylistsTab(
 private fun PlaylistDetailScreen(
     playlist: MusicPlaylist,
     tracks: List<MusicTrack>,
+    externalSearchQuery: String = "",
+    onClearExternalSearch: () -> Unit = {},
     allAvailableTracks: List<MusicTrack>,
     currentTrackPath: String?,
     isPlaying: Boolean,
@@ -311,6 +337,18 @@ private fun PlaylistDetailScreen(
     onMoreTrackClick: (MusicTrack) -> Unit
 ) {
     var showAddTracksDialog by remember { mutableStateOf(false) }
+    val filteredTracks = remember(tracks, externalSearchQuery) {
+        if (externalSearchQuery.isBlank()) tracks
+        else tracks.filter {
+            UnifiedSearchMatcher.matchesAnyField(
+                externalSearchQuery,
+                it.title,
+                it.artist,
+                it.album,
+                it.fileName
+            )
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -381,21 +419,30 @@ private fun PlaylistDetailScreen(
             }
         }
 
-        if (tracks.isEmpty()) {
-            MusicEmptyState(
-                icon = Icons.AutoMirrored.Filled.PlaylistAdd,
-                title = "Empty Playlist",
-                subtitle = "Add songs from your library.",
-                actionLabel = "Add Songs",
-                onAction = { showAddTracksDialog = true }
-            )
+        if (filteredTracks.isEmpty()) {
+            if (externalSearchQuery.isNotBlank()) {
+                Box(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                    UnifiedSearchEmptyState(
+                        query = externalSearchQuery,
+                        onClearSearch = onClearExternalSearch
+                    )
+                }
+            } else {
+                MusicEmptyState(
+                    icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                    title = "Empty Playlist",
+                    subtitle = "Add songs from your library.",
+                    actionLabel = "Add Songs",
+                    onAction = { showAddTracksDialog = true }
+                )
+            }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                itemsIndexed(tracks, key = { idx, t -> "${t.path}_$idx" }) { index, track ->
+                itemsIndexed(filteredTracks, key = { idx, t -> "${t.path}_$idx" }) { index, track ->
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -562,9 +609,22 @@ fun MusicFavoritesTab(
     onPlayAll: (List<MusicTrack>, Boolean) -> Unit,
     onToggleFavorite: (MusicTrack) -> Unit,
     onMoreTrackClick: (MusicTrack) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    externalSearchQuery: String = "",
+    onClearExternalSearch: () -> Unit = {}
 ) {
-    val favorites = state.favoriteTracks
+    val favorites = remember(state.favoriteTracks, externalSearchQuery) {
+        if (externalSearchQuery.isBlank()) state.favoriteTracks
+        else state.favoriteTracks.filter {
+            UnifiedSearchMatcher.matchesAnyField(
+                externalSearchQuery,
+                it.title,
+                it.artist,
+                it.album,
+                it.fileName
+            )
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -635,11 +695,20 @@ fun MusicFavoritesTab(
         }
 
         if (favorites.isEmpty()) {
-            MusicEmptyState(
-                icon = Icons.Default.Favorite,
-                title = "No Favorites",
-                subtitle = "Tap the heart on any song to save it here."
-            )
+            if (externalSearchQuery.isNotBlank()) {
+                Box(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                    UnifiedSearchEmptyState(
+                        query = externalSearchQuery,
+                        onClearSearch = onClearExternalSearch
+                    )
+                }
+            } else {
+                MusicEmptyState(
+                    icon = Icons.Default.Favorite,
+                    title = "No Favorites",
+                    subtitle = "Tap the heart on any song to save it here."
+                )
+            }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -668,10 +737,24 @@ fun MusicRecentlyPlayedTab(
     onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
     onClearHistory: () -> Unit,
     onMoreTrackClick: (MusicTrack) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    externalSearchQuery: String = "",
+    onClearExternalSearch: () -> Unit = {}
 ) {
     var showClearConfirm by remember { mutableStateOf(false) }
-    val historyTracks = remember(state.recentlyPlayed) { state.recentlyPlayed.map { it.track } }
+    val filteredRecent = remember(state.recentlyPlayed, externalSearchQuery) {
+        if (externalSearchQuery.isBlank()) state.recentlyPlayed
+        else state.recentlyPlayed.filter { item ->
+            UnifiedSearchMatcher.matchesAnyField(
+                externalSearchQuery,
+                item.track.title,
+                item.track.artist,
+                item.track.album,
+                item.track.fileName
+            )
+        }
+    }
+    val historyTracks = remember(filteredRecent) { filteredRecent.map { it.track } }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -694,7 +777,7 @@ fun MusicRecentlyPlayedTab(
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text("Recently Played", color = MusicPalette.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text("${state.recentlyPlayed.size} tracks", color = MusicPalette.TextSecondary, fontSize = 12.sp)
+                    Text("${filteredRecent.size} tracks", color = MusicPalette.TextSecondary, fontSize = 12.sp)
                 }
             }
 
@@ -708,19 +791,28 @@ fun MusicRecentlyPlayedTab(
             }
         }
 
-        if (state.recentlyPlayed.isEmpty()) {
-            MusicEmptyState(
-                icon = Icons.Default.History,
-                title = "No History",
-                subtitle = "Played songs appear here."
-            )
+        if (filteredRecent.isEmpty()) {
+            if (externalSearchQuery.isNotBlank()) {
+                Box(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                    UnifiedSearchEmptyState(
+                        query = externalSearchQuery,
+                        onClearSearch = onClearExternalSearch
+                    )
+                }
+            } else {
+                MusicEmptyState(
+                    icon = Icons.Default.History,
+                    title = "No History",
+                    subtitle = "Played songs appear here."
+                )
+            }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                items(state.recentlyPlayed, key = { "${it.track.path}_${it.playedAtMs}" }) { item ->
+                items(filteredRecent, key = { "${it.track.path}_${it.playedAtMs}" }) { item ->
                     val relTime = formatMusicRelativeTime(item.playedAtMs)
                     MusicTrackRow(
                         track = item.track,

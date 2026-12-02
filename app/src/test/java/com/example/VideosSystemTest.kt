@@ -4,6 +4,11 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -13,6 +18,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import com.example.ui.search.UnifiedSearchBarStrip
+import com.example.ui.search.UnifiedSearchTypeFilter
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
 import com.example.data.local.IndexedFileEntity
@@ -140,55 +147,71 @@ class VideosSystemTest {
 
         composeRule.setContent {
             LinkUpTheme {
-                VideosHubScreen(
-                    libraryState = uiState,
-                    playbackState = VideoPlaybackState(),
-                    castState = VideoCastState(),
-                    exoPlayerProvider = { null },
-                    onBack = {},
-                    onRequestPermissions = {},
-                    onOpenVideo = { _, _ -> },
-                    onAssignCategory = { _, _ -> },
-                    onPlayShort = { _, _ -> },
-                    onPauseShortsWhenInactive = {},
-                    onTogglePlayPause = {},
-                    onToggleMute = {},
-                    onSpeedChange = {},
-                    onPlayInBackground = {},
-                    onStartCastDiscovery = {},
-                    onStopCastDiscovery = {},
-                    onRefreshCastDevices = {},
-                    onSelectCastDevice = {},
-                    onToggleCastPlayPause = {},
-                    onSeekCast = {},
-                    onDisconnectCast = {},
-                    onShareVideo = {}
-                )
+                var query by remember { mutableStateOf("") }
+                Column {
+                    UnifiedSearchBarStrip(
+                        query = query,
+                        onQueryChange = { query = it },
+                        onClearQuery = { query = "" },
+                        onClose = { query = "" },
+                        placeholder = "Search videos",
+                        showTypeFilters = false,
+                        selectedFilter = UnifiedSearchTypeFilter.ALL,
+                        onSelectFilter = {},
+                        requestFocusOnMount = false
+                    )
+                    VideosHubScreen(
+                        libraryState = uiState,
+                        playbackState = VideoPlaybackState(),
+                        castState = VideoCastState(),
+                        exoPlayerProvider = { null },
+                        onBack = {},
+                        onRequestPermissions = {},
+                        onOpenVideo = { _, _ -> },
+                        onAssignCategory = { _, _ -> },
+                        onPlayShort = { _, _ -> },
+                        onPauseShortsWhenInactive = {},
+                        onTogglePlayPause = {},
+                        onToggleMute = {},
+                        onSpeedChange = {},
+                        onPlayInBackground = {},
+                        onStartCastDiscovery = {},
+                        onStopCastDiscovery = {},
+                        onRefreshCastDevices = {},
+                        onSelectCastDevice = {},
+                        onToggleCastPlayPause = {},
+                        onSeekCast = {},
+                        onDisconnectCast = {},
+                        onShareVideo = {},
+                        externalSearchQuery = query,
+                        onClearExternalSearch = { query = "" }
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
 
-        // Exactly 3 categories + independent Videos search
+        // Exactly 3 categories + unified top search
         composeRule.onNodeWithTag("videos_tab_films").assertIsDisplayed()
         composeRule.onNodeWithTag("videos_tab_videos").assertIsDisplayed()
         composeRule.onNodeWithTag("videos_tab_shorts").assertIsDisplayed()
-        composeRule.onNodeWithTag("videos_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("unified_search_input").assertIsDisplayed()
         composeRule.onNodeWithText("SunsetRide.mp4").assertIsDisplayed()
 
         // Partial case-insensitive search filtering
-        composeRule.onNodeWithTag("videos_search_input").performTextInput("sunset")
+        composeRule.onNodeWithTag("unified_search_input").performTextInput("sunset")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("SunsetRide.mp4").assertIsDisplayed()
 
         // Non-matching query shows empty search state
-        composeRule.onNodeWithTag("videos_search_clear").performClick()
+        composeRule.onNodeWithTag("unified_search_clear").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("videos_search_input").performTextInput("zzznonexistent")
+        composeRule.onNodeWithTag("unified_search_input").performTextInput("zzznonexistent")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("videos_search_empty_state").assertIsDisplayed()
 
         // Clearing search restores items
-        composeRule.onNodeWithTag("videos_search_clear").performClick()
+        composeRule.onNodeWithTag("unified_search_clear").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("SunsetRide.mp4").assertIsDisplayed()
 

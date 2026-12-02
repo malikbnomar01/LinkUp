@@ -66,6 +66,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,12 +103,17 @@ import com.example.ui.screens.ToolsScreen
 import com.example.ui.screens.account.AccountProfilePage
 import com.example.ui.screens.toolpages.*
 import com.example.ui.screens.premium.*
+import com.example.ui.screens.premium.blocknote.BlockNoteScreen
 import com.example.ui.screens.premium.tools.*
 import com.example.ui.screens.quickaccess.*
 import com.example.ui.screens.gallery.GalleryScreen
-import com.example.ui.screens.search.SearchPage
+import com.example.data.music.MusicSection
+import com.example.share.ShareScreenDestination
 import com.example.ui.screens.share.LinkUpSharePage
 import com.example.ui.screens.vault.LinkUpVaultContainer
+import com.example.ui.screens.vault.VaultScreenMode
+import com.example.ui.search.UnifiedSearchBarStrip
+import com.example.ui.search.UnifiedSearchContext
 import com.example.ui.theme.LinkUpTheme
 import com.example.ui.viewmodel.LinkUpViewModel
 import com.example.data.local.AuthSessionState
@@ -281,8 +287,10 @@ fun MainAppContent(
         (indexedFiles + filesInCurrentDir + recentFiles).distinctBy { it.path }
     }
 
-    // Modals & Archive / Hidden Action State
-    val isSearchOpen by viewModel.isSearchOpen.collectAsState()
+    // Modals & Unified Search / Archive / Hidden Action State
+    val isSearchExpanded by viewModel.isSearchExpanded.collectAsState()
+    val searchQuery by viewModel.searchQuery.collectAsState()
+    val searchTypeFilter by viewModel.searchTypeFilter.collectAsState()
     val isNotificationCenterOpen by viewModel.isNotificationCenterOpen.collectAsState()
     val isProfileOpen by viewModel.isProfileOpen.collectAsState()
     val isPremiumOpen by viewModel.isPremiumOpen.collectAsState()
@@ -297,7 +305,13 @@ fun MainAppContent(
     var isLauncherShortcutSession by rememberSaveable { mutableStateOf(false) }
     var activeGalleryInitialPath by remember { mutableStateOf<String?>(null) }
     var standaloneVideoPlayerLaunched by remember { mutableStateOf(false) }
-    var initialSearchQuery by remember { mutableStateOf("") }
+    var musicActiveSection by remember { mutableStateOf(MusicSection.ALL_SONGS) }
+    var shareDestination by remember { mutableStateOf(ShareScreenDestination.SHARE_HOME) }
+    var zipActiveTab by remember { mutableIntStateOf(0) }
+    var vaultMode by remember { mutableStateOf(VaultScreenMode.ENTRY) }
+    var blockNoteScreen by remember { mutableStateOf(BlockNoteScreen.HOME) }
+    var archiveManagerMode by remember { mutableStateOf(ArchiveMode.CREATE) }
+    var isSettingsInSubPage by remember { mutableStateOf(false) }
     var pendingZipSelectionItems by remember { mutableStateOf<List<FileItem>?>(null) }
     var pendingExtractArchiveItem by remember { mutableStateOf<FileItem?>(null) }
     var pendingExtractEncrypted by remember { mutableStateOf(false) }
@@ -339,10 +353,44 @@ fun MainAppContent(
         }
     }
 
-    LaunchedEffect(activeToolId) {
+    LaunchedEffect(activeToolId, selectedTab) {
+        viewModel.resetSearchState()
         if (activeToolId == null) {
             isLauncherShortcutSession = false
         }
+        if (activeToolId != "music_player" && activeToolId != "quick_music") {
+            musicActiveSection = MusicSection.ALL_SONGS
+        }
+        if (activeToolId != "linkup_share" && activeToolId != "nearby_devices") {
+            shareDestination = ShareScreenDestination.SHARE_HOME
+        }
+        if (activeToolId != "compress_zip" && activeToolId != "extract_archive") {
+            zipActiveTab = if (activeToolId == "extract_archive") 1 else 0
+        }
+        if (activeToolId != "private_vault" && activeToolId != "private_vault_plus") {
+            vaultMode = VaultScreenMode.ENTRY
+        }
+        if (activeToolId != "block_note" && activeToolId != "digital_notes" && activeToolId != "notes") {
+            blockNoteScreen = BlockNoteScreen.HOME
+        }
+        if (activeToolId != "advanced_archive_manager" && activeToolId != "archive_master") {
+            archiveManagerMode = ArchiveMode.CREATE
+        }
+        if (selectedTab != 4 || activeToolId != null) {
+            isSettingsInSubPage = false
+        }
+    }
+
+    LaunchedEffect(
+        zipActiveTab,
+        shareDestination,
+        vaultMode,
+        blockNoteScreen,
+        archiveManagerMode,
+        musicActiveSection,
+        isSettingsInSubPage
+    ) {
+        viewModel.resetSearchState()
     }
 
     LaunchedEffect(widgetOpenHomeCounter, authState) {
@@ -785,6 +833,8 @@ fun MainAppContent(
             }
         } else if (musicState.isFullPlayerOpen) {
             viewModel.musicController.closeFullPlayer()
+        } else if (isSearchExpanded) {
+            viewModel.resetSearchState()
         } else if (activeToolId != null) {
             activeGalleryInitialPath = null
             standaloneVideoPlayerLaunched = false
@@ -820,23 +870,139 @@ fun MainAppContent(
 
     val hideBottomNavForShortcut = isLauncherShortcutSession && activeToolId != null
     val isFullScreenDocReaderOpen = activeReaderDocument != null
+    val isVideoPlayerShowing = (activeToolId in listOf("video_player", "quick_videos", "videos") &&
+        videoPlaybackState.isPlayerOpen &&
+        (activeToolId == "video_player" || videoPlaybackState.currentVideo != null)) ||
+        (videoPlaybackState.isFullscreen && videoPlaybackState.currentVideo != null)
+    val isFullMusicPlayerShowing = musicState.isFullPlayerOpen && musicState.currentTrack != null
+    val activeCloudAccountName = cloudAccounts
+        .firstOrNull { it.id == cloudBrowserState.activeAccountId }
+        ?.storageName
+        .orEmpty()
+    val searchContext = remember(
+        activeToolId,
+        selectedTab,
+        currentSource,
+        isFullScreenDocReaderOpen,
+        isVideoPlayerShowing,
+        isFullMusicPlayerShowing,
+        cloudBrowserState.activeAccountId,
+        activeCloudAccountName,
+        musicActiveSection,
+        shareDestination,
+        zipActiveTab,
+        vaultMode,
+        blockNoteScreen,
+        archiveManagerMode,
+        isSettingsInSubPage,
+        appSettings.privateVaultEnabled
+    ) {
+        if (isFullScreenDocReaderOpen || isVideoPlayerShowing || isFullMusicPlayerShowing) {
+            UnifiedSearchContext("", showTypeFilters = false, isSearchAvailable = false)
+        } else if (activeToolId != null) {
+            when (activeToolId) {
+                "quick_favorite", "favorites" -> UnifiedSearchContext("Search favorites", showTypeFilters = true)
+                "quick_trash", "trash" -> UnifiedSearchContext("Search trash items", showTypeFilters = true)
+                "quick_downloads" -> UnifiedSearchContext("Search downloads", showTypeFilters = true)
+                "quick_cloud_storage" -> if (cloudBrowserState.activeAccountId != null) {
+                    UnifiedSearchContext("Search ${activeCloudAccountName.ifBlank { "cloud" }} files", showTypeFilters = true)
+                } else {
+                    UnifiedSearchContext("Search cloud accounts", showTypeFilters = false)
+                }
+                "compress_zip", "extract_archive" -> if (zipActiveTab == 0) {
+                    UnifiedSearchContext("Search files to compress", showTypeFilters = true)
+                } else {
+                    UnifiedSearchContext("Search ZIP archives", showTypeFilters = false)
+                }
+                "linkup_share", "nearby_devices" -> when (shareDestination) {
+                    ShareScreenDestination.FILE_SELECTION -> UnifiedSearchContext("Search files to share", showTypeFilters = true)
+                    ShareScreenDestination.TRANSFER_HISTORY -> UnifiedSearchContext("Search transfer history", showTypeFilters = false)
+                    else -> UnifiedSearchContext("", showTypeFilters = false, isSearchAvailable = false)
+                }
+                "share_anything" -> UnifiedSearchContext("Search files to share", showTypeFilters = true)
+                "hidden_files" -> UnifiedSearchContext("Search hidden items", showTypeFilters = true)
+                "private_vault", "private_vault_plus" -> if (
+                    appSettings.privateVaultEnabled &&
+                    (vaultMode == VaultScreenMode.HOME || vaultMode == VaultScreenMode.IMPORT)
+                ) {
+                    UnifiedSearchContext("Search vault items", showTypeFilters = true)
+                } else {
+                    UnifiedSearchContext("", showTypeFilters = false, isSearchAvailable = false)
+                }
+                "private_vault_pro" -> UnifiedSearchContext("Search vault items", showTypeFilters = true)
+                "advanced_archive_manager", "archive_master" -> if (archiveManagerMode == ArchiveMode.CREATE) {
+                    UnifiedSearchContext("Search files to archive", showTypeFilters = true)
+                } else {
+                    UnifiedSearchContext("Search ZIP archives", showTypeFilters = false)
+                }
+                "remote_sharing", "secure_sharing" -> UnifiedSearchContext("Search files to share", showTypeFilters = true)
+                "batch_file_studio" -> UnifiedSearchContext("Search files for batch operations", showTypeFilters = true)
+                "large_files", "clean_duplicates", "storage_cleaner" -> UnifiedSearchContext("Search files in cleaner", showTypeFilters = true)
+                "secure_transfer" -> UnifiedSearchContext("Search files for encrypted transfer", showTypeFilters = true)
+                "music_player", "quick_music" -> if (musicActiveSection != MusicSection.SETTINGS) {
+                    UnifiedSearchContext("Search music, artists & playlists", showTypeFilters = false)
+                } else {
+                    UnifiedSearchContext("", showTypeFilters = false, isSearchAvailable = false)
+                }
+                "video_player", "quick_videos", "videos" -> UnifiedSearchContext("Search videos", showTypeFilters = false)
+                "gallery", "quick_photos" -> UnifiedSearchContext("Search photos & albums", showTypeFilters = false)
+                "quick_documents", "documents", "documents_reader", "pdf_reader" -> UnifiedSearchContext("Search documents", showTypeFilters = false)
+                "block_note", "digital_notes", "notes" -> if (blockNoteScreen == BlockNoteScreen.HOME || blockNoteScreen == BlockNoteScreen.ALL_NOTES) {
+                    UnifiedSearchContext("Search notes", showTypeFilters = false)
+                } else {
+                    UnifiedSearchContext("", showTypeFilters = false, isSearchAvailable = false)
+                }
+                else -> UnifiedSearchContext("", showTypeFilters = false, isSearchAvailable = false)
+            }
+        } else {
+            when (selectedTab) {
+                0 -> UnifiedSearchContext("Search recent files & notes", showTypeFilters = true)
+                1 -> UnifiedSearchContext(
+                    if (currentSource == StorageSource.GOOGLE_DRIVE) "Search Google Drive files"
+                    else "Search current folder & category",
+                    showTypeFilters = true
+                )
+                2 -> UnifiedSearchContext("Search recent files, quick access & storage", showTypeFilters = true)
+                3 -> UnifiedSearchContext("Search tools", showTypeFilters = false)
+                4 -> if (!isSettingsInSubPage) {
+                    UnifiedSearchContext("Search settings", showTypeFilters = false)
+                } else {
+                    UnifiedSearchContext("", showTypeFilters = false, isSearchAvailable = false)
+                }
+                else -> UnifiedSearchContext("", showTypeFilters = false, isSearchAvailable = false)
+            }
+        }
+    }
 
     CompositionLocalProvider(LocalHapticFeedback provides effectiveHaptic) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
             if (!isFullScreenDocReaderOpen) {
-                LinkUpTopBar(
-                    onThemeToggleClick = { viewModel.toggleTheme() },
-                    onSearchClick = {
-                        initialSearchQuery = ""
-                        activeToolId = "search_page"
-                    },
-                    onPremiumClick = { activeToolId = "subscription_page" },
-                    onProfileClick = { activeToolId = "account_profile" },
-                    unreadNotifications = viewModel.unreadNotificationCount,
-                    onNotificationsClick = { viewModel.openNotificationCenter() }
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    LinkUpTopBar(
+                        onThemeToggleClick = { viewModel.toggleTheme() },
+                        onSearchClick = { viewModel.toggleSearch() },
+                        onPremiumClick = { activeToolId = "subscription_page" },
+                        onProfileClick = { activeToolId = "account_profile" },
+                        unreadNotifications = viewModel.unreadNotificationCount,
+                        onNotificationsClick = { viewModel.openNotificationCenter() },
+                        isSearchActive = isSearchExpanded && searchContext.isSearchAvailable,
+                        showSearchButton = searchContext.isSearchAvailable
+                    )
+                    AnimatedVisibility(visible = isSearchExpanded && searchContext.isSearchAvailable) {
+                        UnifiedSearchBarStrip(
+                            query = searchQuery,
+                            onQueryChange = { viewModel.updateSearchQuery(it) },
+                            onClearQuery = { viewModel.clearSearchQuery() },
+                            onClose = { viewModel.resetSearchState() },
+                            placeholder = searchContext.placeholder,
+                            showTypeFilters = searchContext.showTypeFilters,
+                            selectedFilter = searchTypeFilter,
+                            onSelectFilter = { viewModel.setSearchTypeFilter(it) }
+                        )
+                    }
+                }
             }
         },
         bottomBar = {
@@ -878,6 +1044,7 @@ fun MainAppContent(
                                 if (videoPlaybackState.isPlayerOpen && !videoPlaybackState.isBackgroundAudioActive) {
                                     viewModel.videoController.exitPlayerWithoutBackground()
                                 }
+                                viewModel.resetSearchState()
                                 standaloneVideoPlayerLaunched = false
                                 isLauncherShortcutSession = false
                                 activeToolId = null
@@ -937,14 +1104,21 @@ fun MainAppContent(
                             viewModel.refreshStorage()
                             viewModel.galleryController.refresh(false)
                             viewModel.videoController.refreshLibrary(false)
-                        }
+                        },
+                        externalSearchQuery = searchQuery,
+                        externalTypeFilter = searchTypeFilter,
+                        onClearExternalSearch = { viewModel.clearSearchQuery() },
+                        onDestinationChanged = { shareDestination = it }
                     )
                     "share_anything" -> ShareAnythingPage(
                         allFiles = allIndexedOrLoadedFiles,
                         onBack = { activeToolId = null },
                         onOpenNearbyShare = { activeToolId = "linkup_share" },
                         onOpenProtectedShare = { activeToolId = "remote_sharing" },
-                        onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                        onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                        externalSearchQuery = searchQuery,
+                        externalTypeFilter = searchTypeFilter,
+                        onClearExternalSearch = { viewModel.clearSearchQuery() }
                     )
                     "video_player", "quick_videos", "videos" -> {
                         val showPlayerScreen = videoPlaybackState.isPlayerOpen &&
@@ -1076,7 +1250,9 @@ fun MainAppContent(
                                         is com.example.util.ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
                                         is com.example.util.ShareActionResult.Launched -> Unit
                                     }
-                                }
+                                },
+                                externalSearchQuery = searchQuery,
+                                onClearExternalSearch = { viewModel.clearSearchQuery() }
                             )
                         }
                     }
@@ -1089,7 +1265,7 @@ fun MainAppContent(
                             onPlayAll = { tracks, shuffle -> viewModel.musicController.playAll(tracks, shuffle) },
                             onPlayNext = { track -> viewModel.musicController.playNextInQueue(track) },
                             onAddToQueue = { track -> viewModel.musicController.addToQueue(track) },
-                            onToggleFavorite = { track -> viewModel.musicController.toggleFavorite(track.path) },
+                            onToggleFavorite = { track -> viewModel.toggleMusicFavorite(track) },
                             onCreatePlaylist = { name, paths -> viewModel.musicController.createPlaylist(name, paths) },
                             onRenamePlaylist = { id, newName -> viewModel.musicController.renamePlaylist(id, newName) },
                             onDeletePlaylist = { id -> viewModel.musicController.deletePlaylist(id) },
@@ -1104,7 +1280,10 @@ fun MainAppContent(
                             onClearMusicCache = { viewModel.musicController.clearMusicCache() },
                             onCheckUpdates = { viewModel.musicController.checkForUpdates() },
                             onOpenFullPlayer = { viewModel.musicController.openFullPlayer() },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                            externalSearchQuery = searchQuery,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() },
+                            onSectionChanged = { musicActiveSection = it }
                         )
                     }
                     "gallery", "quick_photos" -> {
@@ -1136,7 +1315,9 @@ fun MainAppContent(
                             },
                             initialImagePath = activeGalleryInitialPath,
                             applySystemBarInsets = false,
-                            useTransparentBackground = true
+                            useTransparentBackground = true,
+                            externalSearchQuery = searchQuery,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     "video_lecture" -> {
@@ -1167,7 +1348,9 @@ fun MainAppContent(
                             onBack = {
                                 viewModel.closeDocumentReader()
                                 activeToolId = null
-                            }
+                            },
+                            externalSearchQuery = searchQuery,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     "pdf_tools" -> {
@@ -1210,7 +1393,11 @@ fun MainAppContent(
                             archiveProgress = archiveProgress,
                             onRefreshZipList = { viewModel.refreshZipFilesList() },
                             onBack = { activeToolId = null },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() },
+                            onActiveTabChanged = { zipActiveTab = it }
                         )
                     }
                     "file_converter" -> {
@@ -1271,7 +1458,10 @@ fun MainAppContent(
                             onBack = { activeToolId = null },
                             initialMode = CleanerMode.LARGE_FILES,
                             onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
-                            onOpenFile = openFileItem
+                            onOpenFile = openFileItem,
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     "clean_duplicates" -> {
@@ -1283,7 +1473,10 @@ fun MainAppContent(
                             onBack = { activeToolId = null },
                             initialMode = CleanerMode.DUPLICATE_ENTRIES,
                             onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
-                            onOpenFile = openFileItem
+                            onOpenFile = openFileItem,
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     "storage_cleaner" -> {
@@ -1294,7 +1487,10 @@ fun MainAppContent(
                             },
                             onBack = { activeToolId = null },
                             onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
-                            onOpenFile = openFileItem
+                            onOpenFile = openFileItem,
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     "all_tools" -> {
@@ -1322,7 +1518,11 @@ fun MainAppContent(
                                     activeToolId = null
                                 },
                                 onOpenPremiumPaywall = { viewModel.openPremium() },
-                                onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                                onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                                externalSearchQuery = searchQuery,
+                                externalTypeFilter = searchTypeFilter,
+                                onClearExternalSearch = { viewModel.clearSearchQuery() },
+                                onModeChanged = { vaultMode = it }
                             )
                         }
                     }
@@ -1354,7 +1554,10 @@ fun MainAppContent(
                             allFiles = allIndexedOrLoadedFiles,
                             onCreateEncryptedArchive = { list, name, pw -> viewModel.compressToZipOp(list, name, pw) },
                             onBack = { activeToolId = null },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     "hidden_files" -> {
@@ -1379,7 +1582,10 @@ fun MainAppContent(
                             },
                             onDeleteRecord = { rec -> viewModel.deleteHiddenItemPermanently(rec) },
                             listFolderChildren = { rec -> viewModel.listHiddenFolderChildren(rec) },
-                            onBack = { activeToolId = null }
+                            onBack = { activeToolId = null },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     "advanced_transfer" -> {
@@ -1431,7 +1637,10 @@ fun MainAppContent(
                             allFiles = allIndexedOrLoadedFiles,
                             onCreateProtectedBundle = { list, name, pw -> viewModel.compressToZipOp(list, name, pw) },
                             onBack = { activeToolId = null },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     // 4. Batch File Studio
@@ -1448,7 +1657,10 @@ fun MainAppContent(
                                 viewModel.batchOrganizeByCategoryOp(items)
                             },
                             onBack = { activeToolId = null },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     // 5. PDF Professional Toolkit
@@ -1516,7 +1728,11 @@ fun MainAppContent(
                             vaultRepository = viewModel.secureVaultRepository,
                             onBackToTools = { activeToolId = null },
                             onOpenPremiumPaywall = { viewModel.openPremium() },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() },
+                            onModeChanged = { vaultMode = it }
                         )
                     }
                     // 10. Cloud Backup & Sync
@@ -1538,7 +1754,11 @@ fun MainAppContent(
                             onInspectZip = { file, pw -> viewModel.inspectZipOp(file, pw) },
                             onVerifyZip = { file, pw -> viewModel.verifyArchiveOp(file, pw) },
                             onBack = { activeToolId = null },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() },
+                            onModeChanged = { archiveManagerMode = it }
                         )
                     }
                     // 12. AI File Assistant
@@ -1571,7 +1791,10 @@ fun MainAppContent(
                         DigitalNotesScreen(
                             noteRepository = viewModel.noteRepository,
                             onBack = { activeToolId = null },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                            externalSearchQuery = searchQuery,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() },
+                            onScreenChanged = { blockNoteScreen = it }
                         )
                     }
                     // Account & Profile Page
@@ -1666,7 +1889,10 @@ fun MainAppContent(
                             onDecryptNote = { item -> viewModel.decryptSecuredNote(item) },
                             onExportEncryptedBackup = { pw -> viewModel.exportEncryptedVaultBackupOp(pw) },
                             onBack = { activeToolId = null },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     "cloud_transfer" -> {
@@ -1709,7 +1935,11 @@ fun MainAppContent(
                             onInspectZip = { file, pw -> viewModel.inspectZipOp(file, pw) },
                             onVerifyZip = { file, pw -> viewModel.verifyArchiveOp(file, pw) },
                             onBack = { activeToolId = null },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() },
+                            onModeChanged = { archiveManagerMode = it }
                         )
                     }
                     "media_converter" -> {
@@ -1725,7 +1955,10 @@ fun MainAppContent(
                             allFiles = allIndexedOrLoadedFiles,
                             onCreateProtectedBundle = { list, name, pw -> viewModel.compressToZipOp(list, name, pw) },
                             onBack = { activeToolId = null },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     "file_history" -> {
@@ -1771,32 +2004,6 @@ fun MainAppContent(
                             onShowMessage = { msg -> viewModel.showSnackbar(msg) }
                         )
                     }
-                    "search_page", "global_search_page", "advanced_search" -> {
-                        SearchPage(
-                            allFiles = allIndexedOrLoadedFiles,
-                            externalAccounts = externalAccounts,
-                            initialQuery = initialSearchQuery,
-                            onFileClick = { file ->
-                                openFileItem(file)
-                            },
-                            onFolderClick = { folder ->
-                                viewModel.loadDirectory(folder.path)
-                                activeToolId = null
-                                viewModel.selectTab(1)
-                            },
-                            onDownloadCloudFile = { file ->
-                                viewModel.showSnackbar("Downloaded ${file.name} to local storage")
-                            },
-                            onShareCloudFile = { file ->
-                                viewModel.showSnackbar("Shared cloud link for ${file.name}")
-                            },
-                            onBack = { activeToolId = null },
-                            searchHistory = appSettings.searchHistory,
-                            incognitoMode = appSettings.incognitoBrowsing,
-                            onSubmitSearch = { query -> viewModel.addSearchHistoryQuery(query) },
-                            onClearHistory = { viewModel.clearSearchHistory() }
-                        )
-                    }
                     "file_comparison" -> {
                         FileComparisonPage(
                             allFiles = allIndexedOrLoadedFiles,
@@ -1835,7 +2042,10 @@ fun MainAppContent(
                                 activeToolId = null
                                 viewModel.selectTab(1)
                             },
-                            onBack = { activeToolId = null }
+                            onBack = { activeToolId = null },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     // "quick_videos" is handled in the unified "video_player", "quick_videos", "videos" branch above.
@@ -1869,7 +2079,9 @@ fun MainAppContent(
                             onCreateFolder = { parent, name -> viewModel.createFolderForPicker(parent, name) },
                             favoritePaths = favoritePaths,
                             onToggleFavorite = { doc -> viewModel.toggleFavorite(doc) },
-                            onBack = { activeToolId = null }
+                            onBack = { activeToolId = null },
+                            externalSearchQuery = searchQuery,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     "quick_trash", "trash" -> {
@@ -1901,7 +2113,10 @@ fun MainAppContent(
                                 viewModel.dismissMissingLocationPrompt()
                             },
                             onShowMessage = { msg -> viewModel.showSnackbar(msg) },
-                            onBack = { activeToolId = null }
+                            onBack = { activeToolId = null },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     "quick_favorite", "favorites" -> {
@@ -1938,7 +2153,10 @@ fun MainAppContent(
                             onRemoveSelected = { items ->
                                 viewModel.removeSelectedFavoriteItems(items)
                             },
-                            onBack = { activeToolId = null }
+                            onBack = { activeToolId = null },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     "quick_cloud_storage" -> {
@@ -2026,7 +2244,10 @@ fun MainAppContent(
                             onClearAuthError = {
                                 viewModel.cloudController.clearAuthFeedback()
                             },
-                            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     else -> {
@@ -2072,7 +2293,10 @@ fun MainAppContent(
                             vaultManager = viewModel.vaultManager,
                             musicUiState = musicState,
                             onMusicPrevious = { viewModel.musicController.skipPrevious() },
-                            onMusicNext = { viewModel.musicController.skipNext() }
+                            onMusicNext = { viewModel.musicController.skipNext() },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
 
                         1 -> {
@@ -2180,7 +2404,10 @@ fun MainAppContent(
                             indexedFiles = indexedFiles,
                             onRescan = { viewModel.manualRescan() },
                             folderFirstSorting = appSettings.folderFirstSorting,
-                            confirmBeforeDelete = appSettings.confirmBeforeDelete
+                            confirmBeforeDelete = appSettings.confirmBeforeDelete,
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                         }
 
@@ -2223,7 +2450,10 @@ fun MainAppContent(
                             onOpenConverter = { activeToolId = "file_converter" },
                             onOpenWifiTransfer = { activeToolId = "nearby_devices" },
                             onOpenAiAssistant = { activeToolId = "ai_file_assistant" },
-                            onSeeAllTools = { viewModel.selectTab(3) }
+                            onSeeAllTools = { viewModel.selectTab(3) },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
 
                         3 -> ToolsScreen(
@@ -2232,7 +2462,9 @@ fun MainAppContent(
                             },
                             isPremiumActive = viewModel.vaultManager.isPremiumActive(),
                             onOpenPremiumPaywall = { activeToolId = "subscription_page" },
-                            isPrivateVaultEnabled = appSettings.privateVaultEnabled
+                            isPrivateVaultEnabled = appSettings.privateVaultEnabled,
+                            externalSearchQuery = searchQuery,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
 
                         4 -> SettingsScreen(
@@ -2347,7 +2579,10 @@ fun MainAppContent(
                             onToggleNotifyVibrate = { enabled -> viewModel.setNotificationVibrateEnabled(enabled) },
                             onSendTestNotification = { viewModel.sendTestNotification() },
                             onPermissionUpdated = { viewModel.refreshPermissionAudit() },
-                            onRunDiagnostics = { viewModel.runDiagnosticsReport() }
+                            onRunDiagnostics = { viewModel.runDiagnosticsReport() },
+                            externalSearchQuery = searchQuery,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() },
+                            onSubPageChanged = { isSettingsInSubPage = it }
                         )
                     }
                 }
@@ -2495,15 +2730,6 @@ fun MainAppContent(
         )
     }
 
-    // Search Page Trigger: Opens full search page whenever search is requested
-    LaunchedEffect(isSearchOpen) {
-        if (isSearchOpen) {
-            viewModel.closeSearch()
-            initialSearchQuery = ""
-            activeToolId = "search_page"
-        }
-    }
-
     // Notification Center Modal
     if (isNotificationCenterOpen) {
         NotificationCenterModal(
@@ -2639,12 +2865,17 @@ fun MainAppContent(
             onSeekTo = { ms -> viewModel.musicController.seekTo(ms) },
             onToggleShuffle = { viewModel.musicController.toggleShuffle() },
             onCycleRepeat = { viewModel.musicController.cycleRepeatMode() },
-            onToggleFavorite = { track -> viewModel.musicController.toggleFavorite(track.path) },
+            onToggleFavorite = { track -> viewModel.toggleMusicFavorite(track) },
             onJumpToQueueIndex = { idx -> viewModel.musicController.jumpToQueueIndex(idx) },
             onRemoveFromQueue = { idx -> viewModel.musicController.removeFromQueue(idx) },
             onMoveQueueItem = { from, to -> viewModel.musicController.moveQueueItem(from, to) },
             onClearQueue = { viewModel.musicController.clearQueue() },
-            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+            onShowMessage = { msg -> viewModel.showSnackbar(msg) },
+            onAddTrackToPlaylist = { pid, path -> viewModel.musicController.addTrackToPlaylist(pid, path) },
+            onCreatePlaylistAndAdd = { name, path -> viewModel.musicController.createPlaylist(name, listOf(path)) },
+            onSetSleepTimer = { mins -> viewModel.musicController.startSleepTimer(mins) },
+            onCancelSleepTimer = { viewModel.musicController.cancelSleepTimer() },
+            audioSessionIdProvider = { viewModel.musicController.getAudioSessionId() }
         )
     }
 

@@ -62,6 +62,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.util.LocalAppPreferences
 
@@ -83,6 +85,8 @@ fun ToolsScreen(
     isPremiumActive: Boolean = true,
     onOpenPremiumPaywall: () -> Unit = {},
     isPrivateVaultEnabled: Boolean = true,
+    externalSearchQuery: String = "",
+    onClearExternalSearch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
@@ -255,32 +259,26 @@ fun ToolsScreen(
             }
         }
 
-        if (selectedTab == ToolCategoryTab.NORMAL) {
-            // TAB 1: FREE TOOLS
-            items(freeTools.chunked(2)) { rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    rowItems.forEach { tool ->
-                        ToolCardItem(
-                            tool = tool,
-                            isPremium = false,
-                            isPremiumActive = isPremiumActive,
-                            onClick = { onToolClick(tool.id) },
-                            onOpenPremiumPaywall = onOpenPremiumPaywall,
-                            isDark = isDark,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    if (rowItems.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
+        val activeToolsList = if (selectedTab == ToolCategoryTab.NORMAL) freeTools else premiumTools
+        val isPremiumTab = selectedTab == ToolCategoryTab.PREMIUM
+        val displayedTools = if (externalSearchQuery.isBlank()) {
+            activeToolsList
+        } else {
+            activeToolsList.filter {
+                UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, it.title, it.id)
+            }
+        }
+
+        if (displayedTools.isEmpty() && externalSearchQuery.isNotBlank()) {
+            item {
+                UnifiedSearchEmptyState(
+                    query = externalSearchQuery,
+                    onClearSearch = onClearExternalSearch,
+                    testTag = "tools_search_empty_state"
+                )
             }
         } else {
-            // TAB 2: PREMIUM TOOLS
-            items(premiumTools.chunked(2)) { rowItems ->
+            items(displayedTools.chunked(2)) { rowItems ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -288,7 +286,7 @@ fun ToolsScreen(
                     rowItems.forEach { tool ->
                         ToolCardItem(
                             tool = tool,
-                            isPremium = true,
+                            isPremium = isPremiumTab,
                             isPremiumActive = isPremiumActive,
                             onClick = { onToolClick(tool.id) },
                             onOpenPremiumPaywall = onOpenPremiumPaywall,

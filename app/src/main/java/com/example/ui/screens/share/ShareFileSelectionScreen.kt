@@ -74,6 +74,9 @@ import com.example.data.model.FileItem
 import com.example.share.LinkUpShareManager
 import com.example.share.model.FileManifestItem
 import com.example.share.util.ShareSoundManager
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
@@ -95,7 +98,10 @@ fun ShareFileSelectionScreen(
     shareManager: LinkUpShareManager,
     availableLocalFiles: List<FileItem>,
     onRequestStoragePermission: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
@@ -269,9 +275,16 @@ fun ShareFileSelectionScreen(
             }
         }
 
-        val filteredLocalFiles = remember(regularFiles, selectedFilter) {
-            if (selectedFilter == ShareFileFilter.ALL) regularFiles
-            else regularFiles.filter { matchesShareFilter(it, selectedFilter) }
+        val filteredLocalFiles = remember(regularFiles, selectedFilter, externalSearchQuery, externalTypeFilter) {
+            regularFiles.filter { file ->
+                (selectedFilter == ShareFileFilter.ALL || matchesShareFilter(file, selectedFilter)) &&
+                    UnifiedSearchMatcher.matchesFileItem(file, externalSearchQuery, externalTypeFilter)
+            }
+        }
+        val pickedUriItems = remember(selectedItems, externalSearchQuery) {
+            selectedItems.filter {
+                it.localUriString != null && UnifiedSearchMatcher.matchesQuery(it.fileName, externalSearchQuery)
+            }
         }
 
         // File List
@@ -282,7 +295,7 @@ fun ShareFileSelectionScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // SAF Picked Files
-            if (selectedItems.any { it.localUriString != null }) {
+            if (pickedUriItems.isNotEmpty()) {
                 item {
                     Text(
                         text = "Picked via System Browser",
@@ -291,7 +304,7 @@ fun ShareFileSelectionScreen(
                         color = primaryAccent
                     )
                 }
-                items(selectedItems.filter { it.localUriString != null }, key = { it.fileId }) { item ->
+                items(pickedUriItems, key = { it.fileId }) { item ->
                     SelectedManifestItemRow(
                         item = item,
                         isDark = isDark,
@@ -335,39 +348,46 @@ fun ShareFileSelectionScreen(
 
             if (filteredLocalFiles.isEmpty()) {
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                    if (externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL) {
+                        UnifiedSearchEmptyState(
+                            query = externalSearchQuery,
+                            onClearSearch = onClearExternalSearch
+                        )
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.InsertDriveFile,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Text(
-                                text = "No ${selectedFilter.label.lowercase()} files found",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Use Browse above to pick any file, or grant storage access to scan device folders.",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (regularFiles.isEmpty()) {
-                                OutlinedButton(
-                                    onClick = onRequestStoragePermission,
-                                    modifier = Modifier.height(48.dp)
-                                ) {
-                                    Text("Grant Storage Permission", fontSize = 12.sp)
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.InsertDriveFile,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Text(
+                                    text = "No ${selectedFilter.label.lowercase()} files found",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Use Browse above to pick any file, or grant storage access to scan device folders.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (regularFiles.isEmpty()) {
+                                    OutlinedButton(
+                                        onClick = onRequestStoragePermission,
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text("Grant Storage Permission", fontSize = 12.sp)
+                                    }
                                 }
                             }
                         }

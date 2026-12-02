@@ -22,6 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -34,6 +35,7 @@ import com.example.share.LinkUpShareManager
 import com.example.share.ShareScreenDestination
 import com.example.ui.components.FileConflictDialog
 import com.example.ui.screens.toolpages.ToolPageLayout
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.LightPrimaryBlue
@@ -44,7 +46,11 @@ fun LinkUpSharePage(
     onBackToTools: () -> Unit,
     onRequestStoragePermission: () -> Unit = {},
     onFilesChanged: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {},
+    onDestinationChanged: (ShareScreenDestination) -> Unit = {}
 ) {
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
@@ -53,6 +59,10 @@ fun LinkUpSharePage(
     val shareManager = remember { LinkUpShareManager(context) }
     val currentScreen by shareManager.currentScreen.collectAsState()
     val pendingConflict by shareManager.pendingFileConflict.collectAsState()
+
+    LaunchedEffect(currentScreen) {
+        onDestinationChanged(currentScreen)
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -156,7 +166,10 @@ fun LinkUpSharePage(
                         shareManager = shareManager,
                         availableLocalFiles = allAvailableFiles,
                         onRequestStoragePermission = onRequestStoragePermission,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        externalSearchQuery = externalSearchQuery,
+                        externalTypeFilter = externalTypeFilter,
+                        onClearExternalSearch = onClearExternalSearch
                     )
                 }
                 ShareScreenDestination.NEARBY_DISCOVERY -> {
@@ -187,7 +200,9 @@ fun LinkUpSharePage(
                 ShareScreenDestination.TRANSFER_HISTORY -> {
                     TransferHistoryScreen(
                         shareManager = shareManager,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        externalSearchQuery = externalSearchQuery,
+                        onClearExternalSearch = onClearExternalSearch
                     )
                 }
                 ShareScreenDestination.REMOTE_SHARE_CONFIG -> {

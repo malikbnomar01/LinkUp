@@ -1,5 +1,10 @@
 package com.example
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -30,6 +35,8 @@ import com.example.ui.screens.music.MusicMainScreen
 import com.example.ui.screens.quickaccess.DocumentsScreen
 import com.example.ui.screens.quickaccess.DownloadsScreen
 import com.example.ui.screens.quickaccess.FavoritesScreen
+import com.example.ui.search.UnifiedSearchBarStrip
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.LinkUpTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -145,28 +152,49 @@ class CategorySearchAndDownloadsTest {
 
         composeRule.setContent {
             LinkUpTheme {
-                DownloadsScreen(
-                    items = listOf(folder, docFile),
-                    rootPath = rootPath,
-                    currentPath = rootPath,
-                    hasStoragePermission = true,
-                    confirmBeforeDelete = false,
-                    onRequestStoragePermission = {},
-                    onRefresh = {},
-                    onNavigateToFolder = { navigatedFolder = it },
-                    onNavigateUp = {},
-                    onOpenItem = {},
-                    onShareItem = {},
-                    onRenameItem = { _, _ -> },
-                    onMoveItem = { _, _ -> },
-                    onCopyItem = { _, _ -> },
-                    onDeleteItem = { deletedName = it.name },
-                    onToggleFavorite = { favoritedName = it.name },
-                    getQuickFolders = { emptyList() },
-                    listSubdirectories = { emptyList() },
-                    onCreateFolder = { _, _ -> null },
-                    onBack = {}
-                )
+                var searchQuery by remember { mutableStateOf("") }
+                var searchFilter by remember { mutableStateOf(UnifiedSearchTypeFilter.ALL) }
+                Column {
+                    UnifiedSearchBarStrip(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        onClearQuery = { searchQuery = "" },
+                        onClose = {
+                            searchQuery = ""
+                            searchFilter = UnifiedSearchTypeFilter.ALL
+                        },
+                        placeholder = "Search downloads",
+                        showTypeFilters = true,
+                        selectedFilter = searchFilter,
+                        onSelectFilter = { searchFilter = it },
+                        requestFocusOnMount = false
+                    )
+                    DownloadsScreen(
+                        items = listOf(folder, docFile),
+                        rootPath = rootPath,
+                        currentPath = rootPath,
+                        hasStoragePermission = true,
+                        confirmBeforeDelete = false,
+                        onRequestStoragePermission = {},
+                        onRefresh = {},
+                        onNavigateToFolder = { navigatedFolder = it },
+                        onNavigateUp = {},
+                        onOpenItem = {},
+                        onShareItem = {},
+                        onRenameItem = { _, _ -> },
+                        onMoveItem = { _, _ -> },
+                        onCopyItem = { _, _ -> },
+                        onDeleteItem = { deletedName = it.name },
+                        onToggleFavorite = { favoritedName = it.name },
+                        getQuickFolders = { emptyList() },
+                        listSubdirectories = { emptyList() },
+                        onCreateFolder = { _, _ -> null },
+                        onBack = {},
+                        externalSearchQuery = searchQuery,
+                        externalTypeFilter = searchFilter,
+                        onClearExternalSearch = { searchQuery = "" }
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
@@ -175,16 +203,16 @@ class CategorySearchAndDownloadsTest {
         composeRule.onNodeWithText("FlightTicket.pdf").assertIsDisplayed()
 
         // Search filters items case-insensitively and Clear restores
-        composeRule.onNodeWithTag("downloads_search_input").performTextInput("ticket")
+        composeRule.onNodeWithTag("unified_search_input").performTextInput("ticket")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("FlightTicket.pdf").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("Invoices").fetchSemanticsNodes().isEmpty())
 
-        composeRule.onNodeWithTag("downloads_search_input").performTextInput("zzz")
+        composeRule.onNodeWithTag("unified_search_input").performTextInput("zzz")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("downloads_search_empty_state").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("downloads_search_clear").performClick()
+        composeRule.onNodeWithTag("unified_search_clear").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Invoices").assertIsDisplayed()
 
@@ -208,39 +236,56 @@ class CategorySearchAndDownloadsTest {
     }
 
     @Test
-    fun documentsScreenHasIndependentSearch() {
+    fun documentsScreenHasUnifiedSearchWithoutTypeFilters() {
         val doc1 = sampleFile("QuarterlyBudget.xlsx", "/docs/QuarterlyBudget.xlsx", category = FileCategory.DOCUMENTS)
         val doc2 = sampleFile("ProjectNotes.txt", "/docs/ProjectNotes.txt", category = FileCategory.DOCUMENTS)
 
         composeRule.setContent {
             LinkUpTheme {
-                DocumentsScreen(
-                    allDocuments = listOf(doc1, doc2),
-                    hasStoragePermission = true,
-                    confirmBeforeDelete = true,
-                    onRequestStoragePermission = {},
-                    onOpenDocument = {},
-                    onShareDocument = {},
-                    onRenameDocument = { _, _ -> },
-                    onMoveDocument = { _, _ -> },
-                    onCopyDocument = { _, _ -> },
-                    onDeleteDocument = {},
-                    getQuickFolders = { emptyList() },
-                    listSubdirectories = { emptyList() },
-                    onCreateFolder = { _, _ -> null },
-                    onBack = {}
-                )
+                var searchQuery by remember { mutableStateOf("") }
+                Column {
+                    UnifiedSearchBarStrip(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        onClearQuery = { searchQuery = "" },
+                        onClose = { searchQuery = "" },
+                        placeholder = "Search documents",
+                        showTypeFilters = false,
+                        selectedFilter = UnifiedSearchTypeFilter.ALL,
+                        onSelectFilter = {},
+                        requestFocusOnMount = false
+                    )
+                    DocumentsScreen(
+                        allDocuments = listOf(doc1, doc2),
+                        hasStoragePermission = true,
+                        confirmBeforeDelete = true,
+                        onRequestStoragePermission = {},
+                        onOpenDocument = {},
+                        onShareDocument = {},
+                        onRenameDocument = { _, _ -> },
+                        onMoveDocument = { _, _ -> },
+                        onCopyDocument = { _, _ -> },
+                        onDeleteDocument = {},
+                        getQuickFolders = { emptyList() },
+                        listSubdirectories = { emptyList() },
+                        onCreateFolder = { _, _ -> null },
+                        onBack = {},
+                        externalSearchQuery = searchQuery,
+                        onClearExternalSearch = { searchQuery = "" }
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("documents_search_input").performTextInput("budget")
+        composeRule.onAllNodesWithTag("unified_search_filter_row").assertCountEquals(0)
+        composeRule.onNodeWithTag("unified_search_input").performTextInput("budget")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("QuarterlyBudget.xlsx").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("ProjectNotes.txt").fetchSemanticsNodes().isEmpty())
     }
 
     @Test
-    fun favoritesScreenHasIndependentSearch() {
+    fun favoritesScreenFiltersWithUnifiedSearch() {
         val fav1 = FavoriteItem(
             normalizedPath = "/docs/Resume.pdf",
             path = "/docs/Resume.pdf",
@@ -274,18 +319,39 @@ class CategorySearchAndDownloadsTest {
 
         composeRule.setContent {
             LinkUpTheme {
-                FavoritesScreen(
-                    favoriteItems = listOf(fav1, fav2),
-                    onOpenItem = {},
-                    onShareItem = {},
-                    onRemoveFavorite = {},
-                    onRemoveSelected = {},
-                    onBack = {}
-                )
+                var searchQuery by remember { mutableStateOf("") }
+                var searchFilter by remember { mutableStateOf(UnifiedSearchTypeFilter.ALL) }
+                Column {
+                    UnifiedSearchBarStrip(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        onClearQuery = { searchQuery = "" },
+                        onClose = {
+                            searchQuery = ""
+                            searchFilter = UnifiedSearchTypeFilter.ALL
+                        },
+                        placeholder = "Search favorites",
+                        showTypeFilters = true,
+                        selectedFilter = searchFilter,
+                        onSelectFilter = { searchFilter = it },
+                        requestFocusOnMount = false
+                    )
+                    FavoritesScreen(
+                        favoriteItems = listOf(fav1, fav2),
+                        onOpenItem = {},
+                        onShareItem = {},
+                        onRemoveFavorite = {},
+                        onRemoveSelected = {},
+                        onBack = {},
+                        externalSearchQuery = searchQuery,
+                        externalTypeFilter = searchFilter,
+                        onClearExternalSearch = { searchQuery = "" }
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("favorites_search_input").performTextInput("beach")
+        composeRule.onNodeWithTag("unified_search_input").performTextInput("beach")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Beach.jpg").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("Resume.pdf").fetchSemanticsNodes().isEmpty())
@@ -311,40 +377,56 @@ class CategorySearchAndDownloadsTest {
 
         composeRule.setContent {
             LinkUpTheme {
-                GalleryScreen(
-                    state = GalleryUiState(
-                        allImages = listOf(img),
-                        dateGroups = listOf(GalleryDateGroup(key = "2023-11-14", title = "Nov 14, 2023", images = listOf(img))),
-                        permissionState = GalleryPermissionState.GRANTED_FULL
-                    ),
-                    onBack = {},
-                    onRefresh = {},
-                    onToggleFavorite = {},
-                    onShareImages = {},
-                    onDeleteImages = {},
-                    onResolveImageInfo = {
-                        GalleryImageInfo(
-                            image = it,
-                            fileName = it.name,
-                            formattedSize = "1.0 KB",
-                            sizeBytes = it.sizeBytes,
-                            resolutionText = "1920x1080",
-                            dateTimeText = "2023-11-14",
-                            storageLocation = it.parentPath,
-                            mimeType = it.mimeType
-                        )
-                    },
-                    onRequestPermissions = {},
-                    onOpenAppSettings = {}
-                )
+                var searchQuery by remember { mutableStateOf("") }
+                Column {
+                    UnifiedSearchBarStrip(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        onClearQuery = { searchQuery = "" },
+                        onClose = { searchQuery = "" },
+                        placeholder = "Search photos & albums",
+                        showTypeFilters = false,
+                        selectedFilter = UnifiedSearchTypeFilter.ALL,
+                        onSelectFilter = {},
+                        requestFocusOnMount = false
+                    )
+                    GalleryScreen(
+                        state = GalleryUiState(
+                            allImages = listOf(img),
+                            dateGroups = listOf(GalleryDateGroup(key = "2023-11-14", title = "Nov 14, 2023", images = listOf(img))),
+                            permissionState = GalleryPermissionState.GRANTED_FULL
+                        ),
+                        onBack = {},
+                        onRefresh = {},
+                        onToggleFavorite = {},
+                        onShareImages = {},
+                        onDeleteImages = {},
+                        onResolveImageInfo = {
+                            GalleryImageInfo(
+                                image = it,
+                                fileName = it.name,
+                                formattedSize = "1.0 KB",
+                                sizeBytes = it.sizeBytes,
+                                resolutionText = "1920x1080",
+                                dateTimeText = "2023-11-14",
+                                storageLocation = it.parentPath,
+                                mimeType = it.mimeType
+                            )
+                        },
+                        onRequestPermissions = {},
+                        onOpenAppSettings = {},
+                        externalSearchQuery = searchQuery,
+                        onClearExternalSearch = { searchQuery = "" }
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("gallery_photos_grid").assertIsDisplayed()
-        composeRule.onNodeWithTag("gallery_search_input").performTextInput("nomatchxyz")
+        composeRule.onNodeWithTag("unified_search_input").performTextInput("nomatchxyz")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("gallery_search_empty_state").assertIsDisplayed()
-        composeRule.onNodeWithTag("gallery_search_clear").performClick()
+        composeRule.onNodeWithTag("unified_search_clear").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("gallery_photos_grid").assertIsDisplayed()
     }
@@ -366,41 +448,57 @@ class CategorySearchAndDownloadsTest {
         )
         composeRule.setContent {
             LinkUpTheme {
-                MusicMainScreen(
-                    state = MusicUiState(
-                        rawTracksCount = 1,
-                        allTracks = listOf(track)
-                    ),
-                    resolvePlaylistTracks = { emptyList() },
-                    onBack = {},
-                    onPlayTrack = { _, _ -> },
-                    onPlayAll = { _, _ -> },
-                    onPlayNext = {},
-                    onAddToQueue = {},
-                    onToggleFavorite = {},
-                    onCreatePlaylist = { _, _ -> },
-                    onRenamePlaylist = { _, _ -> },
-                    onDeletePlaylist = {},
-                    onAddTrackToPlaylist = { _, _ -> },
-                    onRemoveTrackFromPlaylist = { _, _ -> },
-                    onMoveTrackInPlaylist = { _, _, _ -> },
-                    onClearRecentlyPlayed = {},
-                    onUpdateSettings = {},
-                    onSetSleepTimer = {},
-                    onCancelSleepTimer = {},
-                    onRefreshConnections = {},
-                    onClearMusicCache = { 0L },
-                    onCheckUpdates = { "" },
-                    onOpenFullPlayer = {},
-                    onShowMessage = {}
-                )
+                var searchQuery by remember { mutableStateOf("") }
+                Column {
+                    UnifiedSearchBarStrip(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        onClearQuery = { searchQuery = "" },
+                        onClose = { searchQuery = "" },
+                        placeholder = "Search music, artists & playlists",
+                        showTypeFilters = false,
+                        selectedFilter = UnifiedSearchTypeFilter.ALL,
+                        onSelectFilter = {},
+                        requestFocusOnMount = false
+                    )
+                    MusicMainScreen(
+                        state = MusicUiState(
+                            rawTracksCount = 1,
+                            allTracks = listOf(track)
+                        ),
+                        resolvePlaylistTracks = { emptyList() },
+                        onBack = {},
+                        onPlayTrack = { _, _ -> },
+                        onPlayAll = { _, _ -> },
+                        onPlayNext = {},
+                        onAddToQueue = {},
+                        onToggleFavorite = {},
+                        onCreatePlaylist = { _, _ -> },
+                        onRenamePlaylist = { _, _ -> },
+                        onDeletePlaylist = {},
+                        onAddTrackToPlaylist = { _, _ -> },
+                        onRemoveTrackFromPlaylist = { _, _ -> },
+                        onMoveTrackInPlaylist = { _, _, _ -> },
+                        onClearRecentlyPlayed = {},
+                        onUpdateSettings = {},
+                        onSetSleepTimer = {},
+                        onCancelSleepTimer = {},
+                        onRefreshConnections = {},
+                        onClearMusicCache = { 0L },
+                        onCheckUpdates = { "" },
+                        onOpenFullPlayer = {},
+                        onShowMessage = {},
+                        externalSearchQuery = searchQuery,
+                        onClearExternalSearch = { searchQuery = "" }
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("music_search_input").performTextInput("ocean")
+        composeRule.onNodeWithTag("unified_search_input").performTextInput("ocean")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Ocean Waves").assertIsDisplayed()
-        composeRule.onNodeWithTag("music_search_clear").performClick()
+        composeRule.onNodeWithTag("unified_search_clear").performClick()
         composeRule.waitForIdle()
     }
 }

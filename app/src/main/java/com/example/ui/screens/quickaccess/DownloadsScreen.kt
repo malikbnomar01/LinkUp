@@ -70,7 +70,6 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
-import com.example.ui.components.CategorySearchBar
 import com.example.ui.components.EmptySearchResultsState
 import com.example.ui.components.FileDestinationMode
 import com.example.ui.components.FileDestinationPickerDialog
@@ -79,6 +78,8 @@ import com.example.ui.components.FileMoveToTrashConfirmDialog
 import com.example.ui.components.FileRenameDialog
 import com.example.ui.components.getFileIcon
 import com.example.ui.screens.toolpages.ToolPageLayout
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.util.AppFormatting
 import com.example.util.LocalAppPreferences
@@ -116,18 +117,21 @@ fun DownloadsScreen(
     listSubdirectories: suspend (String) -> List<File>,
     onCreateFolder: suspend (String, String) -> File?,
     onBack: () -> Unit,
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val appPrefs = LocalAppPreferences.current
     val primaryAccent = appPrefs.accentColor
 
-    var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(DownloadsFilter.ALL) }
     var itemForRename by remember { mutableStateOf<FileItem?>(null) }
     var destinationTarget by remember { mutableStateOf<Pair<FileItem, FileDestinationMode>?>(null) }
     var itemForDeleteConfirm by remember { mutableStateOf<FileItem?>(null) }
     var itemForDetails by remember { mutableStateOf<FileItem?>(null) }
+    val isSearchFiltering = externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL
 
     val canNavigateUp = remember(rootPath, currentPath) {
         currentPath.isNotBlank() &&
@@ -147,8 +151,7 @@ fun DownloadsScreen(
         onNavigateUp()
     }
 
-    val filteredItems = remember(items, selectedFilter, searchQuery) {
-        val q = searchQuery.trim().lowercase()
+    val filteredItems = remember(items, selectedFilter, externalSearchQuery, externalTypeFilter) {
         items
             .filter { item ->
                 val matchesCategory = when (selectedFilter) {
@@ -175,11 +178,7 @@ fun DownloadsScreen(
                             item.extension.equals("apk", ignoreCase = true)
                         )
                 }
-                matchesCategory && (
-                    q.isBlank() ||
-                        item.name.lowercase().contains(q) ||
-                        item.extension.lowercase().contains(q)
-                    )
+                matchesCategory && UnifiedSearchMatcher.matchesFileItem(item, externalSearchQuery, externalTypeFilter)
             }
             .sortedWith(
                 compareByDescending<FileItem> { it.isDirectory }
@@ -188,7 +187,7 @@ fun DownloadsScreen(
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(selectedFilter, searchQuery, currentPath) {
+    LaunchedEffect(selectedFilter, externalSearchQuery, externalTypeFilter, currentPath) {
         listState.scrollToItem(0)
     }
 
@@ -221,13 +220,6 @@ fun DownloadsScreen(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            CategorySearchBar(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                placeholder = "Search in Downloads...",
-                testTagPrefix = "downloads_search",
-                accentColor = primaryAccent
-            )
 
             if (canNavigateUp) {
                 Surface(
@@ -352,12 +344,12 @@ fun DownloadsScreen(
                     }
                 }
 
-                filteredItems.isEmpty() && searchQuery.isNotBlank() -> {
+                filteredItems.isEmpty() && isSearchFiltering -> {
                     EmptySearchResultsState(
-                        query = searchQuery.trim(),
+                        query = externalSearchQuery.trim(),
                         categoryLabel = "Downloads",
                         accentColor = primaryAccent,
-                        onClearSearch = { searchQuery = "" },
+                        onClearSearch = onClearExternalSearch,
                         testTag = "downloads_search_empty_state",
                         modifier = Modifier
                             .fillMaxSize()

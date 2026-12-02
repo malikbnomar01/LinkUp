@@ -87,6 +87,9 @@ import com.example.data.cloud.CloudTransferTask
 import com.example.data.model.StorageDevice
 import com.example.ui.components.GlassmorphicLabel
 import com.example.ui.screens.toolpages.ToolPageLayout
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
+import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.util.LocalAppPreferences
 
@@ -121,7 +124,10 @@ fun CloudStorageScreen(
     onSignInWithGoogle: (gmailHint: String, reconnectAccountId: String?) -> Unit,
     onCancelGoogleAuth: () -> Unit,
     onClearAuthError: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    externalSearchQuery: String = "",
+    externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
+    onClearExternalSearch: () -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val accentColor = LocalAppPreferences.current.accentColor
@@ -179,7 +185,10 @@ fun CloudStorageScreen(
             onDeleteItem = onDeleteCloudItem,
             onListSubfoldersForPicker = onListSubfoldersForPicker,
             onCancelTransfer = onCancelTransfer,
-            onDismissTransfer = onDismissTransfer
+            onDismissTransfer = onDismissTransfer,
+            externalSearchQuery = externalSearchQuery,
+            externalTypeFilter = externalTypeFilter,
+            onClearExternalSearch = onClearExternalSearch
         )
     } else {
         ToolPageLayout(
@@ -440,23 +449,47 @@ fun CloudStorageScreen(
                             )
                         }
                     }
+                    val filteredAccounts = if (externalSearchQuery.isBlank()) {
+                        accounts
+                    } else {
+                        accounts.filter { acc ->
+                            UnifiedSearchMatcher.matchesAnyField(
+                                externalSearchQuery,
+                                acc.storageName,
+                                acc.displayName,
+                                acc.emailOrUsername,
+                                acc.provider.displayName
+                            )
+                        }
+                    }
                     item {
                         Text(
-                            text = "Connected Google Drive Accounts (${accounts.size})",
+                            text = "Connected Google Drive Accounts (${filteredAccounts.size})",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    items(accounts, key = { it.id }) { account ->
-                        ConnectedCloudAccountCard(
-                            account = account,
-                            isDark = isDark,
-                            onOpen = { onOpenAccountFolder(account) },
-                            onRefresh = { onRefreshAccount(account) },
-                            onReauthenticate = { openReconnectDialog(account) },
-                            onDisconnect = { disconnectCandidate = account }
-                        )
+                    if (filteredAccounts.isEmpty() && externalSearchQuery.isNotBlank()) {
+                        item {
+                            UnifiedSearchEmptyState(
+                                query = externalSearchQuery,
+                                onClearSearch = onClearExternalSearch,
+                                testTag = "cloud_accounts_search_empty_state",
+                                accentColor = driveColor
+                            )
+                        }
+                    } else {
+                        items(filteredAccounts, key = { it.id }) { account ->
+                            ConnectedCloudAccountCard(
+                                account = account,
+                                isDark = isDark,
+                                onOpen = { onOpenAccountFolder(account) },
+                                onRefresh = { onRefreshAccount(account) },
+                                onReauthenticate = { openReconnectDialog(account) },
+                                onDisconnect = { disconnectCandidate = account }
+                            )
+                        }
                     }
                 }
             }

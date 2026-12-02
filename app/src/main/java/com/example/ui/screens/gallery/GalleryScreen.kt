@@ -77,8 +77,8 @@ import com.example.data.gallery.GalleryLibraryStore
 import com.example.data.gallery.GalleryPermissionState
 import com.example.data.gallery.GalleryTopTab
 import com.example.data.gallery.GalleryUiState
-import com.example.ui.components.CategorySearchBar
-import com.example.ui.components.EmptySearchResultsState
+import com.example.ui.search.UnifiedSearchEmptyState
+import com.example.ui.search.UnifiedSearchMatcher
 import java.io.File
 
 /**
@@ -105,9 +105,10 @@ fun GalleryScreen(
     onCopyImage: (GalleryImage, String) -> Unit = { _, _ -> },
     getQuickFolders: () -> List<File> = { emptyList() },
     listSubdirectories: suspend (String) -> List<File> = { emptyList() },
-    onCreateFolder: suspend (String, String) -> File? = { _, _ -> null }
+    onCreateFolder: suspend (String, String) -> File? = { _, _ -> null },
+    externalSearchQuery: String = "",
+    onClearExternalSearch: () -> Unit = {}
 ) {
-    var searchQuery by remember { mutableStateOf("") }
     var bottomSection by remember { mutableStateOf(GalleryBottomSection.PHOTOS) }
     var topTab by remember { mutableStateOf(GalleryTopTab.PHOTOS) }
     var selectedAlbumId by remember { mutableStateOf<String?>(null) }
@@ -139,12 +140,10 @@ fun GalleryScreen(
     val favoritesGridState = rememberLazyGridState()
     val albumDetailGridState = remember(selectedAlbumId) { LazyGridState() }
 
-    val filteredAllImages = remember(state.allImages, searchQuery) {
-        val q = searchQuery.trim()
-        if (q.isEmpty()) state.allImages
+    val filteredAllImages = remember(state.allImages, externalSearchQuery) {
+        if (externalSearchQuery.isBlank()) state.allImages
         else state.allImages.filter {
-            it.name.contains(q, ignoreCase = true) ||
-                it.bucketName.contains(q, ignoreCase = true)
+            UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, it.name, it.bucketName)
         }
     }
 
@@ -153,33 +152,30 @@ fun GalleryScreen(
         else GalleryLibraryStore.groupImagesByDate(state.allImages)
     }
 
-    val filteredDateGroups = remember(baseDateGroups, filteredAllImages, searchQuery) {
-        if (searchQuery.isBlank()) baseDateGroups
+    val filteredDateGroups = remember(baseDateGroups, filteredAllImages, externalSearchQuery) {
+        if (externalSearchQuery.isBlank()) baseDateGroups
         else GalleryLibraryStore.groupImagesByDate(filteredAllImages)
     }
 
-    val filteredAlbums = remember(state.albums, searchQuery) {
-        val q = searchQuery.trim()
-        if (q.isEmpty()) {
+    val filteredAlbums = remember(state.albums, externalSearchQuery) {
+        if (externalSearchQuery.isBlank()) {
             state.albums
         } else {
             state.albums.mapNotNull { album ->
-                val matchingImages = if (album.name.contains(q, ignoreCase = true)) {
+                val matchingImages = if (UnifiedSearchMatcher.matchesQuery(album.name, externalSearchQuery)) {
                     album.images
                 } else {
-                    album.images.filter { it.name.contains(q, ignoreCase = true) }
+                    album.images.filter { UnifiedSearchMatcher.matchesQuery(it.name, externalSearchQuery) }
                 }
                 if (matchingImages.isEmpty()) null else album.copy(images = matchingImages)
             }
         }
     }
 
-    val filteredFavoriteImages = remember(state.favoriteImages, searchQuery) {
-        val q = searchQuery.trim()
-        if (q.isEmpty()) state.favoriteImages
+    val filteredFavoriteImages = remember(state.favoriteImages, externalSearchQuery) {
+        if (externalSearchQuery.isBlank()) state.favoriteImages
         else state.favoriteImages.filter {
-            it.name.contains(q, ignoreCase = true) ||
-                it.bucketName.contains(q, ignoreCase = true)
+            UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, it.name, it.bucketName)
         }
     }
 
@@ -553,22 +549,6 @@ fun GalleryScreen(
                         onOpenSettings = onOpenAppSettings
                     )
                 } else {
-                    if (!isSelectionMode) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            CategorySearchBar(
-                                query = searchQuery,
-                                onQueryChange = { searchQuery = it },
-                                placeholder = "Search images...",
-                                testTagPrefix = "gallery_search",
-                                accentColor = GalleryPalette.RedAccent
-                            )
-                        }
-                    }
-
                     AnimatedContent(
                         targetState = Triple(bottomSection, topTab, activeAlbum?.id),
                         transitionSpec = {
@@ -588,13 +568,12 @@ fun GalleryScreen(
                                             modifier = Modifier.testTag("gallery_favorites_empty")
                                         )
                                     }
-                                    filteredFavoriteImages.isEmpty() && searchQuery.isNotBlank() -> {
-                                        EmptySearchResultsState(
-                                            query = searchQuery.trim(),
-                                            categoryLabel = "favorite images",
-                                            accentColor = GalleryPalette.RedAccent,
-                                            onClearSearch = { searchQuery = "" },
+                                    filteredFavoriteImages.isEmpty() && externalSearchQuery.isNotBlank() -> {
+                                        UnifiedSearchEmptyState(
+                                            query = externalSearchQuery,
+                                            onClearSearch = onClearExternalSearch,
                                             testTag = "gallery_search_empty_state",
+                                            accentColor = GalleryPalette.RedAccent,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -622,13 +601,12 @@ fun GalleryScreen(
                                 if (albumId != null) {
                                     val album = filteredAlbums.firstOrNull { it.id == albumId }
                                     when {
-                                        (album == null || album.images.isEmpty()) && searchQuery.isNotBlank() -> {
-                                            EmptySearchResultsState(
-                                                query = searchQuery.trim(),
-                                                categoryLabel = "images",
-                                                accentColor = GalleryPalette.RedAccent,
-                                                onClearSearch = { searchQuery = "" },
+                                        (album == null || album.images.isEmpty()) && externalSearchQuery.isNotBlank() -> {
+                                            UnifiedSearchEmptyState(
+                                                query = externalSearchQuery,
+                                                onClearSearch = onClearExternalSearch,
                                                 testTag = "gallery_search_empty_state",
+                                                accentColor = GalleryPalette.RedAccent,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                         }
@@ -674,13 +652,12 @@ fun GalleryScreen(
                                                 modifier = Modifier.testTag("gallery_albums_empty")
                                             )
                                         }
-                                        filteredAlbums.isEmpty() && searchQuery.isNotBlank() -> {
-                                            EmptySearchResultsState(
-                                                query = searchQuery.trim(),
-                                                categoryLabel = "albums",
-                                                accentColor = GalleryPalette.RedAccent,
-                                                onClearSearch = { searchQuery = "" },
+                                        filteredAlbums.isEmpty() && externalSearchQuery.isNotBlank() -> {
+                                            UnifiedSearchEmptyState(
+                                                query = externalSearchQuery,
+                                                onClearSearch = onClearExternalSearch,
                                                 testTag = "gallery_search_empty_state",
+                                                accentColor = GalleryPalette.RedAccent,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                         }
@@ -719,13 +696,12 @@ fun GalleryScreen(
                                                 modifier = Modifier.testTag("gallery_photos_empty")
                                             )
                                         }
-                                        filteredDateGroups.isEmpty() && searchQuery.isNotBlank() -> {
-                                            EmptySearchResultsState(
-                                                query = searchQuery.trim(),
-                                                categoryLabel = "images",
-                                                accentColor = GalleryPalette.RedAccent,
-                                                onClearSearch = { searchQuery = "" },
+                                        filteredDateGroups.isEmpty() && externalSearchQuery.isNotBlank() -> {
+                                            UnifiedSearchEmptyState(
+                                                query = externalSearchQuery,
+                                                onClearSearch = onClearExternalSearch,
                                                 testTag = "gallery_search_empty_state",
+                                                accentColor = GalleryPalette.RedAccent,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                         }
