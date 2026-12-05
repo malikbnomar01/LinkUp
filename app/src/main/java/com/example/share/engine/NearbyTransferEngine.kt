@@ -663,11 +663,9 @@ class NearbyTransferEngine(
             val buffer = ByteArray(CHUNK_SIZE)
 
             for ((index, item) in manifest.items.withIndex()) {
-                val targetDir = LinkupStorageManager.getDestinationDirectoryForFile(
-                    context = appContext,
-                    fileName = item.fileName,
-                    mimeType = item.mimeType,
-                    isDownload = false
+                val targetDir = LinkupStorageManager.getSubfolder(
+                    appContext,
+                    com.example.data.local.LinkupFolderCategory.RECEIVED
                 )
                 val cleanName = LinkupStorageManager.sanitizeFileName(item.fileName)
                 val existingCandidate = File(targetDir, cleanName)

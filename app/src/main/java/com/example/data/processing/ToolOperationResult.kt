@@ -21,8 +21,15 @@ sealed class ToolResult<out T> {
 
 object StorageOutputHelper {
 
-    fun getOutputDirectory(context: Context, subfolder: String = "Documents"): File {
+    fun getOutputDirectory(context: Context, subfolder: String = "Created"): File {
         return com.example.data.local.LinkupStorageManager.getSubfolder(context, subfolder)
+    }
+
+    fun getOperationDirectory(
+        context: Context,
+        category: com.example.data.local.LinkupFolderCategory
+    ): File {
+        return com.example.data.local.LinkupStorageManager.getSubfolder(context, category)
     }
 
     fun resolveUniqueFile(directory: File, desiredName: String, fallbackExt: String = ""): File {
@@ -46,7 +53,7 @@ object StorageOutputHelper {
     fun getDefaultDownloadsDir(context: Context): File {
         return com.example.data.local.LinkupStorageManager.getSubfolder(
             context,
-            com.example.data.local.LinkupFolderCategory.DOWNLOADS
+            com.example.data.local.LinkupFolderCategory.DOWNLOADED
         )
     }
 }

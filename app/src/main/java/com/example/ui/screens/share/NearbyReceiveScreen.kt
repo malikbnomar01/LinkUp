@@ -261,7 +261,7 @@ fun NearbyReceiveScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Incoming files auto-organize by type into ${storageStatus.displayPath}",
+                        text = "Incoming files are automatically saved to ${storageStatus.displayPath}/Received",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 15.sp

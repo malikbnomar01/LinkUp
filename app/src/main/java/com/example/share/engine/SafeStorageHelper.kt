@@ -45,23 +45,20 @@ object SafeStorageHelper {
     }
 
     /**
-     * Resolves the Linkup root directory for received files in real device storage.
+     * Resolves the Linkup/Received directory for all incoming shared files in real device storage.
      */
     fun getReceivedFilesDirectory(context: Context): File {
-        return com.example.data.local.LinkupStorageManager.getLinkupRootDirectory(context)
+        return com.example.data.local.LinkupStorageManager.getSubfolder(
+            context,
+            com.example.data.local.LinkupFolderCategory.RECEIVED
+        )
     }
 
     /**
-     * Resolves the type-appropriate Linkup subfolder (Documents, Images, Videos, Music, Archives, Downloads, Other)
-     * for an incoming shared file.
+     * Resolves the Linkup/Received directory for an incoming shared file.
      */
     fun getReceivedDirectoryForFile(context: Context, fileName: String, mimeType: String? = null): File {
-        return com.example.data.local.LinkupStorageManager.getDestinationDirectoryForFile(
-            context = context,
-            fileName = fileName,
-            mimeType = mimeType,
-            isDownload = false
-        )
+        return getReceivedFilesDirectory(context)
     }
 
     /**

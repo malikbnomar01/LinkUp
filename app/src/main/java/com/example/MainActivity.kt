@@ -173,10 +173,56 @@ class MainActivity : FragmentActivity() {
                     onConsumeCloudOAuthRedirect = { pendingCloudOAuthRedirectUri.value = null },
                     launcherShortcutCounter = launcherShortcutCounter.value,
                     pendingLauncherShortcutRoute = pendingLauncherShortcutRoute.value,
-                    onConsumeLauncherShortcut = { pendingLauncherShortcutRoute.value = null }
+                    onConsumeLauncherShortcut = { pendingLauncherShortcutRoute.value = null },
+                    onEnterVideoPipMode = { enterVideoPipMode() }
                 )
             }
         }
+    }
+
+    private fun enterVideoPipMode() {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val st = viewModel.videoController.playbackState.value
+            if (!st.isPlayerOpen || st.currentVideo == null) return
+            val videoSize = viewModel.videoController.getExoPlayer()?.videoSize
+            val w = videoSize?.width?.takeIf { it > 0 } ?: 16
+            val h = videoSize?.height?.takeIf { it > 0 } ?: 9
+            val rawNumeric = w.toFloat() / h.toFloat().coerceAtLeast(1f)
+            val safeRatio = when {
+                rawNumeric < 0.45f -> android.util.Rational(9, 20)
+                rawNumeric > 2.35f -> android.util.Rational(21, 9)
+                else -> android.util.Rational(w, h)
+            }
+            val builder = android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(safeRatio)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                builder.setAutoEnterEnabled(st.isPlaying)
+            }
+            val entered = runCatching { enterPictureInPictureMode(builder.build()) }.getOrDefault(false)
+            if (entered) {
+                viewModel.videoController.setPipMode(true)
+            }
+        } else {
+            viewModel.showSnackbar("Picture-in-Picture requires Android 8.0 or higher")
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val st = viewModel.videoController.playbackState.value
+        if (st.isPlayerOpen && st.currentVideo != null && st.isPlaying &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
+        ) {
+            enterVideoPipMode()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: android.content.res.Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        viewModel.videoController.setPipMode(isInPictureInPictureMode)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -239,7 +285,8 @@ fun MainAppContent(
     onConsumeCloudOAuthRedirect: () -> Unit = {},
     launcherShortcutCounter: Int = 0,
     pendingLauncherShortcutRoute: String? = null,
-    onConsumeLauncherShortcut: () -> Unit = {}
+    onConsumeLauncherShortcut: () -> Unit = {},
+    onEnterVideoPipMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -268,6 +315,7 @@ fun MainAppContent(
     val dashboardStats by viewModel.dashboardStats.collectAsState()
     val showHiddenFiles by viewModel.showHiddenFiles.collectAsState()
     val permissionStatus by viewModel.permissionStatus.collectAsState()
+    val linkupStorageStatus by viewModel.linkupStorageStatus.collectAsState()
     val appSettings by viewModel.appSettings.collectAsState()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsState()
     val permissionAudit by viewModel.permissionAudit.collectAsState()
@@ -823,13 +871,15 @@ fun MainAppContent(
     BackHandler {
         if (activeReaderDocument != null) {
             viewModel.closeDocumentReader()
-        } else if (videoPlaybackState.isFullscreen) {
-            viewModel.videoController.setFullscreen(false)
-        } else if (videoPlaybackState.isPlayerOpen) {
-            viewModel.videoController.exitPlayerWithoutBackground()
-            if (standaloneVideoPlayerLaunched) {
-                standaloneVideoPlayerLaunched = false
-                activeToolId = null
+        } else if (videoPlaybackState.isPlayerOpen || videoPlaybackState.isFullscreen) {
+            if (videoPlaybackState.isLocked) {
+                viewModel.videoController.toggleLock()
+            } else {
+                viewModel.videoController.exitPlayerWithoutBackground()
+                if (standaloneVideoPlayerLaunched) {
+                    standaloneVideoPlayerLaunched = false
+                    activeToolId = null
+                }
             }
         } else if (musicState.isFullPlayerOpen) {
             viewModel.musicController.closeFullPlayer()
@@ -870,10 +920,8 @@ fun MainAppContent(
 
     val hideBottomNavForShortcut = isLauncherShortcutSession && activeToolId != null
     val isFullScreenDocReaderOpen = activeReaderDocument != null
-    val isVideoPlayerShowing = (activeToolId in listOf("video_player", "quick_videos", "videos") &&
-        videoPlaybackState.isPlayerOpen &&
-        (activeToolId == "video_player" || videoPlaybackState.currentVideo != null)) ||
-        (videoPlaybackState.isFullscreen && videoPlaybackState.currentVideo != null)
+    val isVideoPlayerShowing = (videoPlaybackState.isPlayerOpen || videoPlaybackState.isFullscreen) &&
+        videoPlaybackState.currentVideo != null
     val isFullMusicPlayerShowing = musicState.isFullPlayerOpen && musicState.currentTrack != null
     val activeCloudAccountName = cloudAccounts
         .firstOrNull { it.id == cloudBrowserState.activeAccountId }
@@ -978,7 +1026,7 @@ fun MainAppContent(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
-            if (!isFullScreenDocReaderOpen) {
+            if (!isFullScreenDocReaderOpen && !isVideoPlayerShowing) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     LinkUpTopBar(
                         onThemeToggleClick = { viewModel.toggleTheme() },
@@ -1006,7 +1054,7 @@ fun MainAppContent(
             }
         },
         bottomBar = {
-            if (!isFullScreenDocReaderOpen) {
+            if (!isFullScreenDocReaderOpen && !isVideoPlayerShowing) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     val isVideoRouteActive = activeToolId in listOf("video_player", "quick_videos", "videos") ||
                         videoPlaybackState.isPlayerOpen
@@ -1121,80 +1169,7 @@ fun MainAppContent(
                         onClearExternalSearch = { viewModel.clearSearchQuery() }
                     )
                     "video_player", "quick_videos", "videos" -> {
-                        val showPlayerScreen = videoPlaybackState.isPlayerOpen &&
-                            (activeToolId == "video_player" || videoPlaybackState.currentVideo != null)
-                        if (showPlayerScreen && !videoPlaybackState.isFullscreen) {
-                            com.example.ui.screens.videos.SharedVideoPlayerScreen(
-                                playbackState = videoPlaybackState,
-                                castState = videoCastState,
-                                exoPlayerProvider = { viewModel.videoController.getExoPlayer() },
-                                onBackWithoutBackground = {
-                                    viewModel.videoController.exitPlayerWithoutBackground()
-                                    if (standaloneVideoPlayerLaunched) {
-                                        standaloneVideoPlayerLaunched = false
-                                        activeToolId = null
-                                    }
-                                },
-                                onTogglePlayPause = { viewModel.videoController.togglePlayPause() },
-                                onSeekTo = { pos -> viewModel.videoController.seekTo(pos) },
-                                onSeekBy = { delta -> viewModel.videoController.seekBy(delta) },
-                                onVolumeChange = { vol -> viewModel.videoController.setVolume(vol) },
-                                onToggleMute = { viewModel.videoController.toggleMute() },
-                                onSpeedChange = { spd -> viewModel.videoController.setPlaybackSpeed(spd) },
-                                onToggleFullscreen = { viewModel.videoController.toggleFullscreen() },
-                                onToggleControls = { viewModel.videoController.toggleControlsVisibility() },
-                                onInteractionKeepAlive = { viewModel.videoController.showControlsTemporarily() },
-                                onSelectSubtitle = { id -> viewModel.videoController.selectSubtitleTrack(id) },
-                                onStartCastDiscovery = { viewModel.videoController.castController.startDiscovery() },
-                                onStopCastDiscovery = { viewModel.videoController.castController.stopDiscovery() },
-                                onRefreshCastDevices = { viewModel.videoController.castController.refreshRoutes() },
-                                onSelectCastDevice = { dev ->
-                                    val vid = videoPlaybackState.currentVideo ?: return@SharedVideoPlayerScreen
-                                    viewModel.videoController.castController.connectAndCast(
-                                        dev,
-                                        vid,
-                                        videoPlaybackState.positionMs
-                                    )
-                                },
-                                onToggleCastPlayPause = { viewModel.videoController.castController.toggleCastPlayPause() },
-                                onSeekCast = { pos -> viewModel.videoController.castController.seekCastTo(pos) },
-                                onDisconnectCast = { viewModel.videoController.castController.disconnect() },
-                                onPlayInBackground = {
-                                    viewModel.videoController.activateBackgroundPlayback()
-                                    if (standaloneVideoPlayerLaunched) {
-                                        standaloneVideoPlayerLaunched = false
-                                        activeToolId = null
-                                    }
-                                },
-                                onSelectQueueVideo = { item ->
-                                    viewModel.videoController.openVideo(
-                                        item,
-                                        queue = videoPlaybackState.queue,
-                                        startFromBeginning = false,
-                                        autoPlay = true
-                                    )
-                                },
-                                onStartFromBeginning = {
-                                    val vid = videoPlaybackState.currentVideo ?: return@SharedVideoPlayerScreen
-                                    viewModel.videoController.openVideo(
-                                        vid,
-                                        queue = videoPlaybackState.queue,
-                                        startFromBeginning = true,
-                                        autoPlay = true
-                                    )
-                                },
-                                onAssignCategory = { vid, target ->
-                                    viewModel.videoController.setVideoCategory(vid, target)
-                                },
-                                onShareVideo = { vid ->
-                                    when (val res = com.example.util.ShareHelper.shareFiles(context, listOf(vid.toFileItem()))) {
-                                        is com.example.util.ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
-                                        is com.example.util.ShareActionResult.Launched -> Unit
-                                    }
-                                }
-                            )
-                        } else {
-                            com.example.ui.screens.videos.VideosHubScreen(
+                        com.example.ui.screens.videos.VideosHubScreen(
                                 libraryState = videoUiState,
                                 playbackState = videoPlaybackState,
                                 castState = videoCastState,
@@ -1251,10 +1226,14 @@ fun MainAppContent(
                                         is com.example.util.ShareActionResult.Launched -> Unit
                                     }
                                 },
+                                favoritePaths = favoritePaths,
+                                confirmBeforeDelete = appSettings.confirmBeforeDelete,
+                                showVideoHistory = appSettings.showVideoHistory,
+                                onToggleFavorite = { vid -> viewModel.toggleFavoriteVideo(vid) },
+                                onDeleteVideo = { vid -> viewModel.moveVideoToTrash(vid) },
                                 externalSearchQuery = searchQuery,
                                 onClearExternalSearch = { viewModel.clearSearchQuery() }
                             )
-                        }
                     }
                     "music_player", "quick_music" -> {
                         MusicMainScreen(
@@ -2415,6 +2394,7 @@ fun MainAppContent(
                             devices = storageDevices,
                             recentFiles = recentFiles,
                             hasStoragePermission = viewModel.hasStoragePermission(),
+                            linkupStorageStatus = linkupStorageStatus,
                             onRequestStoragePermission = requestStorageAccess,
                             scanState = scanState,
                             dashboardStats = dashboardStats,
@@ -2463,6 +2443,7 @@ fun MainAppContent(
                             isPremiumActive = viewModel.vaultManager.isPremiumActive(),
                             onOpenPremiumPaywall = { activeToolId = "subscription_page" },
                             isPrivateVaultEnabled = appSettings.privateVaultEnabled,
+                            showHiddenSpace = appSettings.showHiddenFiles,
                             externalSearchQuery = searchQuery,
                             onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
@@ -2879,16 +2860,22 @@ fun MainAppContent(
         )
     }
 
-    if (videoPlaybackState.isFullscreen && videoPlaybackState.currentVideo != null) {
+    if (isVideoPlayerShowing) {
         com.example.ui.screens.videos.SharedVideoPlayerScreen(
             playbackState = videoPlaybackState,
             castState = videoCastState,
             exoPlayerProvider = { viewModel.videoController.getExoPlayer() },
-            onBackWithoutBackground = { viewModel.videoController.setFullscreen(false) },
+            onBackWithoutBackground = {
+                viewModel.videoController.exitPlayerWithoutBackground()
+                if (standaloneVideoPlayerLaunched) {
+                    standaloneVideoPlayerLaunched = false
+                    activeToolId = null
+                }
+            },
             onTogglePlayPause = { viewModel.videoController.togglePlayPause() },
             onSeekTo = { pos -> viewModel.videoController.seekTo(pos) },
             onSeekBy = { delta -> viewModel.videoController.seekBy(delta) },
-            onVolumeChange = { vol -> viewModel.videoController.setVolume(vol) },
+            onVolumeChange = { vol -> viewModel.videoController.setVolume(vol, updateSystemStream = true) },
             onToggleMute = { viewModel.videoController.toggleMute() },
             onSpeedChange = { spd -> viewModel.videoController.setPlaybackSpeed(spd) },
             onToggleFullscreen = { viewModel.videoController.toggleFullscreen() },
@@ -2910,11 +2897,7 @@ fun MainAppContent(
             onSeekCast = { pos -> viewModel.videoController.castController.seekCastTo(pos) },
             onDisconnectCast = { viewModel.videoController.castController.disconnect() },
             onPlayInBackground = {
-                viewModel.videoController.activateBackgroundPlayback()
-                if (standaloneVideoPlayerLaunched) {
-                    standaloneVideoPlayerLaunched = false
-                    activeToolId = null
-                }
+                viewModel.videoController.toggleBackgroundPlaybackMode()
             },
             onSelectQueueVideo = { item ->
                 viewModel.videoController.openVideo(
@@ -2941,15 +2924,80 @@ fun MainAppContent(
                     is com.example.util.ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
                     is com.example.util.ShareActionResult.Launched -> Unit
                 }
+            },
+            audioSessionIdProvider = { viewModel.videoController.getAudioSessionId() },
+            hasPreviousVideo = viewModel.videoController.hasPreviousVideoInQueue(),
+            hasNextVideo = viewModel.videoController.hasNextVideoInQueue(),
+            onSkipPrevious = { viewModel.videoController.skipToPreviousInQueue() },
+            onSkipNext = { viewModel.videoController.skipToNextInQueue() },
+            onBrightnessChange = { brightness -> viewModel.videoController.setBrightness(brightness) },
+            onToggleLock = { viewModel.videoController.toggleLock() },
+            onToggleNightMode = { viewModel.videoController.toggleNightMode() },
+            onToggleShuffle = { viewModel.videoController.toggleShuffle() },
+            onCycleLoopMode = { viewModel.videoController.cycleLoopMode() },
+            onSetLoopMode = { mode -> viewModel.videoController.setLoopMode(mode) },
+            onStartSleepTimer = { mins -> viewModel.videoController.startSleepTimer(mins) },
+            onCancelSleepTimer = { viewModel.videoController.cancelSleepTimer() },
+            onSetAbRepeatStart = { pos -> viewModel.videoController.setAbRepeatStart(pos) },
+            onSetAbRepeatEnd = { pos -> viewModel.videoController.setAbRepeatEnd(pos) },
+            onClearAbRepeat = { viewModel.videoController.clearAbRepeat() },
+            onSelectRotationMode = { mode -> viewModel.videoController.setRotationMode(mode) },
+            onSelectAspectRatioMode = { mode -> viewModel.videoController.setAspectRatioMode(mode) },
+            onToggleAudioOnlyMode = { viewModel.videoController.toggleAudioOnlyMode() },
+            onEnterPipMode = onEnterVideoPipMode,
+            onSaveQuickTools = { tools -> viewModel.videoController.updateEnabledQuickTools(tools) },
+            onSelectAudioTrack = { id -> viewModel.videoController.selectAudioTrack(id) },
+            onAttachExternalSubtitle = { uri -> viewModel.videoController.attachExternalSubtitle(uri) },
+            onSubtitleStyleChange = { style -> viewModel.videoController.setSubtitleStyle(style) },
+            onSubtitleOffsetChange = { offsetMs -> viewModel.videoController.setSubtitleOffsetMs(offsetMs) },
+            onUpdateGesturePrefs = { prefs -> viewModel.videoController.setGesturePreferences(prefs) },
+            onSaveFeedbackReport = { category, details -> viewModel.videoController.saveFeedbackReport(category, details) },
+            favoritePaths = favoritePaths,
+            onToggleFavoriteVideo = { vid -> viewModel.toggleFavoriteVideo(vid) },
+            onMoveVideoToTrash = { vid -> viewModel.moveVideoToTrash(vid) },
+            onTrimVideo = { vid, startMs, endMs -> viewModel.trimVideoItemOp(vid, startMs, endMs) },
+            appSettings = appSettings,
+            musicSettings = musicState.settings,
+            onSetResumeVideoPlayback = { enabled -> viewModel.setResumeVideoPlayback(enabled) },
+            onSetAutoplayVideoMobileData = { enabled -> viewModel.setAutoplayVideoMobileData(enabled) },
+            onSetShowVideoHistory = { enabled -> viewModel.setShowVideoHistory(enabled) },
+            onSetVideoOrientationPref = { pref -> viewModel.setVideoOrientationPreference(pref) },
+            onUpdateMusicSettings = { transform -> viewModel.musicController.updateSettings(transform) },
+            onSetDownloadWithMobileData = { enabled -> viewModel.setWifiOnlyTransfers(!enabled) },
+            onSetMaxSimultaneousDownloads = { count -> viewModel.setMaxSimultaneousDownloads(count) },
+            onSetDownloadPath = { path -> viewModel.setDefaultDownloadPath(path) },
+            onSetPrivateWebBrowsing = { enabled -> viewModel.setIncognitoBrowsing(enabled) },
+            onSetShowHiddenSpace = { enabled -> viewModel.toggleShowHiddenFiles(enabled) },
+            onMinimizeToBackground = {
+                viewModel.videoController.activateBackgroundPlayback()
+                if (standaloneVideoPlayerLaunched) {
+                    standaloneVideoPlayerLaunched = false
+                    activeToolId = null
+                }
+            },
+            onReconnectCast = {
+                val vid = videoPlaybackState.currentVideo ?: return@SharedVideoPlayerScreen
+                viewModel.videoController.castController.reconnectLastDevice(vid, videoPlaybackState.positionMs)
+            },
+            onCastVolumeChange = { vol -> viewModel.videoController.castController.setCastVolume(vol) },
+            onToggleCastMute = { viewModel.videoController.castController.toggleCastMute() },
+            onToggleCastSubtitles = { enabled -> viewModel.videoController.castController.setCastSubtitlesEnabled(enabled) },
+            onPauseAutoHideForDialog = { modalOpen ->
+                if (modalOpen) {
+                    viewModel.videoController.cancelControlsAutoHide()
+                } else {
+                    viewModel.videoController.showControlsTemporarily()
+                }
             }
         )
     }
 
     pendingZipSelectionItems?.let { itemsToZip ->
-        val defaultDest = remember(currentPath, itemsToZip) {
-            File(itemsToZip.firstOrNull()?.path ?: currentPath).parentFile
-                ?.takeIf { it.exists() && it.canWrite() }
-                ?: File(currentPath)
+        val defaultDest = remember(itemsToZip, linkupStorageStatus) {
+            com.example.data.local.LinkupStorageManager.getSubfolder(
+                context,
+                com.example.data.local.LinkupFolderCategory.COMPRESSED
+            )
         }
         CreateZipDialog(
             selectedItems = itemsToZip,
@@ -2973,9 +3021,11 @@ fun MainAppContent(
     }
 
     pendingExtractArchiveItem?.let { archiveToExtract ->
-        val defaultExtractDir = remember(archiveToExtract, currentPath) {
-            File(archiveToExtract.path).parentFile?.takeIf { it.exists() && it.canWrite() }
-                ?: File(currentPath)
+        val defaultExtractDir = remember(archiveToExtract, linkupStorageStatus) {
+            com.example.data.local.LinkupStorageManager.getSubfolder(
+                context,
+                com.example.data.local.LinkupFolderCategory.EXTRACTED
+            )
         }
         ExtractZipDialog(
             archive = archiveToExtract,

@@ -14,12 +14,13 @@ enum class LinkupFolderCategory(
     val folderName: String,
     val displayName: String
 ) {
-    DOCUMENTS("Documents", "Documents"),
-    IMAGES("Images", "Images"),
-    VIDEOS("Videos", "Videos"),
-    MUSIC("Music", "Music"),
-    DOWNLOADS("Downloads", "Downloads"),
-    ARCHIVES("Archives", "Archives"),
+    RECEIVED("Received", "Received"),
+    CONVERTED("Converted", "Converted"),
+    COMPRESSED("Compressed", "Compressed"),
+    EXTRACTED("Extracted", "Extracted"),
+    EDITED("Edited", "Edited"),
+    CREATED("Created", "Created"),
+    DOWNLOADED("Downloaded", "Downloaded"),
     OTHER("Other", "Other");
 
     companion object {
@@ -28,15 +29,17 @@ enum class LinkupFolderCategory(
             val cleaned = rawName.trim()
                 .removePrefix("Linkup/")
                 .removePrefix("linkup/")
+                .removePrefix("LinkUp/")
                 .trim('/')
                 .lowercase(Locale.ROOT)
             return when (cleaned) {
-                "documents", "document", "docs", "pdf" -> DOCUMENTS
-                "images", "image", "pictures", "picture", "photos" -> IMAGES
-                "videos", "video", "movies", "movie" -> VIDEOS
-                "music", "audio", "songs" -> MUSIC
-                "downloads", "download" -> DOWNLOADS
-                "archives", "archive", "zip" -> ARCHIVES
+                "received", "receive", "shared" -> RECEIVED
+                "converted", "convert" -> CONVERTED
+                "compressed", "compress", "archives", "archive", "zip" -> COMPRESSED
+                "extracted", "extract" -> EXTRACTED
+                "edited", "edit" -> EDITED
+                "created", "create" -> CREATED
+                "downloaded", "downloads", "download" -> DOWNLOADED
                 "other", "others", "misc" -> OTHER
                 else -> null
             }
@@ -65,14 +68,21 @@ object LinkupStorageManager {
     const val ROOT_FOLDER_NAME = "Linkup"
 
     val REQUIRED_SUBFOLDERS: List<LinkupFolderCategory> = listOf(
-        LinkupFolderCategory.DOCUMENTS,
-        LinkupFolderCategory.IMAGES,
-        LinkupFolderCategory.VIDEOS,
-        LinkupFolderCategory.MUSIC,
-        LinkupFolderCategory.DOWNLOADS,
-        LinkupFolderCategory.ARCHIVES,
+        LinkupFolderCategory.RECEIVED,
+        LinkupFolderCategory.CONVERTED,
+        LinkupFolderCategory.COMPRESSED,
+        LinkupFolderCategory.EXTRACTED,
+        LinkupFolderCategory.EDITED,
+        LinkupFolderCategory.CREATED,
+        LinkupFolderCategory.DOWNLOADED,
         LinkupFolderCategory.OTHER
     )
+
+    fun isLegacyDownloadLinkupPath(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
+        val normalized = path.trim().replace("\\", "/").trimEnd('/').lowercase(Locale.ROOT)
+        return normalized.endsWith("/download/linkup") || normalized.endsWith("/downloads/linkup")
+    }
 
     fun ensureLinkupStructure(context: Context): LinkupStorageStatus {
         val resolution = resolveWritableLinkupRoot(context)
@@ -80,34 +90,27 @@ object LinkupStorageManager {
         var allReady = rootDir.exists() || rootDir.mkdirs()
 
         for (category in REQUIRED_SUBFOLDERS) {
-            val sub = File(rootDir, category.folderName)
-            if (!sub.exists()) {
-                val created = try {
-                    sub.mkdirs()
-                } catch (_: Exception) {
-                    false
-                }
-                if (!created && !sub.exists()) {
-                    allReady = false
-                }
+            val sub = resolveExistingOrCreateSubfolder(rootDir, category.folderName)
+            if (!sub.exists() || !sub.isDirectory) {
+                allReady = false
             }
         }
 
         val permStatus = StoragePermissionHelper.getPermissionStatus(context)
         val needsPermission = when {
-            resolution.isAppSandboxFallback -> true
             !resolution.isPrimaryRootLocation && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !permStatus.hasAllFilesAccess -> true
+            resolution.isAppSandboxFallback -> true
             permStatus.mode == StorageAccessMode.NONE -> true
             else -> false
         }
 
         val permissionMessage = when {
-            resolution.isAppSandboxFallback ->
-                "Storage access is restricted. Grant storage permission so Linkup can create and organize folders in your shared device storage."
             !resolution.isPrimaryRootLocation && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !permStatus.hasAllFilesAccess ->
-                "Using scoped Documents/Linkup storage. Grant All Files Access if you want Linkup directly in internal storage root."
+                "Grant All Files Access so Linkup can create Internal Storage/Linkup/ directly in internal storage and organize your files."
+            resolution.isAppSandboxFallback ->
+                "Storage permission is required so Linkup can create Internal Storage/Linkup/ in your shared device storage."
             permStatus.mode == StorageAccessMode.NONE ->
-                "Storage permission was denied. Grant access to browse and organize all device files in Linkup."
+                "Storage permission was denied. Grant access so Linkup can organize and save files in Internal Storage/Linkup/."
             else -> null
         }
 
@@ -130,11 +133,11 @@ object LinkupStorageManager {
 
     fun getSubfolder(context: Context, category: LinkupFolderCategory): File {
         val root = getLinkupRootDirectory(context)
-        val folder = File(root, category.folderName)
-        if (!folder.exists()) {
-            folder.mkdirs()
-        }
-        return folder
+        return resolveExistingOrCreateSubfolder(root, category.folderName)
+    }
+
+    fun getOperationDirectory(context: Context, category: LinkupFolderCategory): File {
+        return getSubfolder(context, category)
     }
 
     fun getSubfolder(context: Context, subfolderName: String?): File {
@@ -146,11 +149,12 @@ object LinkupStorageManager {
             val cleaned = subfolderName.orEmpty().trim().trim('/')
                 .removePrefix("Linkup/")
                 .removePrefix("linkup/")
+                .removePrefix("LinkUp/")
                 .replace("..", "")
             if (cleaned.isBlank() || cleaned.equals(ROOT_FOLDER_NAME, ignoreCase = true)) {
                 root
             } else {
-                File(root, cleaned).apply { if (!exists()) mkdirs() }
+                resolveExistingOrCreateSubfolder(root, cleaned)
             }
         }
     }
@@ -160,6 +164,7 @@ object LinkupStorageManager {
         mimeType: String? = null,
         isDownload: Boolean = false
     ): LinkupFolderCategory {
+        if (isDownload) return LinkupFolderCategory.DOWNLOADED
         val ext = StorageScannerEngine.extractExtension(fileName)
         val detectedMime = StorageScannerEngine.detectMimeType(fileName, ext, mimeType)
         val fileCategory = StorageScannerEngine.determineCategory(
@@ -169,18 +174,8 @@ object LinkupStorageManager {
             isDirectory = false
         )
         return when (fileCategory) {
-            FileCategory.PDF,
-            FileCategory.DOCUMENTS,
-            FileCategory.NOTES -> LinkupFolderCategory.DOCUMENTS
-            FileCategory.IMAGES -> LinkupFolderCategory.IMAGES
-            FileCategory.VIDEOS -> LinkupFolderCategory.VIDEOS
-            FileCategory.AUDIO -> LinkupFolderCategory.MUSIC
-            FileCategory.ARCHIVES -> LinkupFolderCategory.ARCHIVES
-            FileCategory.DOWNLOADS -> LinkupFolderCategory.DOWNLOADS
-            FileCategory.APK,
-            FileCategory.APPLICATIONS,
-            FileCategory.OTHER,
-            FileCategory.ALL -> if (isDownload) LinkupFolderCategory.DOWNLOADS else LinkupFolderCategory.OTHER
+            FileCategory.DOWNLOADS -> LinkupFolderCategory.DOWNLOADED
+            else -> LinkupFolderCategory.OTHER
         }
     }
 
@@ -234,6 +229,19 @@ object LinkupStorageManager {
         return candidate
     }
 
+    fun resolveUniqueDirectory(parentDir: File, rawDirName: String): File {
+        if (!parentDir.exists()) parentDir.mkdirs()
+        val cleanName = sanitizeFileName(rawDirName).ifBlank { "Extracted_${System.currentTimeMillis()}" }
+        var candidate = File(parentDir, cleanName)
+        if (!candidate.exists()) return candidate
+        var counter = 1
+        while (candidate.exists()) {
+            candidate = File(parentDir, "$cleanName ($counter)")
+            counter++
+        }
+        return candidate
+    }
+
     fun resolveDestinationWithPolicy(
         targetDir: File,
         rawFileName: String,
@@ -270,19 +278,28 @@ object LinkupStorageManager {
     }
 
     fun notifyMediaScanner(context: Context, file: File) {
-        if (!file.exists() || !file.isFile) return
+        if (!file.exists()) return
         try {
-            val mime = StorageScannerEngine.detectMimeType(
-                file.name,
-                StorageScannerEngine.extractExtension(file.name),
-                null
-            )
-            MediaScannerConnection.scanFile(
-                context.applicationContext,
-                arrayOf(file.absolutePath),
-                arrayOf(mime),
-                null
-            )
+            if (file.isFile) {
+                val mime = StorageScannerEngine.detectMimeType(
+                    file.name,
+                    StorageScannerEngine.extractExtension(file.name),
+                    null
+                )
+                MediaScannerConnection.scanFile(
+                    context.applicationContext,
+                    arrayOf(file.absolutePath),
+                    arrayOf(mime),
+                    null
+                )
+            } else if (file.isDirectory) {
+                MediaScannerConnection.scanFile(
+                    context.applicationContext,
+                    arrayOf(file.absolutePath),
+                    null,
+                    null
+                )
+            }
         } catch (_: Exception) {
         }
     }
@@ -297,6 +314,26 @@ object LinkupStorageManager {
         fileRepository?.registerOutputFile(file)
     }
 
+    private fun resolveExistingOrCreateSubfolder(rootDir: File, folderName: String): File {
+        val direct = File(rootDir, folderName)
+        if (direct.exists() && direct.isDirectory) return direct
+        val existingMatch = try {
+            rootDir.listFiles()?.firstOrNull {
+                it.isDirectory && it.name.equals(folderName, ignoreCase = true)
+            }
+        } catch (_: Exception) {
+            null
+        }
+        val target = existingMatch ?: direct
+        if (!target.exists()) {
+            try {
+                target.mkdirs()
+            } catch (_: Exception) {
+            }
+        }
+        return target
+    }
+
     private data class RootResolution(
         val rootDir: File,
         val isPrimaryRootLocation: Boolean,
@@ -305,7 +342,14 @@ object LinkupStorageManager {
 
     private fun resolveWritableLinkupRoot(context: Context): RootResolution {
         val primaryRoot = StorageScannerEngine(context).getPrimaryStorageRoot()
-        val primaryCandidate = File(primaryRoot, ROOT_FOLDER_NAME)
+        val existingPrimary = try {
+            primaryRoot.listFiles()?.firstOrNull {
+                it.isDirectory && it.name.equals(ROOT_FOLDER_NAME, ignoreCase = true)
+            }
+        } catch (_: Exception) {
+            null
+        }
+        val primaryCandidate = existingPrimary ?: File(primaryRoot, ROOT_FOLDER_NAME)
         val canTryPrimary = Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
             StoragePermissionHelper.hasAllFilesAccess() ||
             canCreateAndWriteDir(primaryCandidate)
@@ -316,38 +360,6 @@ object LinkupStorageManager {
                 isPrimaryRootLocation = true,
                 isAppSandboxFallback = false
             )
-        }
-
-        val publicDocs = try {
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
-        } catch (_: Exception) {
-            null
-        }
-        if (publicDocs != null) {
-            val docsCandidate = File(publicDocs, ROOT_FOLDER_NAME)
-            if (canCreateAndWriteDir(docsCandidate)) {
-                return RootResolution(
-                    rootDir = docsCandidate,
-                    isPrimaryRootLocation = false,
-                    isAppSandboxFallback = false
-                )
-            }
-        }
-
-        val publicDownloads = try {
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        } catch (_: Exception) {
-            null
-        }
-        if (publicDownloads != null) {
-            val downloadsCandidate = File(publicDownloads, ROOT_FOLDER_NAME)
-            if (canCreateAndWriteDir(downloadsCandidate)) {
-                return RootResolution(
-                    rootDir = downloadsCandidate,
-                    isPrimaryRootLocation = false,
-                    isAppSandboxFallback = false
-                )
-            }
         }
 
         val appExternal = try {
@@ -404,9 +416,9 @@ object LinkupStorageManager {
         isAppSandboxFallback: Boolean
     ): String {
         return when {
-            isPrimaryRootLocation -> "Internal Storage/$ROOT_FOLDER_NAME (${rootDir.absolutePath})"
-            isAppSandboxFallback -> "App Storage/$ROOT_FOLDER_NAME (${rootDir.absolutePath})"
-            else -> "${rootDir.parentFile?.name ?: "Storage"}/$ROOT_FOLDER_NAME (${rootDir.absolutePath})"
+            isPrimaryRootLocation -> "Internal Storage/${rootDir.name} (${rootDir.absolutePath})"
+            isAppSandboxFallback -> "App Storage/${rootDir.name} (${rootDir.absolutePath})"
+            else -> "${rootDir.parentFile?.name ?: "Storage"}/${rootDir.name} (${rootDir.absolutePath})"
         }
     }
 }

@@ -52,6 +52,8 @@ class MusicPlayerController(
     private var exoPlayer: ExoPlayer? = null
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var crossfadeJob: Job? = null
+    private var lyricsFetchJob: Job? = null
     private var receiverRegistered = false
 
     private val audioConnectionReceiver = object : BroadcastReceiver() {
@@ -244,15 +246,25 @@ class MusicPlayerController(
         }
     }
 
+    private fun buildMusicAudioAttributes(): AudioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+        .build()
+
+    private fun applyAudioFocusPolicy(player: ExoPlayer) {
+        val simultaneous = _state.value.settings.playSimultaneouslyWithOtherApps
+        runCatching {
+            player.setAudioAttributes(buildMusicAudioAttributes(), !simultaneous)
+        }
+    }
+
     private fun ensurePlayer(): ExoPlayer? {
         if (exoPlayer != null) return exoPlayer
         return try {
-            val attrs = AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                .build()
+            val attrs = buildMusicAudioAttributes()
+            val simultaneous = _state.value.settings.playSimultaneouslyWithOtherApps
             ExoPlayer.Builder(context)
-                .setAudioAttributes(attrs, true)
+                .setAudioAttributes(attrs, !simultaneous)
                 .setHandleAudioBecomingNoisy(true)
                 .build().also { player ->
                     player.addListener(object : Player.Listener {
@@ -506,15 +518,92 @@ class MusicPlayerController(
 
         if (player != null && mediaItem != null) {
             try {
+                applyAudioFocusPolicy(player)
+                crossfadeJob?.cancel()
+                val curSettings = _state.value.settings
+                player.volume = if (curSettings.crossfadeEnabled) 0.15f else 1.0f
                 player.setMediaItem(mediaItem)
                 player.prepare()
                 player.playWhenReady = true
                 player.play()
                 startProgressLoop()
+                if (curSettings.crossfadeEnabled) {
+                    val durationMs = curSettings.crossfadeLengthMs.coerceIn(500, 12000)
+                    crossfadeJob = scope.launch {
+                        val steps = 16
+                        val stepDelay = (durationMs.toLong() / steps).coerceAtLeast(30L)
+                        for (step in 1..steps) {
+                            delay(stepDelay)
+                            val fraction = step / steps.toFloat()
+                            runCatching { player.volume = (0.15f + 0.85f * fraction).coerceIn(0f, 1f) }
+                        }
+                        runCatching { player.volume = 1f }
+                    }
+                }
             } catch (_: Throwable) {
             }
         }
         rebuildDerivedCollections()
+        maybeFetchOnlineLyricsIfNeeded(track)
+    }
+
+    private fun maybeFetchOnlineLyricsIfNeeded(track: MusicTrack) {
+        val curSettings = _state.value.settings
+        if (!curSettings.autoMatchOnlineLyrics || !track.lyricsText.isNullOrBlank()) return
+        lyricsFetchJob?.cancel()
+        lyricsFetchJob = scope.launch(Dispatchers.IO) {
+            val fetched = fetchOnlineLyricsFromLrcLib(track.artist, track.title)
+            if (!fetched.isNullOrBlank()) {
+                allRawTracks = allRawTracks.map { item ->
+                    if (item.path == track.path) item.copy(lyricsText = fetched) else item
+                }
+                withContext(Dispatchers.Main.immediate) {
+                    val cur = _state.value.currentTrack
+                    if (cur?.path == track.path) {
+                        _state.value = _state.value.copy(
+                            currentTrack = cur.copy(lyricsText = fetched)
+                        )
+                    }
+                    rebuildDerivedCollections()
+                }
+            }
+        }
+    }
+
+    private fun fetchOnlineLyricsFromLrcLib(artist: String, title: String): String? {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isBlank()) return null
+        val cleanArtist = if (artist.equals("Unknown Artist", ignoreCase = true)) "" else artist.trim()
+        var conn: java.net.HttpURLConnection? = null
+        return try {
+            val encTitle = java.net.URLEncoder.encode(cleanTitle, "UTF-8")
+            val encArtist = java.net.URLEncoder.encode(cleanArtist, "UTF-8")
+            val urlStr = "https://lrclib.net/api/get?track_name=$encTitle&artist_name=$encArtist"
+            conn = (java.net.URL(urlStr).openConnection() as? java.net.HttpURLConnection) ?: return null
+            conn.connectTimeout = 4_000
+            conn.readTimeout = 4_000
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("User-Agent", "LinkUpMediaPlayer/${BuildConfig.VERSION_NAME}")
+            if (conn.responseCode !in 200..299) return null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = org.json.JSONObject(body)
+            val plain = json.optString("plainLyrics", "").trim()
+            if (plain.isNotBlank()) return plain
+            val synced = json.optString("syncedLyrics", "").trim()
+            if (synced.isNotBlank()) {
+                synced.lines()
+                    .map { it.replace(Regex("\\[\\d{1,2}:\\d{2}(?:[.:]\\d{1,3})?\\]"), "").trim() }
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n")
+                    .takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
     }
 
     private fun buildMediaItem(track: MusicTrack): MediaItem? {
@@ -914,10 +1003,24 @@ class MusicPlayerController(
 
     // Settings
     fun updateSettings(transform: (MusicSettingsState) -> MusicSettingsState) {
-        val updated = transform(_state.value.settings)
+        val prev = _state.value.settings
+        val updated = transform(prev)
         store.saveSettings(updated)
         _state.value = _state.value.copy(settings = updated)
-        rebuildDerivedCollections()
+        if (prev.playSimultaneouslyWithOtherApps != updated.playSimultaneouslyWithOtherApps) {
+            exoPlayer?.let { applyAudioFocusPolicy(it) }
+        }
+        if (prev.musicOnLockscreen != updated.musicOnLockscreen && _state.value.isPlaying) {
+            com.example.music.MusicPlaybackService.startOrUpdate(context)
+        }
+        if (prev.autoMatchOnlineLyrics != updated.autoMatchOnlineLyrics && updated.autoMatchOnlineLyrics) {
+            _state.value.currentTrack?.let { maybeFetchOnlineLyricsIfNeeded(it) }
+        }
+        if (prev.showMusicVideosInAudioLists != updated.showMusicVideosInAudioLists && latestSourceFiles.isNotEmpty()) {
+            syncIndexedAudioFiles(latestSourceFiles)
+        } else {
+            rebuildDerivedCollections()
+        }
     }
 
     fun refreshAudioConnectionStatus() {
@@ -979,6 +1082,8 @@ class MusicPlayerController(
     fun release() {
         stopProgressLoop()
         sleepTimerJob?.cancel()
+        crossfadeJob?.cancel()
+        lyricsFetchJob?.cancel()
         if (receiverRegistered) {
             try {
                 context.unregisterReceiver(audioConnectionReceiver)

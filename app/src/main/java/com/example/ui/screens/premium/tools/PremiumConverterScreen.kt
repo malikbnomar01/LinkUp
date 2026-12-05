@@ -113,7 +113,7 @@ fun PremiumConverterScreen(
     val regularFiles = remember(allFiles) { allFiles.filter { !it.isDirectory } }
     var selectedFile by remember { mutableStateOf(regularFiles.firstOrNull()) }
     var selectedTargetFormat by remember { mutableStateOf("pdf") }
-    var destinationFolder by remember { mutableStateOf("Auto (By File Type)") }
+    var destinationFolder by remember { mutableStateOf("Linkup/Converted") }
 
     var showFolderBrowserDialog by remember { mutableStateOf(false) }
     var showDestinationChooserDialog by remember { mutableStateOf(false) }
@@ -733,12 +733,12 @@ fun PremiumConverterScreen(
 
     if (showDestinationChooserDialog) {
         val standardFolders = listOf(
-            "Auto (By File Type)",
-            "Linkup/Documents",
-            "Linkup/Images",
-            "Linkup/Music",
-            "Linkup/Archives",
-            "Linkup/Downloads"
+            "Linkup/Converted",
+            "Linkup/Created",
+            "Linkup/Edited",
+            "Linkup/Compressed",
+            "Linkup/Downloaded",
+            "Linkup/Other"
         )
 
         Dialog(onDismissRequest = { showDestinationChooserDialog = false }) {

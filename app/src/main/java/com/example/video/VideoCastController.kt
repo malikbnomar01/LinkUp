@@ -6,12 +6,14 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
 import androidx.media3.cast.CastPlayer
 import androidx.media3.cast.SessionAvailabilityListener
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
 import com.example.data.video.VideoCastDevice
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
 
 @OptIn(UnstableApi::class)
 class VideoCastController(
@@ -49,6 +52,12 @@ class VideoCastController(
     private var initialized = false
     private var discoveryRegistered = false
 
+    private var onDisconnectSyncCallback: ((Long) -> Unit)? = null
+
+    fun setOnDisconnectPositionSync(callback: (Long) -> Unit) {
+        onDisconnectSyncCallback = callback
+    }
+
     private val routerCallback = object : MediaRouter.Callback() {
         override fun onRouteAdded(router: MediaRouter, route: MediaRouter.RouteInfo) {
             refreshRoutes()
@@ -67,13 +76,18 @@ class VideoCastController(
         }
 
         override fun onRouteUnselected(router: MediaRouter, route: MediaRouter.RouteInfo, reason: Int) {
+            val prevPos = _castState.value.castPositionMs
+            val prevDev = _castState.value.connectedDevice?.copy(isConnected = false, isConnecting = false)
+                ?: _castState.value.lastConnectedDevice
             _castState.value = _castState.value.copy(
                 isCasting = false,
                 isConnecting = false,
                 connectedDevice = null,
+                lastConnectedDevice = prevDev,
                 castIsPlaying = false
             )
             httpStreamer.stop()
+            if (prevPos > 0L) onDisconnectSyncCallback?.invoke(prevPos)
             refreshRoutes()
         }
     }
@@ -98,21 +112,28 @@ class VideoCastController(
             castPlayer = player
             player.setSessionAvailabilityListener(object : SessionAvailabilityListener {
                 override fun onCastSessionAvailable() {
+                    val session = runCatching { ctx.sessionManager.currentCastSession }.getOrNull()
                     val deviceName = runCatching {
-                        ctx.sessionManager.currentCastSession?.castDevice?.friendlyName
+                        session?.castDevice?.friendlyName
                     }.getOrNull() ?: _castState.value.connectedDevice?.name ?: "Cast TV"
                     val deviceId = runCatching {
-                        ctx.sessionManager.currentCastSession?.castDevice?.deviceId
-                    }.getOrNull() ?: "cast_session"
+                        session?.castDevice?.deviceId
+                    }.getOrNull() ?: _castState.value.connectedDevice?.id ?: "cast_session"
+                    val dev = VideoCastDevice(
+                        id = deviceId,
+                        name = deviceName,
+                        isConnected = true
+                    )
+                    val vol = runCatching { session?.volume?.toFloat()?.coerceIn(0f, 1f) }.getOrNull() ?: 0.8f
+                    val muted = runCatching { session?.isMute }.getOrNull() ?: false
 
                     _castState.value = _castState.value.copy(
                         isConnecting = false,
                         isCasting = true,
-                        connectedDevice = VideoCastDevice(
-                            id = deviceId,
-                            name = deviceName,
-                            isConnected = true
-                        ),
+                        connectedDevice = dev,
+                        lastConnectedDevice = dev.copy(isConnected = false),
+                        castVolume = vol,
+                        isCastMuted = muted,
                         statusMessage = "Connected to $deviceName"
                     )
                     val target = pendingCastVideo
@@ -123,15 +144,20 @@ class VideoCastController(
                 }
 
                 override fun onCastSessionUnavailable() {
+                    val lastPos = _castState.value.castPositionMs
+                    val prevDev = _castState.value.connectedDevice?.copy(isConnected = false, isConnecting = false)
+                        ?: _castState.value.lastConnectedDevice
                     stopCastProgressPolling()
                     httpStreamer.stop()
                     _castState.value = _castState.value.copy(
                         isCasting = false,
                         isConnecting = false,
                         connectedDevice = null,
+                        lastConnectedDevice = prevDev,
                         castIsPlaying = false,
                         statusMessage = "Cast session ended"
                     )
+                    if (lastPos > 0L) onDisconnectSyncCallback?.invoke(lastPos)
                 }
             })
 
@@ -219,7 +245,7 @@ class VideoCastController(
         val route = runCatching { router.routes.firstOrNull { it.id == device.id } }.getOrNull()
         if (route == null) {
             _castState.value = _castState.value.copy(
-                statusMessage = "${device.name} is no longer available."
+                statusMessage = "${device.name} is no longer available on this Wi-Fi network."
             )
             refreshRoutes()
             return
@@ -231,6 +257,7 @@ class VideoCastController(
         _castState.value = _castState.value.copy(
             isConnecting = true,
             connectedDevice = device.copy(isConnecting = true),
+            lastConnectedDevice = device.copy(isConnected = false, isConnecting = false),
             statusMessage = "Connecting to ${device.name}..."
         )
 
@@ -261,6 +288,18 @@ class VideoCastController(
         }
     }
 
+    fun reconnectLastDevice(video: VideoItem, positionMs: Long) {
+        val last = _castState.value.lastConnectedDevice ?: _castState.value.devices.firstOrNull()
+        if (last == null) {
+            startDiscovery()
+            _castState.value = _castState.value.copy(
+                statusMessage = "No previously connected TV found. Scanning Wi-Fi..."
+            )
+            return
+        }
+        connectAndCast(last, video, positionMs)
+    }
+
     private fun loadMediaOnCastPlayer(video: VideoItem, startPosMs: Long) {
         val player = castPlayer ?: return
         val streamUrl = httpStreamer.startForVideo(video)
@@ -273,9 +312,24 @@ class VideoCastController(
         }
 
         val mime = video.mimeType.ifBlank { "video/mp4" }
+        val subtitleConfigs = video.sidecarSubtitles.mapNotNull { subPath ->
+            val file = File(subPath)
+            if (!file.exists()) return@mapNotNull null
+            val subMime = when (file.extension.lowercase()) {
+                "vtt" -> MimeTypes.TEXT_VTT
+                "ass", "ssa" -> MimeTypes.TEXT_SSA
+                else -> MimeTypes.APPLICATION_SUBRIP
+            }
+            MediaItem.SubtitleConfiguration.Builder(android.net.Uri.fromFile(file))
+                .setMimeType(subMime)
+                .setLabel(file.nameWithoutExtension)
+                .build()
+        }
+
         val mediaItem = MediaItem.Builder()
             .setUri(streamUrl.toUri())
             .setMimeType(mime)
+            .setSubtitleConfigurations(subtitleConfigs)
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(video.title)
@@ -317,6 +371,13 @@ class VideoCastController(
         _castState.value = _castState.value.copy(castIsPlaying = player.playWhenReady)
     }
 
+    fun pauseCast() {
+        val player = castPlayer ?: return
+        if (!player.isCastSessionAvailable) return
+        runCatching { player.pause() }
+        _castState.value = _castState.value.copy(castIsPlaying = false)
+    }
+
     fun seekCastTo(positionMs: Long) {
         val player = castPlayer ?: return
         if (!player.isCastSessionAvailable) return
@@ -325,7 +386,46 @@ class VideoCastController(
         _castState.value = _castState.value.copy(castPositionMs = clamped)
     }
 
-    fun disconnect() {
+    fun setCastVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        runCatching {
+            val session = castContext?.sessionManager?.currentCastSession
+            if (session != null) {
+                session.volume = clamped.toDouble()
+                session.isMute = clamped == 0f
+            }
+        }
+        _castState.value = _castState.value.copy(
+            castVolume = clamped,
+            isCastMuted = clamped == 0f
+        )
+    }
+
+    fun toggleCastMute() {
+        val nextMuted = !_castState.value.isCastMuted
+        runCatching {
+            castContext?.sessionManager?.currentCastSession?.isMute = nextMuted
+        }
+        _castState.value = _castState.value.copy(isCastMuted = nextMuted)
+    }
+
+    fun setCastSubtitlesEnabled(enabled: Boolean) {
+        val player = castPlayer
+        if (player != null && player.isCastSessionAvailable) {
+            runCatching {
+                val params = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
+                    .build()
+                player.trackSelectionParameters = params
+            }
+        }
+        _castState.value = _castState.value.copy(castSubtitlesEnabled = enabled)
+    }
+
+    fun disconnect(): Long {
+        val syncedPos = _castState.value.castPositionMs
+        val prevDevice = _castState.value.connectedDevice?.copy(isConnected = false, isConnecting = false)
+            ?: _castState.value.lastConnectedDevice
         stopCastProgressPolling()
         runCatching { castPlayer?.stop() }
         runCatching { castContext?.sessionManager?.endCurrentSession(true) }
@@ -336,11 +436,14 @@ class VideoCastController(
             isCasting = false,
             isConnecting = false,
             connectedDevice = null,
+            lastConnectedDevice = prevDevice,
             castIsPlaying = false,
             castPositionMs = 0L,
             statusMessage = "Disconnected from TV"
         )
+        if (syncedPos > 0L) onDisconnectSyncCallback?.invoke(syncedPos)
         refreshRoutes()
+        return syncedPos
     }
 
     fun clearStatusMessage() {
@@ -355,10 +458,16 @@ class VideoCastController(
                 if (p != null && p.isCastSessionAvailable) {
                     val dur = p.duration.takeIf { it > 0L } ?: _castState.value.castDurationMs
                     val pos = p.currentPosition.coerceAtLeast(0L)
+                    val session = runCatching { castContext?.sessionManager?.currentCastSession }.getOrNull()
+                    val vol = runCatching { session?.volume?.toFloat()?.coerceIn(0f, 1f) }.getOrNull()
+                        ?: _castState.value.castVolume
+                    val muted = runCatching { session?.isMute }.getOrNull() ?: _castState.value.isCastMuted
                     _castState.value = _castState.value.copy(
                         castPositionMs = pos,
                         castDurationMs = dur,
-                        castIsPlaying = p.isPlaying
+                        castIsPlaying = p.isPlaying,
+                        castVolume = vol,
+                        isCastMuted = muted
                     )
                 }
                 delay(500L)

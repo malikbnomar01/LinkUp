@@ -312,7 +312,7 @@ fun ShareSettingsScreen(
                         icon = Icons.Default.Folder,
                         iconTint = Color(0xFFF59E0B),
                         title = "Linkup Organized Storage",
-                        detail = "${storageStatus.displayPath} — sorted into Documents, Images, Videos, Music, Downloads, Archives, and Other"
+                        detail = "${storageStatus.displayPath} — Received files go to Received/; all tools auto-save into Converted, Compressed, Extracted, Edited, Created, Downloaded, and Other"
                     )
 
                     SettingsInfoRow(

@@ -290,7 +290,7 @@ fun ShareHomeScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Received files are saved to ${storageStatus.displayPath} by file type.",
+                            text = "Received files are automatically saved to ${storageStatus.displayPath}/Received",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             lineHeight = 14.sp

@@ -107,6 +107,11 @@ class MusicPlaybackService : Service() {
         val nextPi = serviceActionPendingIntent(ACTION_NEXT, 3103)
         val stopPi = serviceActionPendingIntent(ACTION_STOP, 3104)
 
+        val lockVisibility = if (state.settings.musicOnLockscreen) {
+            NotificationCompat.VISIBILITY_PUBLIC
+        } else {
+            NotificationCompat.VISIBILITY_SECRET
+        }
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_widget_music_note)
             .setContentTitle(title)
@@ -115,7 +120,7 @@ class MusicPlaybackService : Service() {
             .setOngoing(state.isPlaying)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(lockVisibility)
             .addAction(R.drawable.ic_widget_skip_previous, "Previous", prevPi)
             .addAction(
                 if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,

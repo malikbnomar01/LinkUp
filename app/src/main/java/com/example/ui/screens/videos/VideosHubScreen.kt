@@ -134,6 +134,7 @@ fun VideosHubScreen(
     modifier: Modifier = Modifier,
     favoritePaths: Set<String> = emptySet(),
     confirmBeforeDelete: Boolean = true,
+    showVideoHistory: Boolean = true,
     onToggleFavorite: (VideoItem) -> Unit = {},
     onRenameVideo: (VideoItem, String) -> Unit = { _, _ -> },
     onMoveVideo: (VideoItem, String) -> Unit = { _, _ -> },
@@ -307,8 +308,9 @@ fun VideosHubScreen(
                         accent = accent,
                         isDark = isDark,
                         isFavorite = isVideoFavorite,
+                        showVideoHistory = showVideoHistory,
                         onFilmTap = { film ->
-                            if (film.hasResumeProgress) {
+                            if (showVideoHistory && film.hasResumeProgress) {
                                 pendingFilmResume = film
                             } else {
                                 onOpenVideo(film, false)
@@ -560,6 +562,7 @@ private fun FilmsSection(
     accent: Color,
     isDark: Boolean,
     isFavorite: (VideoItem) -> Boolean,
+    showVideoHistory: Boolean = true,
     onFilmTap: (VideoItem) -> Unit,
     onPlayContinue: (VideoItem) -> Unit,
     onStartFromBeginning: (VideoItem) -> Unit,
@@ -660,6 +663,7 @@ private fun FilmsSection(
                         accent = accent,
                         isDark = isDark,
                         isFavorite = isFavorite(film),
+                        showVideoHistory = showVideoHistory,
                         onClick = { onFilmTap(film) },
                         onContinue = { onPlayContinue(film) },
                         onStartBeginning = { onStartFromBeginning(film) },
@@ -685,6 +689,7 @@ private fun FilmPosterCard(
     accent: Color,
     isDark: Boolean,
     isFavorite: Boolean,
+    showVideoHistory: Boolean = true,
     onClick: () -> Unit,
     onContinue: () -> Unit,
     onStartBeginning: () -> Unit,
@@ -768,7 +773,7 @@ private fun FilmPosterCard(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false }
                         ) {
-                            if (film.hasResumeProgress) {
+                            if (showVideoHistory && film.hasResumeProgress) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.video_continue_watching)) },
                                     onClick = {
@@ -869,7 +874,7 @@ private fun FilmPosterCard(
                 }
 
                 // Playback progress overlay on poster bottom
-                if (film.playbackProgressFraction > 0f) {
+                if (showVideoHistory && film.playbackProgressFraction > 0f) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

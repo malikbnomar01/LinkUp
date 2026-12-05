@@ -85,6 +85,7 @@ fun ToolsScreen(
     isPremiumActive: Boolean = true,
     onOpenPremiumPaywall: () -> Unit = {},
     isPrivateVaultEnabled: Boolean = true,
+    showHiddenSpace: Boolean = false,
     externalSearchQuery: String = "",
     onClearExternalSearch: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -101,7 +102,7 @@ fun ToolsScreen(
             ToolDefinitionItem("video_player", "Video Player", Icons.Default.PlayArrow, Color(0xFF8B5CF6)),
             ToolDefinitionItem("gallery", "Photo Gallery", Icons.Default.Image, Color(0xFF10B981)),
             ToolDefinitionItem("app_lock", "App Lock", Icons.Default.Security, Color(0xFF1E40AF)),
-            ToolDefinitionItem("hidden_files", "Hidden Files", Icons.Default.VisibilityOff, Color(0xFF64748B)),
+            ToolDefinitionItem("hidden_files", "Hidden Items", Icons.Default.VisibilityOff, Color(0xFF64748B)),
             ToolDefinitionItem("linkup_share", "LinkUp Share", Icons.Default.Share, Color(0xFF2563EB)),
             ToolDefinitionItem("documents_reader", "Documents Reader", Icons.AutoMirrored.Filled.MenuBook, Color(0xFF0284C7)),
             ToolDefinitionItem("compress_zip", "ZIP & Archive", Icons.Default.FolderZip, Color(0xFF7C3AED))

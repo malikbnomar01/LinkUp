@@ -370,7 +370,128 @@ class VideoLibraryStore(
         val folderName: String
     )
 
+    fun loadPlayerPreferences(): VideoPlayerPreferences {
+        val prefs = context.getSharedPreferences(PLAYER_PREFS_NAME, Context.MODE_PRIVATE)
+        val speed = prefs.getFloat(KEY_SPEED, 1.0f).coerceIn(0.25f, 2.0f)
+        val volume = prefs.getFloat(KEY_VOLUME, 1.0f).coerceIn(0f, 1f)
+        val isMuted = prefs.getBoolean(KEY_MUTED, false)
+        val brightness = prefs.getFloat(KEY_BRIGHTNESS, -1f)
+        val isNightMode = prefs.getBoolean(KEY_NIGHT_MODE, false)
+        val isShuffle = prefs.getBoolean(KEY_SHUFFLE, false)
+        val loopMode = prefs.getString(KEY_LOOP_MODE, VideoLoopMode.OFF.name)
+            ?.let { runCatching { VideoLoopMode.valueOf(it) }.getOrNull() }
+            ?: VideoLoopMode.OFF
+        val rotationMode = prefs.getString(KEY_ROTATION_MODE, VideoRotationMode.AUTO.name)
+            ?.let { runCatching { VideoRotationMode.valueOf(it) }.getOrNull() }
+            ?: VideoRotationMode.AUTO
+        val aspectRatioMode = prefs.getString(KEY_ASPECT_RATIO_MODE, VideoAspectRatioMode.FIT.name)
+            ?.let { runCatching { VideoAspectRatioMode.valueOf(it) }.getOrNull() }
+            ?: VideoAspectRatioMode.FIT
+        val subtitleOffsetMs = prefs.getLong(KEY_SUB_OFFSET_MS, 0L).coerceIn(-10_000L, 10_000L)
+        val gesturePrefs = VideoGesturePreferences(
+            brightnessSwipeEnabled = prefs.getBoolean(KEY_GESTURE_BRIGHTNESS, true),
+            volumeSwipeEnabled = prefs.getBoolean(KEY_GESTURE_VOLUME, true),
+            seekSwipeEnabled = prefs.getBoolean(KEY_GESTURE_SEEK, true),
+            doubleTapSeekEnabled = prefs.getBoolean(KEY_GESTURE_DOUBLE_TAP, true)
+        )
+
+        val subStyle = VideoSubtitleStyle(
+            textSizeFactor = prefs.getFloat(KEY_SUB_SIZE, 1.0f).coerceIn(0.7f, 2.0f),
+            textColorArgb = prefs.getInt(KEY_SUB_COLOR, 0xFFFFFFFF.toInt()),
+            bottomPaddingFraction = prefs.getFloat(KEY_SUB_POS, 0.08f).coerceIn(0.04f, 0.36f)
+        )
+
+        val rawTools = prefs.getString(KEY_QUICK_TOOLS, null)
+        val tools = if (rawTools.isNullOrBlank()) {
+            VideoPlayerPreferences.DEFAULT_QUICK_TOOLS
+        } else {
+            val parsed = rawTools.split(",")
+                .mapNotNull { token -> runCatching { VideoPlayerToolId.valueOf(token.trim()) }.getOrNull() }
+                .distinct()
+            // Always keep Customize Items accessible or ensure valid non-empty list
+            if (parsed.isEmpty()) VideoPlayerPreferences.DEFAULT_QUICK_TOOLS else parsed
+        }
+
+        return VideoPlayerPreferences(
+            playbackSpeed = speed,
+            volume = volume,
+            isMuted = isMuted,
+            brightness = brightness,
+            isNightMode = isNightMode,
+            isShuffleEnabled = isShuffle,
+            loopMode = loopMode,
+            rotationMode = rotationMode,
+            aspectRatioMode = aspectRatioMode,
+            subtitleOffsetMs = subtitleOffsetMs,
+            gesturePrefs = gesturePrefs,
+            subtitleStyle = subStyle,
+            enabledQuickTools = tools
+        )
+    }
+
+    fun savePlayerPreferences(preferences: VideoPlayerPreferences) {
+        val prefs = context.getSharedPreferences(PLAYER_PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putFloat(KEY_SPEED, preferences.playbackSpeed)
+            .putFloat(KEY_VOLUME, preferences.volume)
+            .putBoolean(KEY_MUTED, preferences.isMuted)
+            .putFloat(KEY_BRIGHTNESS, preferences.brightness)
+            .putBoolean(KEY_NIGHT_MODE, preferences.isNightMode)
+            .putBoolean(KEY_SHUFFLE, preferences.isShuffleEnabled)
+            .putString(KEY_LOOP_MODE, preferences.loopMode.name)
+            .putString(KEY_ROTATION_MODE, preferences.rotationMode.name)
+            .putString(KEY_ASPECT_RATIO_MODE, preferences.aspectRatioMode.name)
+            .putLong(KEY_SUB_OFFSET_MS, preferences.subtitleOffsetMs)
+            .putBoolean(KEY_GESTURE_BRIGHTNESS, preferences.gesturePrefs.brightnessSwipeEnabled)
+            .putBoolean(KEY_GESTURE_VOLUME, preferences.gesturePrefs.volumeSwipeEnabled)
+            .putBoolean(KEY_GESTURE_SEEK, preferences.gesturePrefs.seekSwipeEnabled)
+            .putBoolean(KEY_GESTURE_DOUBLE_TAP, preferences.gesturePrefs.doubleTapSeekEnabled)
+            .putFloat(KEY_SUB_SIZE, preferences.subtitleStyle.textSizeFactor)
+            .putInt(KEY_SUB_COLOR, preferences.subtitleStyle.textColorArgb)
+            .putFloat(KEY_SUB_POS, preferences.subtitleStyle.bottomPaddingFraction)
+            .putString(KEY_QUICK_TOOLS, preferences.enabledQuickTools.joinToString(",") { it.name })
+            .apply()
+    }
+
+    fun getAttachedSubtitleUris(normalizedVideoPath: String): List<String> {
+        val prefs = context.getSharedPreferences(PLAYER_PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getStringSet("$KEY_ATTACHED_SUB_PREFIX$normalizedVideoPath", emptySet())
+            ?.toList()
+            ?.sorted()
+            .orEmpty()
+    }
+
+    fun addAttachedSubtitleUri(normalizedVideoPath: String, uriString: String) {
+        if (uriString.isBlank()) return
+        val prefs = context.getSharedPreferences(PLAYER_PREFS_NAME, Context.MODE_PRIVATE)
+        val key = "$KEY_ATTACHED_SUB_PREFIX$normalizedVideoPath"
+        val current = prefs.getStringSet(key, emptySet())?.toMutableSet() ?: mutableSetOf()
+        current.add(uriString)
+        prefs.edit().putStringSet(key, current).apply()
+    }
+
     companion object {
+        private const val PLAYER_PREFS_NAME = "linkup_video_player_prefs"
+        private const val KEY_SPEED = "playback_speed"
+        private const val KEY_VOLUME = "volume"
+        private const val KEY_MUTED = "muted"
+        private const val KEY_BRIGHTNESS = "brightness"
+        private const val KEY_NIGHT_MODE = "night_mode"
+        private const val KEY_SHUFFLE = "shuffle"
+        private const val KEY_LOOP_MODE = "loop_mode"
+        private const val KEY_ROTATION_MODE = "rotation_mode"
+        private const val KEY_ASPECT_RATIO_MODE = "aspect_ratio_mode"
+        private const val KEY_SUB_OFFSET_MS = "sub_offset_ms"
+        private const val KEY_GESTURE_BRIGHTNESS = "gesture_brightness"
+        private const val KEY_GESTURE_VOLUME = "gesture_volume"
+        private const val KEY_GESTURE_SEEK = "gesture_seek"
+        private const val KEY_GESTURE_DOUBLE_TAP = "gesture_double_tap"
+        private const val KEY_SUB_SIZE = "sub_size"
+        private const val KEY_SUB_COLOR = "sub_color"
+        private const val KEY_SUB_POS = "sub_pos"
+        private const val KEY_QUICK_TOOLS = "quick_tools"
+        private const val KEY_ATTACHED_SUB_PREFIX = "attached_subtitles_"
+
         val VIDEO_EXTENSIONS = setOf(
             "mp4", "mkv", "mov", "avi", "webm", "3gp", "m4v", "ts", "flv", "wmv"
         )

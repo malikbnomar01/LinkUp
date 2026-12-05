@@ -31,7 +31,7 @@ data class AppSettings(
     // Storage & Data
     val autoScanOnStartup: Boolean = true,
     val backgroundScanEnabled: Boolean = true,
-    val defaultDownloadPath: String = "/storage/emulated/0/Download/LinkUp",
+    val defaultDownloadPath: String = "/storage/emulated/0/Linkup/Downloaded",
     val wifiOnlyTransfers: Boolean = true,
     val compressBeforeShare: Boolean = true,
     val searchHistory: List<String> = emptyList(),
@@ -62,7 +62,14 @@ data class AppSettings(
     val trackRecentFiles: Boolean = true,
     val openTextFilesInApp: Boolean = true,
     val hapticFeedbackEnabled: Boolean = true,
-    val animationsEnabled: Boolean = true
+    val animationsEnabled: Boolean = true,
+
+    // Video Player & Downloads
+    val resumeVideoPlayback: Boolean = true,
+    val autoplayVideoMobileData: Boolean = false,
+    val showVideoHistory: Boolean = true,
+    val videoOrientationPreference: String = "AUTO",
+    val maxSimultaneousDownloads: Int = 3
 ) {
     companion object {
         val SUPPORTED_ACCENTS: List<Pair<Long, String>> = listOf(

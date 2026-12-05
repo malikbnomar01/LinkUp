@@ -52,10 +52,20 @@ class MusicLibraryStore(private val context: Context) {
         private const val KEY_HIDE_SHORT = "music_hide_short_30s"
         private const val KEY_HIDE_SMALL = "music_hide_small_100kb"
         private const val KEY_EXCLUDE_VOICE = "music_exclude_voice"
+        private const val KEY_CROSSFADE_ENABLED = "music_crossfade_enabled"
+        private const val KEY_CROSSFADE_LENGTH_MS = "music_crossfade_length_ms"
+        private const val KEY_AUTO_MATCH_LYRICS = "music_auto_match_lyrics"
+        private const val KEY_MUSIC_ON_LOCKSCREEN = "music_on_lockscreen"
+        private const val KEY_NEW_MUSIC_NOTIFS = "music_new_notifications"
+        private const val KEY_SHOW_MV_IN_AUDIO = "music_show_mv_in_audio"
+        private const val KEY_PLAY_SIMULTANEOUSLY = "music_play_simultaneously"
         private const val KEY_LAST_PLAYBACK_SNAPSHOT = "music_last_playback_snapshot"
 
         private val AUDIO_EXTENSIONS = setOf(
             "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "amr", "3gp", "mid"
+        )
+        private val MUSIC_VIDEO_EXTENSIONS = setOf(
+            "mp4", "mkv", "mov", "webm", "m4v"
         )
         private val VOICE_RECORDING_HINTS = listOf(
             "voice", "recording", "recorder", "call_rec", "callrec", "voicenote", "ptt-", "aud-"
@@ -72,7 +82,14 @@ class MusicLibraryStore(private val context: Context) {
             lyricsDisplayEnabled = prefs.getBoolean(KEY_LYRICS_ENABLED, true),
             hideShortClipsUnder30s = prefs.getBoolean(KEY_HIDE_SHORT, false),
             hideSmallFilesUnder100Kb = prefs.getBoolean(KEY_HIDE_SMALL, false),
-            excludeVoiceRecordings = prefs.getBoolean(KEY_EXCLUDE_VOICE, false)
+            excludeVoiceRecordings = prefs.getBoolean(KEY_EXCLUDE_VOICE, false),
+            crossfadeEnabled = prefs.getBoolean(KEY_CROSSFADE_ENABLED, false),
+            crossfadeLengthMs = prefs.getInt(KEY_CROSSFADE_LENGTH_MS, 3000).coerceIn(500, 12000),
+            autoMatchOnlineLyrics = prefs.getBoolean(KEY_AUTO_MATCH_LYRICS, false),
+            musicOnLockscreen = prefs.getBoolean(KEY_MUSIC_ON_LOCKSCREEN, true),
+            newMusicNotifications = prefs.getBoolean(KEY_NEW_MUSIC_NOTIFS, true),
+            showMusicVideosInAudioLists = prefs.getBoolean(KEY_SHOW_MV_IN_AUDIO, false),
+            playSimultaneouslyWithOtherApps = prefs.getBoolean(KEY_PLAY_SIMULTANEOUSLY, false)
         )
     }
 
@@ -87,6 +104,13 @@ class MusicLibraryStore(private val context: Context) {
             .putBoolean(KEY_HIDE_SHORT, settings.hideShortClipsUnder30s)
             .putBoolean(KEY_HIDE_SMALL, settings.hideSmallFilesUnder100Kb)
             .putBoolean(KEY_EXCLUDE_VOICE, settings.excludeVoiceRecordings)
+            .putBoolean(KEY_CROSSFADE_ENABLED, settings.crossfadeEnabled)
+            .putInt(KEY_CROSSFADE_LENGTH_MS, settings.crossfadeLengthMs.coerceIn(500, 12000))
+            .putBoolean(KEY_AUTO_MATCH_LYRICS, settings.autoMatchOnlineLyrics)
+            .putBoolean(KEY_MUSIC_ON_LOCKSCREEN, settings.musicOnLockscreen)
+            .putBoolean(KEY_NEW_MUSIC_NOTIFS, settings.newMusicNotifications)
+            .putBoolean(KEY_SHOW_MV_IN_AUDIO, settings.showMusicVideosInAudioLists)
+            .putBoolean(KEY_PLAY_SIMULTANEOUSLY, settings.playSimultaneouslyWithOtherApps)
             .apply()
     }
 
@@ -334,7 +358,9 @@ class MusicLibraryStore(private val context: Context) {
         val audioFiles = files.filter { item ->
             !item.isDirectory && (
                 item.category == FileCategory.AUDIO ||
-                    item.extension.lowercase() in AUDIO_EXTENSIONS
+                    item.extension.lowercase() in AUDIO_EXTENSIONS ||
+                    (settings.showMusicVideosInAudioLists &&
+                        (item.category == FileCategory.VIDEOS || item.extension.lowercase() in MUSIC_VIDEO_EXTENSIONS))
                 )
         }.distinctBy { it.path }
 

@@ -47,9 +47,19 @@ class CloudController(
     private val indexedFileDao: IndexedFileDao,
     private val fileRepository: FileManagerRepository,
     private val wifiOnlyProvider: () -> Boolean,
+    private val maxSimultaneousDownloadsProvider: () -> Int = { 3 },
+    private val downloadDirProvider: () -> File? = { null },
     private val onNotifyMessage: (String) -> Unit,
     private val onLocalFileAdded: () -> Unit
 ) {
+    private data class QueuedDownloadRequest(
+        val account: CloudAccount,
+        val item: CloudFileItem,
+        val targetDir: File
+    )
+
+    private val pendingDownloadQueue = ArrayDeque<QueuedDownloadRequest>()
+    private var activeRunningDownloadIds = mutableSetOf<String>()
     val accounts: StateFlow<List<CloudAccount>> = repository.accounts
 
     private val _browserState = MutableStateFlow(CloudBrowserUiState())
@@ -351,7 +361,20 @@ class CloudController(
 
     fun downloadCloudFile(item: CloudFileItem, destinationDir: File? = null) {
         val account = accounts.value.firstOrNull { it.id == item.accountId } ?: return
-        val targetDir = destinationDir ?: repository.getCloudDownloadDirForFile(item.name, item.mimeType)
+        val customDir = downloadDirProvider()
+            ?.takeIf { !com.example.data.local.LinkupStorageManager.isLegacyDownloadLinkupPath(it.absolutePath) }
+            ?.takeIf { it.exists() || it.mkdirs() }
+        val targetDir = destinationDir ?: customDir ?: repository.getCloudDownloadDirForFile(item.name, item.mimeType)
+        val maxConcurrent = maxSimultaneousDownloadsProvider().coerceIn(1, 10)
+        if (activeRunningDownloadIds.size >= maxConcurrent) {
+            pendingDownloadQueue.addLast(QueuedDownloadRequest(account, item, targetDir))
+            onNotifyMessage("Queued ${item.name} (${pendingDownloadQueue.size} waiting)")
+            return
+        }
+        dispatchDownloadNow(account, item, targetDir)
+    }
+
+    private fun dispatchDownloadNow(account: CloudAccount, item: CloudFileItem, targetDir: File) {
         val wm = runCatching { WorkManager.getInstance(context) }.getOrNull()
         if (wm != null) {
             val constraints = Constraints.Builder()
@@ -382,11 +405,22 @@ class CloudController(
                 totalBytes = item.sizeBytes,
                 status = CloudTransferStatus.QUEUED
             )
+            activeRunningDownloadIds.add(task.workId)
             upsertTransferTask(task)
             wm.enqueue(req)
             observeWorkProgress(wm, req.id, task)
         } else {
             runFallbackDirectDownload(account, item, targetDir)
+        }
+    }
+
+    private fun onDownloadSlotFreed(workId: String) {
+        if (activeRunningDownloadIds.remove(workId)) {
+            val maxConcurrent = maxSimultaneousDownloadsProvider().coerceIn(1, 10)
+            while (activeRunningDownloadIds.size < maxConcurrent && pendingDownloadQueue.isNotEmpty()) {
+                val next = pendingDownloadQueue.removeFirst()
+                dispatchDownloadNow(next.account, next.item, next.targetDir)
+            }
         }
     }
 
@@ -610,14 +644,20 @@ class CloudController(
                     if (initialTask.direction == CloudTransferDirection.DOWNLOAD) {
                         onLocalFileAdded()
                         onNotifyMessage("Downloaded ${initialTask.fileName} to device")
+                        onDownloadSlotFreed(initialTask.workId)
                     } else {
                         onNotifyMessage("Uploaded ${initialTask.fileName} to Google Drive")
                     }
                     if (_browserState.value.activeAccountId == initialTask.accountId) {
                         refreshCurrentFolder()
                     }
-                } else if (status == CloudTransferStatus.FAILED && !errMsg.isNullOrBlank()) {
-                    onNotifyMessage(errMsg)
+                } else if (status == CloudTransferStatus.FAILED || status == CloudTransferStatus.CANCELLED) {
+                    if (initialTask.direction == CloudTransferDirection.DOWNLOAD) {
+                        onDownloadSlotFreed(initialTask.workId)
+                    }
+                    if (status == CloudTransferStatus.FAILED && !errMsg.isNullOrBlank()) {
+                        onNotifyMessage(errMsg)
+                    }
                 }
             }
         }
@@ -626,6 +666,7 @@ class CloudController(
     private fun runFallbackDirectDownload(account: CloudAccount, item: CloudFileItem, destDir: File) {
         scope.launch {
             val taskId = "dl_${UUID.randomUUID().toString().take(8)}"
+            activeRunningDownloadIds.add(taskId)
             val task = CloudTransferTask(
                 workId = taskId,
                 accountId = account.id,
@@ -636,36 +677,40 @@ class CloudController(
                 status = CloudTransferStatus.RUNNING
             )
             upsertTransferTask(task)
-            when (val res = repository.downloadCloudFile(account.id, item, destDir)) {
-                is CloudOperationResult.Success -> {
-                    repository.indexDownloadedLocalFile(res.data, indexedFileDao, fileRepository)
-                    upsertTransferTask(
-                        task.copy(
-                            bytesTransferred = res.data.length(),
-                            totalBytes = res.data.length(),
-                            status = CloudTransferStatus.SUCCEEDED,
-                            localResultPath = res.data.absolutePath
+            try {
+                when (val res = repository.downloadCloudFile(account.id, item, destDir)) {
+                    is CloudOperationResult.Success -> {
+                        repository.indexDownloadedLocalFile(res.data, indexedFileDao, fileRepository)
+                        upsertTransferTask(
+                            task.copy(
+                                bytesTransferred = res.data.length(),
+                                totalBytes = res.data.length(),
+                                status = CloudTransferStatus.SUCCEEDED,
+                                localResultPath = res.data.absolutePath
+                            )
                         )
-                    )
-                    onLocalFileAdded()
-                    onNotifyMessage("Downloaded ${res.data.name} to ${destDir.name}")
+                        onLocalFileAdded()
+                        onNotifyMessage("Downloaded ${res.data.name} to ${destDir.name}")
+                    }
+                    is CloudOperationResult.Offline -> {
+                        upsertTransferTask(task.copy(status = CloudTransferStatus.FAILED, message = res.message))
+                        onNotifyMessage(res.message)
+                    }
+                    is CloudOperationResult.SessionExpired -> {
+                        upsertTransferTask(task.copy(status = CloudTransferStatus.FAILED, message = res.message))
+                        onNotifyMessage(res.message)
+                    }
+                    is CloudOperationResult.AccessRevoked -> {
+                        upsertTransferTask(task.copy(status = CloudTransferStatus.FAILED, message = res.message))
+                        onNotifyMessage(res.message)
+                    }
+                    is CloudOperationResult.Error -> {
+                        upsertTransferTask(task.copy(status = CloudTransferStatus.FAILED, message = res.message))
+                        onNotifyMessage(res.message)
+                    }
                 }
-                is CloudOperationResult.Offline -> {
-                    upsertTransferTask(task.copy(status = CloudTransferStatus.FAILED, message = res.message))
-                    onNotifyMessage(res.message)
-                }
-                is CloudOperationResult.SessionExpired -> {
-                    upsertTransferTask(task.copy(status = CloudTransferStatus.FAILED, message = res.message))
-                    onNotifyMessage(res.message)
-                }
-                is CloudOperationResult.AccessRevoked -> {
-                    upsertTransferTask(task.copy(status = CloudTransferStatus.FAILED, message = res.message))
-                    onNotifyMessage(res.message)
-                }
-                is CloudOperationResult.Error -> {
-                    upsertTransferTask(task.copy(status = CloudTransferStatus.FAILED, message = res.message))
-                    onNotifyMessage(res.message)
-                }
+            } finally {
+                onDownloadSlotFreed(taskId)
             }
         }
     }

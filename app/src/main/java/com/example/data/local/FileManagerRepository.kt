@@ -664,7 +664,8 @@ class FileManagerRepository(
             return@withContext com.example.data.processing.ToolResult.Error("Select a valid target format.")
         }
         val outDir = if (!targetSubdir.isNullOrBlank() &&
-            !targetSubdir.equals("Auto (By File Type)", ignoreCase = true)
+            !targetSubdir.equals("Auto (By File Type)", ignoreCase = true) &&
+            !targetSubdir.equals("Linkup/Converted", ignoreCase = true)
         ) {
             val cleaned = targetSubdir.trim().trimStart('/')
             val candidate = if (targetSubdir.startsWith("/")) {
@@ -673,9 +674,9 @@ class FileManagerRepository(
                 LinkupStorageManager.getSubfolder(context, cleaned)
             }
             if (candidate.exists() && candidate.canWrite()) candidate
-            else LinkupStorageManager.getDestinationDirectoryForFile(context, "converted.$dstExt")
+            else LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.CONVERTED)
         } else {
-            LinkupStorageManager.getDestinationDirectoryForFile(context, "converted.$dstExt")
+            LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.CONVERTED)
         }
         val outFile = LinkupStorageManager.resolveUniqueFile(
             outDir,
@@ -779,10 +780,11 @@ class FileManagerRepository(
     }
 
     suspend fun mergePdfs(files: List<FileItem>, outputName: String): Boolean {
-        val docsDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(context, Environment.DIRECTORY_DOCUMENTS)
-        val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(docsDir, outputName, "pdf")
+        val docsDir = LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.EDITED)
+        val outFile = LinkupStorageManager.resolveUniqueFile(docsDir, outputName, "pdf")
         val res = pdfEngine.mergePdfs(files.map { File(it.path) }, outFile)
         if (res is com.example.data.processing.ToolResult.Success && outFile.exists()) {
+            LinkupStorageManager.notifyMediaScanner(context, outFile)
             indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(outFile)))
             return true
         }
@@ -790,12 +792,13 @@ class FileManagerRepository(
     }
 
     suspend fun splitPdf(fileItem: FileItem, outputName: String, pageRangeSpec: String? = null): Boolean {
-        val docsDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(context, Environment.DIRECTORY_DOCUMENTS)
+        val docsDir = LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.EDITED)
         val src = File(fileItem.path)
         if (!pageRangeSpec.isNullOrBlank()) {
-            val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(docsDir, outputName, "pdf")
+            val outFile = LinkupStorageManager.resolveUniqueFile(docsDir, outputName, "pdf")
             val res = pdfEngine.extractPages(src, pageRangeSpec, outFile)
             if (res is com.example.data.processing.ToolResult.Success && outFile.exists()) {
+                LinkupStorageManager.notifyMediaScanner(context, outFile)
                 indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(outFile)))
                 return true
             }
@@ -804,6 +807,7 @@ class FileManagerRepository(
         val res = pdfEngine.splitIntoIndividualPages(src, docsDir, outputName)
         if (res is com.example.data.processing.ToolResult.Success) {
             res.data.forEach { f ->
+                LinkupStorageManager.notifyMediaScanner(context, f)
                 indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(f)))
             }
             return res.data.isNotEmpty()
@@ -813,7 +817,7 @@ class FileManagerRepository(
 
     suspend fun compressPdf(fileItem: FileItem): Boolean {
         val src = File(fileItem.path)
-        val outDir = LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.DOCUMENTS)
+        val outDir = LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.COMPRESSED)
         val outFile = LinkupStorageManager.resolveUniqueFile(
             outDir,
             "${src.nameWithoutExtension}_compressed.pdf"
@@ -835,7 +839,7 @@ class FileManagerRepository(
     ): Boolean {
         val src = File(sourcePath)
         if (!src.exists()) return false
-        val picturesDir = LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.IMAGES)
+        val editedDir = LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.EDITED)
         val effectiveConfig = config ?: com.example.data.processing.ImageProcessConfig(
             filterName = filterName,
             format = when (File(newName).extension.lowercase()) {
@@ -845,7 +849,7 @@ class FileManagerRepository(
             }
         )
         val outFile = LinkupStorageManager.resolveUniqueFile(
-            picturesDir,
+            editedDir,
             newName,
             effectiveConfig.format.ext
         )

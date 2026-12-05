@@ -1239,9 +1239,9 @@ fun ImageEditorPage(
                             quality = 92
                         )
                         val outBase = "Edited_${File(img.path).nameWithoutExtension}"
-                        val imagesDir = LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.IMAGES)
+                        val editedDir = LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.EDITED)
                         val candidateName = LinkupStorageManager.sanitizeFileName(outBase, cfg.format.ext)
-                        val existingFile = File(imagesDir, candidateName)
+                        val existingFile = File(editedDir, candidateName)
                         if (existingFile.exists()) {
                             pendingExistingSize = existingFile.length()
                             pendingConflictRequest = Triple(img, cfg, outBase)
@@ -1274,7 +1274,7 @@ fun ImageEditorPage(
         val candidateName = LinkupStorageManager.sanitizeFileName(outBase, cfg.format.ext)
         FileConflictDialog(
             fileName = candidateName,
-            targetFolderDisplay = "Linkup/${LinkupFolderCategory.IMAGES.folderName}",
+            targetFolderDisplay = "Linkup/${LinkupFolderCategory.EDITED.folderName}",
             existingFileSizeBytes = pendingExistingSize,
             onResolve = { action, _ ->
                 pendingConflictRequest = null
@@ -1336,18 +1336,11 @@ fun TextEditorPage(
             if (trimmed.contains('.')) trimmed else "$trimmed.txt",
             fallbackExt = "txt"
         )
-        val docsDir = LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.DOCUMENTS)
+        val targetCategory = if (fileItem == null) LinkupFolderCategory.CREATED else LinkupFolderCategory.EDITED
+        val docsDir = LinkupStorageManager.getSubfolder(context, targetCategory)
         val candidateInLinkup = File(docsDir, finalName)
-        val originalExisting = fileItem?.path?.let { File(it) }?.takeIf {
-            it.exists() && finalName.equals(fileItem.name, ignoreCase = true)
-        }
-        val conflictingFile = when {
-            originalExisting != null -> originalExisting
-            candidateInLinkup.exists() -> candidateInLinkup
-            else -> null
-        }
-        if (conflictingFile != null) {
-            pendingConflictFile = conflictingFile
+        if (candidateInLinkup.exists()) {
+            pendingConflictFile = candidateInLinkup
         } else {
             runSave(FileConflictAction.RENAME)
         }

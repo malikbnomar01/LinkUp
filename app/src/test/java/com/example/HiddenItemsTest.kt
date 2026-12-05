@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.example.ui.search.UnifiedSearchBarStrip
 import com.example.ui.search.UnifiedSearchTypeFilter
@@ -219,5 +220,24 @@ class HiddenItemsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("PassportScan.pdf").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("VacationPhotos").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `tools screen always shows Hidden Items card by default and opens hidden_files`() {
+        var clickedToolId: String? = null
+        composeRule.setContent {
+            LinkUpTheme {
+                com.example.ui.screens.ToolsScreen(
+                    onToolClick = { clickedToolId = it },
+                    showHiddenSpace = false
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tool_card_hidden_files").assertIsDisplayed()
+        composeRule.onNodeWithText("Hidden Items").assertIsDisplayed()
+        composeRule.onNodeWithTag("tool_card_hidden_files").performClick()
+        composeRule.waitForIdle()
+        assertEquals("hidden_files", clickedToolId)
     }
 }

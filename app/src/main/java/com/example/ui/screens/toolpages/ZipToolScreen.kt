@@ -64,12 +64,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.LinkupFolderCategory
+import com.example.data.local.LinkupStorageManager
 import com.example.data.model.FileItem
 import com.example.data.model.StorageDevice
 import com.example.data.processing.ArchiveDuplicatePolicy
@@ -133,14 +136,15 @@ fun ZipToolScreen(
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
 
     // Tab 0 state: Create ZIP
+    val context = LocalContext.current
     var browsePath by remember(initialBrowsePath) { mutableStateOf(initialBrowsePath) }
     var directoryItems by remember { mutableStateOf<List<FileItem>>(emptyList()) }
     var isLoadingBrowse by remember { mutableStateOf(false) }
     val selectedSources = remember { mutableStateMapOf<String, FileItem>() }
     var destinationDir by remember(quickFolders, initialBrowsePath) {
         mutableStateOf(
-            quickFolders.firstOrNull { it.first == "Downloads" }?.second
-                ?: File(initialBrowsePath)
+            quickFolders.firstOrNull { it.first == "Linkup/Compressed" }?.second
+                ?: LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.COMPRESSED)
         )
     }
     var archiveNameInput by remember { mutableStateOf("Archive.zip") }
@@ -219,9 +223,13 @@ fun ZipToolScreen(
     }
 
     extractTargetZip?.let { archive ->
+        val defaultExtractDir = remember(quickFolders) {
+            quickFolders.firstOrNull { it.first == "Linkup/Extracted" }?.second
+                ?: LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.EXTRACTED)
+        }
         ExtractZipDialog(
             archive = archive,
-            defaultDestinationDir = File(archive.path).parentFile ?: destinationDir,
+            defaultDestinationDir = defaultExtractDir,
             isEncrypted = extractTargetEncrypted,
             quickFolders = quickFolders,
             listSubdirectories = listSubdirectories,

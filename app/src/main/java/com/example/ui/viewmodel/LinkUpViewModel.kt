@@ -176,6 +176,12 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         indexedFileDao = indexedFileDao,
         fileRepository = repository,
         wifiOnlyProvider = { appSettings.value.wifiOnlyTransfers },
+        maxSimultaneousDownloadsProvider = { appSettings.value.maxSimultaneousDownloads },
+        downloadDirProvider = {
+            appSettings.value.defaultDownloadPath
+                .takeIf { it.startsWith("/") && !LinkupStorageManager.isLegacyDownloadLinkupPath(it) }
+                ?.let { File(it) }
+        },
         onNotifyMessage = { msg -> showSnackbar(msg) },
         onLocalFileAdded = {
             loadDirectory(_currentPath.value)
@@ -501,6 +507,19 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             musicController.state.collect { state ->
                 _isPlayingAudio.value = state.isPlaying
                 _activeAudioFile.value = state.currentTrack?.toFileItem()
+            }
+        }
+
+        viewModelScope.launch {
+            combine(appSettings, musicController.state) { settings, music ->
+                settings to music
+            }.collect { (settings, music) ->
+                videoController.syncExternalSettings(
+                    resumeVideoPlayback = settings.resumeVideoPlayback,
+                    autoplayMobileData = settings.autoplayVideoMobileData,
+                    showVideoHistory = settings.showVideoHistory,
+                    playSimultaneouslyWithOtherApps = music.settings.playSimultaneouslyWithOtherApps
+                )
             }
         }
     }
@@ -953,6 +972,21 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             refreshRecentFiles()
             showSnackbar(if (nowFav) "Added to Favorites" else "Removed from Favorites")
         }
+    }
+
+    fun toggleFavoriteVideo(video: com.example.data.video.VideoItem) {
+        toggleFavorite(video.toFileItem())
+    }
+
+    fun moveVideoToTrash(video: com.example.data.video.VideoItem) {
+        if (videoController.playbackState.value.currentVideo?.normalizedPath == video.normalizedPath) {
+            if (videoController.hasNextVideoInQueue()) {
+                videoController.skipToNextInQueue()
+            } else {
+                videoController.exitPlayerWithoutBackground()
+            }
+        }
+        moveToTrash(video.toFileItem())
     }
 
     fun removeFavoriteItem(item: FavoriteItem) {
@@ -1695,7 +1729,12 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             return@withContext res
         }
 
-        val docsDir = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.DOCUMENTS)
+        val targetCategory = if (existingFile == null) {
+            LinkupFolderCategory.CREATED
+        } else {
+            LinkupFolderCategory.EDITED
+        }
+        val docsDir = LinkupStorageManager.getSubfolder(getApplication(), targetCategory)
         val outFile = LinkupStorageManager.resolveDestinationWithPolicy(
             targetDir = docsDir,
             rawFileName = finalName,
@@ -1771,17 +1810,17 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     suspend fun extractAudioFromVideoOp(fileItem: FileItem): com.example.data.processing.ToolResult<File> {
-        val musicDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(
+        val createdDir = LinkupStorageManager.getSubfolder(
             getApplication(),
-            android.os.Environment.DIRECTORY_MUSIC
+            LinkupFolderCategory.CREATED
         )
-        val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(
-            musicDir,
+        val outFile = LinkupStorageManager.resolveUniqueFile(
+            createdDir,
             "${File(fileItem.path).nameWithoutExtension}_audio.m4a"
         )
         val res = mediaEngine.extractAudioFromVideo(File(fileItem.path), outFile)
         if (res is com.example.data.processing.ToolResult.Success) {
-            repository.registerOutputFile(outFile)
+            LinkupStorageManager.notifyFileCreated(getApplication(), outFile, repository)
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
         }
@@ -1793,19 +1832,32 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         startMs: Long,
         endMs: Long
     ): com.example.data.processing.ToolResult<File> {
-        val moviesDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(
+        val editedDir = LinkupStorageManager.getSubfolder(
             getApplication(),
-            android.os.Environment.DIRECTORY_MOVIES
+            LinkupFolderCategory.EDITED
         )
-        val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(
-            moviesDir,
+        val outFile = LinkupStorageManager.resolveUniqueFile(
+            editedDir,
             "${File(fileItem.path).nameWithoutExtension}_trim.mp4"
         )
         val res = mediaEngine.trimVideo(File(fileItem.path), startMs, endMs, outFile)
         if (res is com.example.data.processing.ToolResult.Success) {
-            repository.registerOutputFile(outFile)
+            LinkupStorageManager.notifyFileCreated(getApplication(), outFile, repository)
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
+        }
+        return res
+    }
+
+    suspend fun trimVideoItemOp(
+        video: com.example.data.video.VideoItem,
+        startMs: Long,
+        endMs: Long
+    ): com.example.data.processing.ToolResult<File> {
+        val res = trimVideoOp(video.toFileItem(), startMs, endMs)
+        if (res is com.example.data.processing.ToolResult.Success) {
+            videoController.refreshLibrary(showLoading = false)
+            showSnackbar("Saved trimmed video to ${LinkupStorageManager.formatReadableLocation(getApplication(), res.data)}")
         }
         return res
     }
@@ -1814,17 +1866,17 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         fileItem: FileItem,
         timestampMs: Long
     ): com.example.data.processing.ToolResult<File> {
-        val picturesDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(
+        val createdDir = LinkupStorageManager.getSubfolder(
             getApplication(),
-            android.os.Environment.DIRECTORY_PICTURES
+            LinkupFolderCategory.CREATED
         )
-        val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(
-            picturesDir,
+        val outFile = LinkupStorageManager.resolveUniqueFile(
+            createdDir,
             "${File(fileItem.path).nameWithoutExtension}_frame.jpg"
         )
         val res = mediaEngine.extractVideoThumbnail(File(fileItem.path), timestampMs, outFile)
         if (res is com.example.data.processing.ToolResult.Success) {
-            repository.registerOutputFile(outFile)
+            LinkupStorageManager.notifyFileCreated(getApplication(), outFile, repository)
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
         }
@@ -1905,16 +1957,16 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         if (content.isBlank()) {
             return@withContext com.example.data.processing.ToolResult.Error("Cannot export empty content.")
         }
-        val docsDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(
+        val createdDir = LinkupStorageManager.getSubfolder(
             getApplication(),
-            android.os.Environment.DIRECTORY_DOCUMENTS
+            LinkupFolderCategory.CREATED
         )
         if (asPdf) {
-            val outPdf = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(docsDir, fileName, "pdf")
+            val outPdf = LinkupStorageManager.resolveUniqueFile(createdDir, fileName, "pdf")
             val title = outPdf.nameWithoutExtension
             when (val res = pdfEngine.textToPdf(title, content, outPdf)) {
                 is com.example.data.processing.ToolResult.Success -> {
-                    repository.registerOutputFile(outPdf)
+                    LinkupStorageManager.notifyFileCreated(getApplication(), outPdf, repository)
                     loadDirectory(_currentPath.value)
                     refreshRecentFiles()
                     com.example.data.processing.ToolResult.Success(outPdf, "Saved PDF: ${outPdf.name}", outPdf)
@@ -1923,10 +1975,10 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             }
         } else {
             val ext = if (fileName.contains('.')) "" else "txt"
-            val outTxt = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(docsDir, fileName, ext)
+            val outTxt = LinkupStorageManager.resolveUniqueFile(createdDir, fileName, ext)
             try {
                 outTxt.writeText(content)
-                repository.registerOutputFile(outTxt)
+                LinkupStorageManager.notifyFileCreated(getApplication(), outTxt, repository)
                 loadDirectory(_currentPath.value)
                 refreshRecentFiles()
                 com.example.data.processing.ToolResult.Success(outTxt, "Saved ${outTxt.name}", outTxt)
@@ -1945,16 +1997,17 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         if (sources.isEmpty()) {
             return com.example.data.processing.ToolResult.Error("Select at least one valid existing folder or file to back up.")
         }
-        val docsDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(
+        val compressedDir = LinkupStorageManager.getSubfolder(
             getApplication(),
-            android.os.Environment.DIRECTORY_DOCUMENTS
+            LinkupFolderCategory.COMPRESSED
         )
-        val outZip = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(docsDir, outputName, "zip")
+        val outZip = LinkupStorageManager.resolveUniqueFile(compressedDir, outputName, "zip")
         val res = archiveEngine.createZip(sources, outZip, password = password, compressionLevel = 6)
         if (res is com.example.data.processing.ToolResult.Success) {
-            repository.registerOutputFile(outZip)
+            LinkupStorageManager.notifyFileCreated(getApplication(), outZip, repository)
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
+            refreshZipFilesList()
             postAppNotification(
                 category = "TRANSFER",
                 title = "Archive Created",
@@ -1968,14 +2021,14 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         files: List<FileItem>,
         outputName: String
     ): com.example.data.processing.ToolResult<com.example.data.processing.PdfDocumentInfo> {
-        val docsDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(
+        val editedDir = LinkupStorageManager.getSubfolder(
             getApplication(),
-            android.os.Environment.DIRECTORY_DOCUMENTS
+            LinkupFolderCategory.EDITED
         )
-        val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(docsDir, outputName, "pdf")
+        val outFile = LinkupStorageManager.resolveUniqueFile(editedDir, outputName, "pdf")
         val res = pdfEngine.mergePdfs(files.map { File(it.path) }, outFile)
         if (res is com.example.data.processing.ToolResult.Success) {
-            repository.registerOutputFile(outFile)
+            LinkupStorageManager.notifyFileCreated(getApplication(), outFile, repository)
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
         }
@@ -1987,24 +2040,24 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         outputName: String,
         pageRangeSpec: String?
     ): com.example.data.processing.ToolResult<List<File>> {
-        val docsDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(
+        val editedDir = LinkupStorageManager.getSubfolder(
             getApplication(),
-            android.os.Environment.DIRECTORY_DOCUMENTS
+            LinkupFolderCategory.EDITED
         )
         val src = File(fileItem.path)
         val res = if (!pageRangeSpec.isNullOrBlank()) {
-            val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(docsDir, outputName, "pdf")
+            val outFile = LinkupStorageManager.resolveUniqueFile(editedDir, outputName, "pdf")
             when (val extracted = pdfEngine.extractPages(src, pageRangeSpec, outFile)) {
                 is com.example.data.processing.ToolResult.Success -> {
-                    repository.registerOutputFile(outFile)
+                    LinkupStorageManager.notifyFileCreated(getApplication(), outFile, repository)
                     com.example.data.processing.ToolResult.Success(listOf(outFile), extracted.message, outFile)
                 }
                 is com.example.data.processing.ToolResult.Error -> extracted
             }
         } else {
-            pdfEngine.splitIntoIndividualPages(src, docsDir, outputName).also { splitRes ->
+            pdfEngine.splitIntoIndividualPages(src, editedDir, outputName).also { splitRes ->
                 if (splitRes is com.example.data.processing.ToolResult.Success) {
-                    splitRes.data.forEach { repository.registerOutputFile(it) }
+                    splitRes.data.forEach { LinkupStorageManager.notifyFileCreated(getApplication(), it, repository) }
                 }
             }
         }
@@ -2021,14 +2074,14 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         pageRangeSpec: String?,
         outputName: String
     ): com.example.data.processing.ToolResult<com.example.data.processing.PdfDocumentInfo> {
-        val docsDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(
+        val editedDir = LinkupStorageManager.getSubfolder(
             getApplication(),
-            android.os.Environment.DIRECTORY_DOCUMENTS
+            LinkupFolderCategory.EDITED
         )
-        val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(docsDir, outputName, "pdf")
+        val outFile = LinkupStorageManager.resolveUniqueFile(editedDir, outputName, "pdf")
         val res = pdfEngine.rotatePdf(File(fileItem.path), degrees, pageRangeSpec, outFile)
         if (res is com.example.data.processing.ToolResult.Success) {
-            repository.registerOutputFile(outFile)
+            LinkupStorageManager.notifyFileCreated(getApplication(), outFile, repository)
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
         }
@@ -2042,7 +2095,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         outputName: String? = null
     ): com.example.data.processing.ToolResult<com.example.data.processing.PdfCompressionSummary> {
         val src = File(fileItem.path)
-        val outDir = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.DOCUMENTS)
+        val outDir = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.COMPRESSED)
         val targetName = outputName?.takeIf { it.isNotBlank() } ?: "${src.nameWithoutExtension}_compressed.pdf"
         val outFile = LinkupStorageManager.resolveUniqueFile(outDir, targetName, "pdf")
         val res = pdfEngine.compressPdf(src, outFile, jpegQuality, maxImageDim)
@@ -2058,14 +2111,14 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         images: List<FileItem>,
         outputName: String
     ): com.example.data.processing.ToolResult<com.example.data.processing.PdfDocumentInfo> {
-        val docsDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(
+        val convertedDir = LinkupStorageManager.getSubfolder(
             getApplication(),
-            android.os.Environment.DIRECTORY_DOCUMENTS
+            LinkupFolderCategory.CONVERTED
         )
-        val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(docsDir, outputName, "pdf")
+        val outFile = LinkupStorageManager.resolveUniqueFile(convertedDir, outputName, "pdf")
         val res = pdfEngine.imagesToPdf(images.map { File(it.path) }, outFile)
         if (res is com.example.data.processing.ToolResult.Success) {
-            repository.registerOutputFile(outFile)
+            LinkupStorageManager.notifyFileCreated(getApplication(), outFile, repository)
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
         }
@@ -2077,14 +2130,14 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         bodyText: String,
         outputName: String
     ): com.example.data.processing.ToolResult<com.example.data.processing.PdfDocumentInfo> {
-        val docsDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(
+        val convertedDir = LinkupStorageManager.getSubfolder(
             getApplication(),
-            android.os.Environment.DIRECTORY_DOCUMENTS
+            LinkupFolderCategory.CONVERTED
         )
-        val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(docsDir, outputName, "pdf")
+        val outFile = LinkupStorageManager.resolveUniqueFile(convertedDir, outputName, "pdf")
         val res = pdfEngine.textToPdf(title, bodyText, outFile)
         if (res is com.example.data.processing.ToolResult.Success) {
-            repository.registerOutputFile(outFile)
+            LinkupStorageManager.notifyFileCreated(getApplication(), outFile, repository)
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
         }
@@ -2096,14 +2149,14 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         watermarkText: String,
         outputName: String
     ): com.example.data.processing.ToolResult<com.example.data.processing.PdfDocumentInfo> {
-        val docsDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(
+        val editedDir = LinkupStorageManager.getSubfolder(
             getApplication(),
-            android.os.Environment.DIRECTORY_DOCUMENTS
+            LinkupFolderCategory.EDITED
         )
-        val outFile = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(docsDir, outputName, "pdf")
+        val outFile = LinkupStorageManager.resolveUniqueFile(editedDir, outputName, "pdf")
         val res = pdfEngine.addWatermark(File(fileItem.path), watermarkText, outFile)
         if (res is com.example.data.processing.ToolResult.Success) {
-            repository.registerOutputFile(outFile)
+            LinkupStorageManager.notifyFileCreated(getApplication(), outFile, repository)
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
         }
@@ -2116,9 +2169,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         outputName: String,
         conflictAction: FileConflictAction = FileConflictAction.RENAME
     ): com.example.data.processing.ToolResult<com.example.data.processing.ImageProcessResult> {
-        val picturesDir = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.IMAGES)
+        val editedDir = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.EDITED)
         val outFile = LinkupStorageManager.resolveDestinationWithPolicy(
-            targetDir = picturesDir,
+            targetDir = editedDir,
             rawFileName = outputName,
             action = conflictAction,
             fallbackExt = config.format.ext
@@ -2137,9 +2190,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         val candidates = linkedMapOf<String, File>()
         val linkupRoot = LinkupStorageManager.getLinkupRootDirectory(getApplication())
         candidates["Linkup"] = linkupRoot
-        candidates["Linkup/Documents"] = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.DOCUMENTS)
-        candidates["Linkup/Downloads"] = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.DOWNLOADS)
-        candidates["Linkup/Archives"] = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.ARCHIVES)
+        LinkupStorageManager.REQUIRED_SUBFOLDERS.forEach { category ->
+            candidates["Linkup/${category.folderName}"] = LinkupStorageManager.getSubfolder(getApplication(), category)
+        }
         candidates["Internal"] = root
         val downloads = File(downloadsRootPath)
         if (downloads.exists() || downloads.parentFile?.canWrite() == true) {
@@ -2193,8 +2246,10 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 File(repository.getRootPath()),
                 File(downloadsRootPath),
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
-                StorageOutputHelper.getDefaultDownloadsDir(getApplication()),
-                StorageOutputHelper.getOutputDirectory(getApplication(), Environment.DIRECTORY_DOCUMENTS),
+                LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.COMPRESSED),
+                LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.RECEIVED),
+                LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.DOWNLOADED),
+                LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.CONVERTED),
                 File(_currentPath.value)
             )
             dirsToCheck.distinctBy { it.absolutePath }.forEach { dir ->
@@ -2261,7 +2316,12 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     ): ToolResult<ArchiveExtractResult> {
         val src = File(archive.path)
         val resolvedDest = if (createSubfolder) {
-            File(destinationDir, src.nameWithoutExtension.ifBlank { "Extracted" })
+            val folderName = src.nameWithoutExtension.ifBlank { "Extracted" }
+            if (duplicatePolicy == ArchiveDuplicatePolicy.RENAME) {
+                LinkupStorageManager.resolveUniqueDirectory(destinationDir, folderName)
+            } else {
+                File(destinationDir, folderName)
+            }
         } else {
             destinationDir
         }
@@ -2455,7 +2515,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         password: String? = null,
         compressionLevel: Int = 5
     ): ToolResult<ArchiveInspection> {
-        val outDir = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.ARCHIVES)
+        val outDir = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.COMPRESSED)
         return createZipToDestination(
             sources = files,
             destinationDir = outDir,
@@ -2471,14 +2531,21 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         password: String? = null
     ): ToolResult<ArchiveExtractResult> {
         val src = File(archive.path)
-        val baseParent = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.ARCHIVES)
+        val baseParent = LinkupStorageManager.getSubfolder(getApplication(), LinkupFolderCategory.EXTRACTED)
+        val targetDir = LinkupStorageManager.resolveUniqueDirectory(
+            baseParent,
+            src.nameWithoutExtension.ifBlank { "Extracted" }
+        )
         val res = archiveEngine.extractZip(
             archiveFile = src,
-            outputDir = LinkupStorageManager.resolveUniqueFile(baseParent, src.nameWithoutExtension),
+            outputDir = targetDir,
             password = password
         )
         if (res is ToolResult.Success) {
             res.data.extractedFiles.forEach { LinkupStorageManager.notifyFileCreated(getApplication(), it, repository) }
+            if (targetDir.exists()) {
+                LinkupStorageManager.notifyFileCreated(getApplication(), targetDir, repository)
+            }
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
         }
@@ -2588,12 +2655,12 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
                 val vaultFiles = vaultManager.vaultDir.listFiles()?.filter { it.isFile } ?: emptyList()
-                val docsDir = com.example.data.processing.StorageOutputHelper.getOutputDirectory(
+                val compressedDir = LinkupStorageManager.getSubfolder(
                     getApplication(),
-                    android.os.Environment.DIRECTORY_DOCUMENTS
+                    LinkupFolderCategory.COMPRESSED
                 )
-                val backupZip = com.example.data.processing.StorageOutputHelper.resolveUniqueFile(
-                    docsDir,
+                val backupZip = LinkupStorageManager.resolveUniqueFile(
+                    compressedDir,
                     "LinkUp_Vault_Backup_${System.currentTimeMillis() % 100000}.zip"
                 )
                 val sources = (stagedDir.listFiles()?.toList().orEmpty()) + vaultFiles
@@ -3013,10 +3080,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         val base = name.substringBeforeLast('.')
         val ext = if (name.contains('.')) name.substringAfterLast('.').lowercase() else format
         val fileName = "$base.$ext"
-        val targetDir = LinkupStorageManager.getDestinationDirectoryForFile(
-            context = getApplication(),
-            fileName = fileName,
-            isDownload = true
+        val targetDir = LinkupStorageManager.getSubfolder(
+            getApplication(),
+            LinkupFolderCategory.DOWNLOADED
         )
         viewModelScope.launch {
             if (ext == "pdf") {
@@ -3161,6 +3227,36 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     fun setWifiOnlyTransfers(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setWifiOnlyTransfers(enabled)
+        }
+    }
+
+    fun setResumeVideoPlayback(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setResumeVideoPlayback(enabled)
+        }
+    }
+
+    fun setAutoplayVideoMobileData(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setAutoplayVideoMobileData(enabled)
+        }
+    }
+
+    fun setShowVideoHistory(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setShowVideoHistory(enabled)
+        }
+    }
+
+    fun setVideoOrientationPreference(pref: String) {
+        viewModelScope.launch {
+            settingsRepository.setVideoOrientationPreference(pref)
+        }
+    }
+
+    fun setMaxSimultaneousDownloads(count: Int) {
+        viewModelScope.launch {
+            settingsRepository.setMaxSimultaneousDownloads(count)
         }
     }
 

@@ -69,7 +69,7 @@ class SettingsRepository(
     // Mirror to legacy SharedPreferences keys for seamless backward compatibility
     private val legacyHiddenPrefs = context.getSharedPreferences("linkup_preferences", Context.MODE_PRIVATE)
     private val defaultDownloadDir: String by lazy {
-        LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.DOWNLOADS).absolutePath
+        LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.DOWNLOADED).absolutePath
     }
 
     private object Keys {
@@ -124,6 +124,12 @@ class SettingsRepository(
         val OPEN_TEXT_IN_APP = booleanPreferencesKey("open_text_files_in_app")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback_enabled")
         val ANIMATIONS_ENABLED = booleanPreferencesKey("animations_enabled")
+
+        val RESUME_VIDEO_PLAYBACK = booleanPreferencesKey("resume_video_playback")
+        val AUTOPLAY_VIDEO_MOBILE_DATA = booleanPreferencesKey("autoplay_video_mobile_data")
+        val SHOW_VIDEO_HISTORY = booleanPreferencesKey("show_video_history")
+        val VIDEO_ORIENTATION_PREF = stringPreferencesKey("video_orientation_pref")
+        val MAX_SIMULTANEOUS_DOWNLOADS = intPreferencesKey("max_simultaneous_downloads")
     }
 
     val settingsFlow: Flow<AppSettings> = dataStore.data
@@ -173,7 +179,9 @@ class SettingsRepository(
 
             autoScanOnStartup = prefs[Keys.AUTO_SCAN_STARTUP] ?: true,
             backgroundScanEnabled = prefs[Keys.BACKGROUND_SCAN] ?: true,
-            defaultDownloadPath = prefs[Keys.DEFAULT_DOWNLOAD_PATH] ?: defaultDownloadDir,
+            defaultDownloadPath = prefs[Keys.DEFAULT_DOWNLOAD_PATH]
+                ?.takeIf { it.isNotBlank() && !LinkupStorageManager.isLegacyDownloadLinkupPath(it) }
+                ?: defaultDownloadDir,
             wifiOnlyTransfers = prefs[Keys.WIFI_ONLY_TRANSFERS] ?: true,
             compressBeforeShare = prefs[Keys.COMPRESS_BEFORE_SHARE] ?: true,
             searchHistory = searchHistory,
@@ -203,7 +211,13 @@ class SettingsRepository(
             trackRecentFiles = prefs[Keys.TRACK_RECENT_FILES] ?: true,
             openTextFilesInApp = prefs[Keys.OPEN_TEXT_IN_APP] ?: true,
             hapticFeedbackEnabled = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
-            animationsEnabled = prefs[Keys.ANIMATIONS_ENABLED] ?: true
+            animationsEnabled = prefs[Keys.ANIMATIONS_ENABLED] ?: true,
+
+            resumeVideoPlayback = prefs[Keys.RESUME_VIDEO_PLAYBACK] ?: true,
+            autoplayVideoMobileData = prefs[Keys.AUTOPLAY_VIDEO_MOBILE_DATA] ?: false,
+            showVideoHistory = prefs[Keys.SHOW_VIDEO_HISTORY] ?: true,
+            videoOrientationPreference = prefs[Keys.VIDEO_ORIENTATION_PREF] ?: "AUTO",
+            maxSimultaneousDownloads = (prefs[Keys.MAX_SIMULTANEOUS_DOWNLOADS] ?: 3).coerceIn(1, 10)
         )
     }
 
@@ -288,7 +302,13 @@ class SettingsRepository(
     }
 
     suspend fun setDefaultDownloadPath(path: String) {
-        dataStore.edit { it[Keys.DEFAULT_DOWNLOAD_PATH] = path.trim() }
+        val cleaned = path.trim()
+        val resolved = if (cleaned.isBlank() || LinkupStorageManager.isLegacyDownloadLinkupPath(cleaned)) {
+            defaultDownloadDir
+        } else {
+            cleaned
+        }
+        dataStore.edit { it[Keys.DEFAULT_DOWNLOAD_PATH] = resolved }
     }
 
     suspend fun setWifiOnlyTransfers(enabled: Boolean) {
@@ -423,6 +443,27 @@ class SettingsRepository(
 
     suspend fun setAnimationsEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.ANIMATIONS_ENABLED] = enabled }
+    }
+
+    // --- Video Player & Download Queue Updates ---
+    suspend fun setResumeVideoPlayback(enabled: Boolean) {
+        dataStore.edit { it[Keys.RESUME_VIDEO_PLAYBACK] = enabled }
+    }
+
+    suspend fun setAutoplayVideoMobileData(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTOPLAY_VIDEO_MOBILE_DATA] = enabled }
+    }
+
+    suspend fun setShowVideoHistory(enabled: Boolean) {
+        dataStore.edit { it[Keys.SHOW_VIDEO_HISTORY] = enabled }
+    }
+
+    suspend fun setVideoOrientationPreference(orientationPref: String) {
+        dataStore.edit { it[Keys.VIDEO_ORIENTATION_PREF] = orientationPref }
+    }
+
+    suspend fun setMaxSimultaneousDownloads(count: Int) {
+        dataStore.edit { it[Keys.MAX_SIMULTANEOUS_DOWNLOADS] = count.coerceIn(1, 10) }
     }
 
     suspend fun resetAllPreferences() {

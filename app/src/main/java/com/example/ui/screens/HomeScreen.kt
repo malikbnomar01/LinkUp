@@ -99,6 +99,7 @@ fun HomeScreen(
     onOpenAiAssistant: () -> Unit = {},
     onSeeAllTools: () -> Unit,
     hasStoragePermission: Boolean = true,
+    linkupStorageStatus: com.example.data.local.LinkupStorageStatus? = null,
     onRequestStoragePermission: () -> Unit = {},
     scanState: StorageScanState = StorageScanState(),
     dashboardStats: StorageDashboardStats = StorageDashboardStats(),
@@ -179,8 +180,8 @@ fun HomeScreen(
                 }
             }
 
-            // Real Phone Storage Permission Banner (when not yet granted)
-            if (!hasStoragePermission) {
+            // Real Phone Storage & Linkup Folder Permission Banner (when restricted)
+            if (!hasStoragePermission || linkupStorageStatus?.needsStoragePermission == true) {
                 item {
                     Card(
                         shape = RoundedCornerShape(16.dp),
@@ -214,13 +215,14 @@ fun HomeScreen(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Read Phone Storage",
+                                    text = if (!hasStoragePermission) "Read Phone Storage" else "Enable Internal Storage/Linkup/",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Allow storage access to view and manage your phone's real files, photos, downloads & documents.",
+                                    text = linkupStorageStatus?.permissionMessage
+                                        ?: "Allow storage access to view and manage your phone's real files, photos, downloads & documents.",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     lineHeight = 15.sp

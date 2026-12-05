@@ -662,7 +662,9 @@ class StorageScannerEngine(private val context: Context) {
 
         fun isInDownloadsFolder(path: String): Boolean {
             val lower = path.lowercase(Locale.ROOT)
-            return lower.contains("/download/") || lower.contains("/downloads/")
+            return lower.contains("/download/") ||
+                lower.contains("/downloads/") ||
+                lower.contains("/linkup/downloaded/")
         }
 
         private val IMAGE_EXTENSIONS = setOf(

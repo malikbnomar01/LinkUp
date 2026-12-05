@@ -652,17 +652,12 @@ class CloudStorageRepository(
     fun getDefaultCloudDownloadDir(): File {
         return com.example.data.local.LinkupStorageManager.getSubfolder(
             context,
-            com.example.data.local.LinkupFolderCategory.DOWNLOADS
+            com.example.data.local.LinkupFolderCategory.DOWNLOADED
         )
     }
 
     fun getCloudDownloadDirForFile(fileName: String, mimeType: String? = null): File {
-        return com.example.data.local.LinkupStorageManager.getDestinationDirectoryForFile(
-            context = context,
-            fileName = fileName,
-            mimeType = mimeType,
-            isDownload = true
-        )
+        return getDefaultCloudDownloadDir()
     }
 
     suspend fun indexDownloadedLocalFile(

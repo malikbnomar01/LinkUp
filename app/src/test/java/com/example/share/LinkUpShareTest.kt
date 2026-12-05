@@ -350,22 +350,14 @@ class LinkUpShareTest {
             }
             assertEquals(TransferState.COMPLETED, receiver.transferState.value)
 
-            val docsDest = File(
-                com.example.data.local.LinkupStorageManager.getSubfolder(
-                    context,
-                    com.example.data.local.LinkupFolderCategory.DOCUMENTS
-                ),
-                docFile.name
+            val receivedDir = com.example.data.local.LinkupStorageManager.getSubfolder(
+                context,
+                com.example.data.local.LinkupFolderCategory.RECEIVED
             )
-            val imgsDest = File(
-                com.example.data.local.LinkupStorageManager.getSubfolder(
-                    context,
-                    com.example.data.local.LinkupFolderCategory.IMAGES
-                ),
-                imgFile.name
-            )
-            assertTrue("Document should be organized into Linkup/Documents", docsDest.exists())
-            assertTrue("Image should be organized into Linkup/Images", imgsDest.exists())
+            val docsDest = File(receivedDir, docFile.name)
+            val imgsDest = File(receivedDir, imgFile.name)
+            assertTrue("Document should be organized into Linkup/Received", docsDest.exists())
+            assertTrue("Image should be organized into Linkup/Received", imgsDest.exists())
             assertEquals("Linkup loopback document content", docsDest.readText())
 
             // Now send duplicate document and resolve interactively via RENAME

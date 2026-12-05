@@ -47,6 +47,14 @@ class VideoPlaybackService : Service() {
                         VideoPlaybackHolder.getController(applicationContext).pause()
                     }
 
+                    override fun onSkipToNext() {
+                        VideoPlaybackHolder.getController(applicationContext).skipToNextInQueue()
+                    }
+
+                    override fun onSkipToPrevious() {
+                        VideoPlaybackHolder.getController(applicationContext).skipToPreviousInQueue()
+                    }
+
                     override fun onStop() {
                         VideoPlaybackHolder.getController(applicationContext).stopBackgroundPlayback()
                     }
@@ -86,7 +94,9 @@ class VideoPlaybackService : Service() {
 
         serviceScope.launch {
             when (action) {
+                ACTION_PREVIOUS -> controller.skipToPreviousInQueue()
                 ACTION_PLAY_PAUSE -> controller.togglePlayPause()
+                ACTION_NEXT -> controller.skipToNextInQueue()
                 ACTION_SEEK_BACK -> controller.seekBy(-10_000L)
                 ACTION_SEEK_FORWARD -> controller.seekBy(10_000L)
             }
@@ -94,7 +104,7 @@ class VideoPlaybackService : Service() {
             val updated = controller.playbackState.value
             updatePlatformSession(updated)
 
-            if (!updated.isBackgroundAudioActive || updated.currentVideo == null) {
+            if ((!updated.isBackgroundAudioActive && !updated.isBackgroundPlaybackArmed) || updated.currentVideo == null) {
                 ServiceCompat.stopForeground(this@VideoPlaybackService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
             } else {
@@ -134,6 +144,8 @@ class VideoPlaybackService : Service() {
                         PlaybackState.ACTION_PLAY or
                             PlaybackState.ACTION_PAUSE or
                             PlaybackState.ACTION_PLAY_PAUSE or
+                            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                            PlaybackState.ACTION_SKIP_TO_NEXT or
                             PlaybackState.ACTION_STOP or
                             PlaybackState.ACTION_SEEK_TO
                     )
@@ -161,9 +173,9 @@ class VideoPlaybackService : Service() {
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val contentPi = PendingIntent.getActivity(this, 3200, openAppIntent, piFlags)
 
-        val seekBackPi = serviceActionPendingIntent(ACTION_SEEK_BACK, 3201)
+        val prevPi = serviceActionPendingIntent(ACTION_PREVIOUS, 3205)
         val playPausePi = serviceActionPendingIntent(ACTION_PLAY_PAUSE, 3202)
-        val seekFwdPi = serviceActionPendingIntent(ACTION_SEEK_FORWARD, 3203)
+        val nextPi = serviceActionPendingIntent(ACTION_NEXT, 3206)
         val stopPi = serviceActionPendingIntent(ACTION_STOP, 3204)
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -175,13 +187,13 @@ class VideoPlaybackService : Service() {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .addAction(android.R.drawable.ic_media_rew, "-10s", seekBackPi)
+            .addAction(android.R.drawable.ic_media_previous, "Previous", prevPi)
             .addAction(
                 if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
                 if (state.isPlaying) "Pause" else "Play",
                 playPausePi
             )
-            .addAction(android.R.drawable.ic_media_ff, "+10s", seekFwdPi)
+            .addAction(android.R.drawable.ic_media_next, "Next", nextPi)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPi)
             .build()
     }
@@ -203,7 +215,9 @@ class VideoPlaybackService : Service() {
         const val NOTIFICATION_ID = 4202
         const val EXTRA_OPEN_VIDEO_PLAYER = "com.example.video.EXTRA_OPEN_VIDEO_PLAYER"
 
+        const val ACTION_PREVIOUS = "com.example.video.ACTION_PREVIOUS"
         const val ACTION_PLAY_PAUSE = "com.example.video.ACTION_PLAY_PAUSE"
+        const val ACTION_NEXT = "com.example.video.ACTION_NEXT"
         const val ACTION_SEEK_BACK = "com.example.video.ACTION_SEEK_BACK"
         const val ACTION_SEEK_FORWARD = "com.example.video.ACTION_SEEK_FORWARD"
         const val ACTION_SYNC = "com.example.video.ACTION_SYNC"
