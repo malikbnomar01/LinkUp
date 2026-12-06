@@ -32,9 +32,13 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -105,7 +109,10 @@ fun MusicMainScreen(
     onCreateFolder: suspend (String, String) -> File? = { _, _ -> null },
     externalSearchQuery: String = "",
     onClearExternalSearch: () -> Unit = {},
-    onSectionChanged: (MusicSection) -> Unit = {}
+    onSectionChanged: (MusicSection) -> Unit = {},
+    onRequestPermissions: () -> Unit = {},
+    onOpenAppSettings: () -> Unit = {},
+    onRefreshLibrary: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var selectedSection by remember(initialSection) { mutableStateOf(initialSection) }
@@ -171,7 +178,11 @@ fun MusicMainScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${state.allTracks.size} songs • ${state.playlists.size} playlists",
+                        text = if (state.isLoadingLibrary && state.allTracks.isEmpty()) {
+                            "Scanning audio..."
+                        } else {
+                            "${state.allTracks.size} songs • ${state.playlists.size} playlists"
+                        },
                         color = MusicPalette.TextSecondary,
                         fontSize = 12.sp
                     )
@@ -290,6 +301,26 @@ fun MusicMainScreen(
             }
 
             HorizontalDivider(color = MusicPalette.BorderSubtle.copy(alpha = 0.55f))
+
+            if (state.isLoadingLibrary) {
+                LinearProgressIndicator(
+                    color = MusicPalette.RedAccent,
+                    trackColor = MusicPalette.SurfaceDark,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .testTag("music_loading_indicator")
+                )
+            }
+
+            if (!state.permissionState.hasPermission) {
+                MusicPermissionBanner(
+                    message = state.permissionState.statusMessage
+                        ?: "Allow audio media access to detect and play music files stored on your device.",
+                    onGrantClick = onRequestPermissions,
+                    onSettingsClick = onOpenAppSettings
+                )
+            }
 
             // Active Category Content
             AnimatedContent(
@@ -517,4 +548,69 @@ private fun sectionIcon(section: MusicSection): ImageVector = when (section) {
     MusicSection.FAVORITES -> Icons.Default.Favorite
     MusicSection.RECENTLY_PLAYED -> Icons.Default.History
     MusicSection.SETTINGS -> Icons.Default.Settings
+}
+
+@Composable
+private fun MusicPermissionBanner(
+    message: String,
+    onGrantClick: () -> Unit,
+    onSettingsClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MusicPalette.SurfaceDark)
+            .border(1.dp, MusicPalette.RedAccent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .padding(12.dp)
+            .testTag("music_permission_banner"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "Audio Permission Needed",
+            color = MusicPalette.TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = message,
+            color = MusicPalette.TextSecondary,
+            fontSize = 12.sp
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = onGrantClick,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MusicPalette.RedAccent,
+                    contentColor = MusicPalette.OnAccent
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .testTag("music_grant_permission_button")
+            ) {
+                Text("Grant Access", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+                onClick = onSettingsClick,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MusicPalette.BorderSubtle),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MusicPalette.SurfaceElevated,
+                    contentColor = MusicPalette.TextPrimary
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .testTag("music_open_settings_button")
+            ) {
+                Text("Open Settings", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
 }

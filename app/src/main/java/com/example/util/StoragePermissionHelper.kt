@@ -28,7 +28,11 @@ data class StoragePermissionStatus(
     val canBrowseFilesystem: Boolean,
     val canQueryMediaStore: Boolean,
     val needsAllFilesSettingsGrant: Boolean,
-    val missingRuntimePermissions: List<String>
+    val missingRuntimePermissions: List<String>,
+    val hasAudioPermission: Boolean = hasFullMediaAccess || hasAllFilesAccess || hasLegacyReadAccess,
+    val hasVideoPermission: Boolean = hasFullMediaAccess || hasAllFilesAccess || hasLegacyReadAccess,
+    val hasImagesPermission: Boolean = hasFullMediaAccess || hasAllFilesAccess || hasLegacyReadAccess,
+    val hasPartialVideoPermission: Boolean = false
 ) {
     val hasAnyAccess: Boolean get() = canBrowseFilesystem || canQueryMediaStore
 }
@@ -86,7 +90,11 @@ object StoragePermissionHelper {
                 canBrowseFilesystem = isAllFiles,
                 canQueryMediaStore = isAllFiles || hasAnyMedia,
                 needsAllFilesSettingsGrant = !isAllFiles,
-                missingRuntimePermissions = missing
+                missingRuntimePermissions = missing,
+                hasAudioPermission = isAllFiles || hasAudio,
+                hasVideoPermission = isAllFiles || hasVideo || hasVisualSelected,
+                hasImagesPermission = isAllFiles || hasImages || hasVisualSelected,
+                hasPartialVideoPermission = !isAllFiles && !hasVideo && hasVisualSelected
             )
         } else {
             val hasRead = isGranted(context, Manifest.permission.READ_EXTERNAL_STORAGE)
@@ -104,7 +112,11 @@ object StoragePermissionHelper {
                 canBrowseFilesystem = hasRead,
                 canQueryMediaStore = hasRead,
                 needsAllFilesSettingsGrant = false,
-                missingRuntimePermissions = missing
+                missingRuntimePermissions = missing,
+                hasAudioPermission = hasRead,
+                hasVideoPermission = hasRead,
+                hasImagesPermission = hasRead,
+                hasPartialVideoPermission = false
             )
         }
     }
@@ -139,6 +151,42 @@ object StoragePermissionHelper {
 
     fun hasMediaPermissions(context: Context): Boolean {
         return getPermissionStatus(context).canQueryMediaStore
+    }
+
+    fun hasAudioMediaPermission(context: Context): Boolean {
+        return getPermissionStatus(context).hasAudioPermission
+    }
+
+    fun hasVideoMediaPermission(context: Context): Boolean {
+        return getPermissionStatus(context).hasVideoPermission
+    }
+
+    fun hasFullVideoMediaPermission(context: Context): Boolean {
+        val status = getPermissionStatus(context)
+        return status.hasVideoPermission && !status.hasPartialVideoPermission
+    }
+
+    fun getRequiredAudioPermissions(): Array<String> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(Manifest.permission.READ_MEDIA_AUDIO)
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    fun getRequiredVideoPermissions(): Array<String> {
+        return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            )
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
+                Manifest.permission.READ_MEDIA_VIDEO
+            )
+            else -> arrayOf(
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            )
+        }
     }
 
     fun getRequiredMediaPermissions(): Array<String> {

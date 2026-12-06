@@ -1,11 +1,15 @@
 package com.example.video
 
 import android.content.Context
+import android.database.ContentObserver
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.annotation.OptIn
@@ -57,7 +61,9 @@ class VideoPlaybackController(
     private val scope: CoroutineScope,
     val store: VideoLibraryStore
 ) {
-    private val _libraryState = MutableStateFlow(VideoUiState())
+    private val _libraryState = MutableStateFlow(
+        VideoUiState(permissionState = store.checkPermissionState())
+    )
     val libraryState: StateFlow<VideoUiState> = _libraryState.asStateFlow()
 
     private val initialPrefs = store.loadPlayerPreferences()
@@ -110,10 +116,43 @@ class VideoPlaybackController(
 
     private var exoPlayer: ExoPlayer? = null
     private var refreshJob: Job? = null
+    private var mediaObserverDebounceJob: Job? = null
     private var progressPollJob: Job? = null
     private var autoHideJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var lastPersistedPosMs: Long = -1L
+    private var videoObserverRegistered = false
+
+    private val videoMediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            scheduleDebouncedVideoRefresh()
+        }
+    }
+
+    init {
+        registerMediaStoreObserver()
+    }
+
+    private fun registerMediaStoreObserver() {
+        if (videoObserverRegistered) return
+        try {
+            context.contentResolver.registerContentObserver(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                true,
+                videoMediaObserver
+            )
+            videoObserverRegistered = true
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun scheduleDebouncedVideoRefresh() {
+        mediaObserverDebounceJob?.cancel()
+        mediaObserverDebounceJob = scope.launch {
+            delay(250L)
+            refreshLibrary(showLoading = false)
+        }
+    }
 
     private fun buildVideoAudioAttributes(): AudioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)
@@ -250,15 +289,21 @@ class VideoPlaybackController(
 
     fun syncIndexedFiles(files: List<FileItem>) {
         latestIndexedFiles = files
-        refreshLibrary(showLoading = false)
+        refreshLibrary(showLoading = _libraryState.value.allVideos.isEmpty() && files.isNotEmpty())
     }
 
     fun refreshLibrary(showLoading: Boolean = true) {
+        val immediatePerm = store.checkPermissionState()
+        if (showLoading) {
+            _libraryState.value = _libraryState.value.copy(
+                isLoading = true,
+                permissionState = immediatePerm
+            )
+        } else {
+            _libraryState.value = _libraryState.value.copy(permissionState = immediatePerm)
+        }
         refreshJob?.cancel()
         refreshJob = scope.launch(Dispatchers.IO) {
-            if (showLoading) {
-                _libraryState.value = _libraryState.value.copy(isLoading = true)
-            }
             val (permState, allVideos) = store.loadAllVideos(latestIndexedFiles)
             val films = allVideos.filter { it.category == VideoCategory.FILMS }
             val regularVideos = allVideos.filter { it.category == VideoCategory.VIDEOS }
@@ -289,13 +334,18 @@ class VideoPlaybackController(
     fun setVideoCategory(video: VideoItem, targetCategory: VideoCategory) {
         scope.launch(Dispatchers.IO) {
             store.setCategory(video, targetCategory)
+            val updatedItem = video.copy(category = targetCategory, isManualCategoryOverride = true)
             val updatedAll = _libraryState.value.allVideos.map { item ->
-                if (item.normalizedPath == video.normalizedPath) item.copy(category = targetCategory) else item
+                if (item.normalizedPath == video.normalizedPath) {
+                    item.copy(category = targetCategory, isManualCategoryOverride = true)
+                } else {
+                    item
+                }
             }
             val updatedFinal = if (updatedAll.any { it.normalizedPath == video.normalizedPath }) {
                 updatedAll
             } else {
-                listOf(video.copy(category = targetCategory)) + updatedAll
+                listOf(updatedItem) + updatedAll
             }
             val cur = _playbackState.value.currentVideo
             withContext(Dispatchers.Main.immediate) {
@@ -308,7 +358,35 @@ class VideoPlaybackController(
                 )
                 if (cur?.normalizedPath == video.normalizedPath) {
                     _playbackState.value = _playbackState.value.copy(
-                        currentVideo = cur.copy(category = targetCategory)
+                        currentVideo = cur.copy(category = targetCategory, isManualCategoryOverride = true)
+                    )
+                }
+            }
+        }
+    }
+
+    fun resetVideoCategory(video: VideoItem) {
+        scope.launch(Dispatchers.IO) {
+            val autoCategory = store.resetCategoryOverride(video)
+            val updatedAll = _libraryState.value.allVideos.map { item ->
+                if (item.normalizedPath == video.normalizedPath) {
+                    item.copy(category = autoCategory, isManualCategoryOverride = false)
+                } else {
+                    item
+                }
+            }
+            val cur = _playbackState.value.currentVideo
+            withContext(Dispatchers.Main.immediate) {
+                _libraryState.value = _libraryState.value.copy(
+                    allVideos = updatedAll,
+                    films = updatedAll.filter { it.category == VideoCategory.FILMS },
+                    regularVideos = updatedAll.filter { it.category == VideoCategory.VIDEOS },
+                    shorts = updatedAll.filter { it.category == VideoCategory.SHORTS },
+                    statusMessage = "Reset \"${video.title}\" to ${autoCategory.label}"
+                )
+                if (cur?.normalizedPath == video.normalizedPath) {
+                    _playbackState.value = _playbackState.value.copy(
+                        currentVideo = cur.copy(category = autoCategory, isManualCategoryOverride = false)
                     )
                 }
             }
@@ -419,22 +497,26 @@ class VideoPlaybackController(
         val existing = _libraryState.value.allVideos.firstOrNull {
             it.normalizedPath == normalized || it.path == fileItem.path
         }
-        val target = existing ?: VideoItem(
-            normalizedPath = normalized,
-            path = fileItem.path,
-            contentUriString = fileItem.contentUriString,
-            name = fileItem.name,
-            title = fileItem.name.substringBeforeLast('.').ifBlank { fileItem.name },
-            durationMs = 0L,
-            sizeBytes = fileItem.sizeBytes,
-            modifiedTime = fileItem.modifiedTime,
-            mimeType = fileItem.mimeType.takeIf { it.isNotBlank() && it != "application/octet-stream" }
-                ?: "video/${fileItem.extension.ifBlank { "mp4" }}",
-            extension = fileItem.extension.ifBlank { fileItem.name.substringAfterLast('.', "mp4") },
-            folderName = File(fileItem.path).parentFile?.name.orEmpty(),
-            category = VideoCategory.VIDEOS,
-            sidecarSubtitles = store.findSidecarSubtitles(fileItem.path)
-        )
+        val target = existing ?: run {
+            val probedDur = store.probeVideoDurationMs(fileItem.path, fileItem.contentUriString)
+            VideoItem(
+                normalizedPath = normalized,
+                path = fileItem.path,
+                contentUriString = fileItem.contentUriString,
+                name = fileItem.name,
+                title = fileItem.name.substringBeforeLast('.').ifBlank { fileItem.name },
+                durationMs = probedDur,
+                sizeBytes = fileItem.sizeBytes,
+                modifiedTime = fileItem.modifiedTime,
+                mimeType = fileItem.mimeType.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+                    ?: "video/${fileItem.extension.ifBlank { "mp4" }}",
+                extension = fileItem.extension.ifBlank { fileItem.name.substringAfterLast('.', "mp4") },
+                folderName = File(fileItem.path).parentFile?.name.orEmpty(),
+                category = VideoLibraryStore.classifyByDuration(probedDur),
+                isManualCategoryOverride = false,
+                sidecarSubtitles = store.findSidecarSubtitles(fileItem.path)
+            )
+        }
         openVideo(target, startFromBeginning = false, autoPlay = true)
     }
 
@@ -1472,18 +1554,28 @@ class VideoPlaybackController(
         if (!showVideoHistorySetting) return
         val cur = _playbackState.value
         val vid = cur.currentVideo ?: return
-        if (vid.category == VideoCategory.SHORTS) return
-        val pos = cur.positionMs.coerceAtLeast(0L)
         val dur = maxOf(cur.durationMs, vid.durationMs)
-        if (!force && abs(pos - lastPersistedPosMs) < 3000L) return
+        val autoReclassifyNeeded = !vid.isManualCategoryOverride &&
+            dur > 0L &&
+            VideoLibraryStore.classifyByDuration(dur) != vid.category
+        if (vid.category == VideoCategory.SHORTS && !autoReclassifyNeeded) return
+        val pos = if (vid.category == VideoCategory.SHORTS) 0L else cur.positionMs.coerceAtLeast(0L)
+        if (!force && !autoReclassifyNeeded && abs(pos - lastPersistedPosMs) < 3000L) return
         lastPersistedPosMs = pos
+
+        val updatedCat = if (vid.isManualCategoryOverride) {
+            vid.category
+        } else {
+            VideoLibraryStore.classifyByDuration(dur)
+        }
 
         scope.launch(Dispatchers.IO) {
             store.savePlaybackProgress(vid, pos, dur)
         }
         val updatedAll = _libraryState.value.allVideos.map { item ->
             if (item.normalizedPath == vid.normalizedPath) {
-                item.copy(lastPositionMs = pos, durationMs = dur)
+                val resolvedCat = if (item.isManualCategoryOverride) item.category else updatedCat
+                item.copy(lastPositionMs = pos, durationMs = dur, category = resolvedCat)
             } else {
                 item
             }
@@ -1494,6 +1586,11 @@ class VideoPlaybackController(
             regularVideos = updatedAll.filter { it.category == VideoCategory.VIDEOS },
             shorts = updatedAll.filter { it.category == VideoCategory.SHORTS }
         )
+        if (updatedCat != vid.category) {
+            _playbackState.value = cur.copy(
+                currentVideo = vid.copy(category = updatedCat, durationMs = dur, lastPositionMs = pos)
+            )
+        }
     }
 
     private fun pauseMusicIfPlaying() {
@@ -1510,9 +1607,17 @@ class VideoPlaybackController(
 
     fun release() {
         refreshJob?.cancel()
+        mediaObserverDebounceJob?.cancel()
         progressPollJob?.cancel()
         autoHideJob?.cancel()
         sleepTimerJob?.cancel()
+        if (videoObserverRegistered) {
+            try {
+                context.contentResolver.unregisterContentObserver(videoMediaObserver)
+            } catch (_: Throwable) {
+            }
+            videoObserverRegistered = false
+        }
         castController.release()
         runCatching { exoPlayer?.release() }
         exoPlayer = null

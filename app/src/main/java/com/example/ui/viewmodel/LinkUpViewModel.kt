@@ -548,6 +548,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         super.onCleared()
         galleryController.release()
+        videoController.release()
         try {
             getApplication<Application>().contentResolver.unregisterContentObserver(mediaStoreObserver)
         } catch (_: Exception) {}
@@ -661,6 +662,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         }
         galleryController.refresh(showIndicator = false)
         videoController.refreshLibrary(showLoading = false)
+        musicController.refreshLibrary(showLoading = false)
         if (appSettings.value.autoScanOnStartup) {
             triggerFullStorageScan(quiet = true)
         }
@@ -672,6 +674,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         refreshCacheSize()
         galleryController.refresh(showIndicator = true)
         videoController.refreshLibrary(showLoading = true)
+        musicController.refreshLibrary(showLoading = true)
         triggerFullStorageScan(quiet = false)
         StorageScanWorker.enqueueImmediateScan(getApplication())
     }
@@ -2939,7 +2942,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 refreshRecentFiles()
                 galleryController.refresh(showIndicator = false)
                 videoController.refreshLibrary(showLoading = false)
-                musicController.syncIndexedAudioFiles(indexedFiles.value.filter { it.category == FileCategory.AUDIO })
+                musicController.refreshLibrary(showLoading = false)
             }
 
             if (missingLocation.isNotEmpty()) {

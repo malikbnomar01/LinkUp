@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,16 +30,28 @@ import com.example.data.music.MusicRepeatMode
 import com.example.data.music.MusicSettingsState
 import com.example.data.music.MusicTrack
 import com.example.data.music.MusicUiState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.unit.dp
+import com.example.data.music.MusicPlayerController
+import com.example.ui.components.LinkUpTopBar
 import com.example.ui.screens.music.FullScreenMusicPlayer
 import com.example.ui.screens.music.MusicMainScreen
-import com.example.ui.screens.music.MusicMiniPlayer
 import com.example.ui.search.UnifiedSearchBarStrip
 import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.LinkUpTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -324,11 +337,21 @@ class MusicPlayerRedesignTest {
         composeRule.setContent {
             LinkUpTheme(themeMode = AppThemeMode.BLACK) {
                 if (!currentState.isFullPlayerOpen) {
-                    MusicMiniPlayer(
-                        state = currentState,
-                        onOpenFullPlayer = { currentState = currentState.copy(isFullPlayerOpen = true) },
-                        onTogglePlayPause = { currentState = currentState.copy(isPlaying = !currentState.isPlaying) },
-                        onSkipNext = {}
+                    LinkUpTopBar(
+                        onThemeToggleClick = {},
+                        onSearchClick = {},
+                        onPremiumClick = {},
+                        onProfileClick = {},
+                        musicState = currentState.copy(isMiniPlayerVisible = true),
+                        onMusicOpenFullPlayer = { currentState = currentState.copy(isFullPlayerOpen = true) },
+                        onMusicTogglePlayPause = { currentState = currentState.copy(isPlaying = !currentState.isPlaying) },
+                        onMusicDismissMiniPlayer = {
+                            currentState = currentState.copy(
+                                currentTrack = null,
+                                isPlaying = false,
+                                isMiniPlayerVisible = false
+                            )
+                        }
                     )
                 } else {
                     FullScreenMusicPlayer(
@@ -402,11 +425,11 @@ class MusicPlayerRedesignTest {
             }
         }
 
-        // Mini-player renders and tapping opens full-screen player
-        composeRule.onNodeWithTag("music_mini_player").assertIsDisplayed()
-        composeRule.onNodeWithTag("mini_player_play_pause").assertExists()
-        composeRule.onNodeWithTag("mini_player_next").assertExists()
-        composeRule.onNodeWithTag("music_mini_player").performClick()
+        // Top-bar mini-player renders and tapping opens full-screen player
+        composeRule.onNodeWithTag("top_nav_music_mini_player").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_mini_player_play_pause").assertExists()
+        composeRule.onNodeWithTag("top_mini_player_close").assertExists()
+        composeRule.onNodeWithTag("top_mini_player_title_area").performClick()
         composeRule.waitForIdle()
 
         // LinkUp background atmosphere, minimal top bar, artwork, title/artist, favorite heart, progress
@@ -509,5 +532,251 @@ class MusicPlayerRedesignTest {
         composeRule.onNodeWithTag("full_player_play_pause_button").assertIsDisplayed()
         composeRule.onNodeWithTag("full_player_equalizer_button").assertIsDisplayed()
         composeRule.onNodeWithTag("full_player_volume_slider").assertIsDisplayed()
+    }
+
+    @Test
+    fun topBarMiniPlayerShowsBetweenLogoAndSearchControlsPlaybackAndDismisses() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val controller = MusicPlayerController(context, scope, MusicLibraryStore(context))
+        controller.clearQueue()
+
+        val tempFile1 = File.createTempFile("mini_track_1_", ".mp3", context.cacheDir).apply {
+            writeBytes(byteArrayOf(0x49, 0x44, 0x33, 0x03, 0x00))
+        }
+        val tempFile2 = File.createTempFile("mini_track_2_", ".mp3", context.cacheDir).apply {
+            writeBytes(byteArrayOf(0x49, 0x44, 0x33, 0x03, 0x00))
+        }
+        val baseTracks = sampleTracks()
+        val tracks = listOf(
+            baseTracks[0].copy(path = tempFile1.absolutePath, fileName = tempFile1.name),
+            baseTracks[1].copy(path = tempFile2.absolutePath, fileName = tempFile2.name)
+        )
+        composeRule.setContent {
+            val currentState by controller.state.collectAsState()
+            LinkUpTheme(themeMode = AppThemeMode.LIGHT) {
+                LinkUpTopBar(
+                    onThemeToggleClick = {},
+                    onSearchClick = {},
+                    onPremiumClick = {},
+                    onProfileClick = {},
+                    musicState = currentState,
+                    onMusicOpenFullPlayer = {
+                        controller.openFullPlayer()
+                    },
+                    onMusicTogglePlayPause = {
+                        controller.togglePlayPause()
+                    },
+                    onMusicDismissMiniPlayer = {
+                        controller.stopAndDismissMiniPlayer()
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Hidden when no music is playing
+        composeRule.onNodeWithTag("top_nav_music_mini_player").assertDoesNotExist()
+        composeRule.onNodeWithTag("music_mini_player").assertDoesNotExist()
+
+        // 2. Playing a track displays the compact mini-player between LinkUp logo/name and Search
+        composeRule.runOnUiThread {
+            controller.playTrack(tracks[0], tracks)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("top_nav_music_mini_player").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_mini_player_icon", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("top_mini_player_title", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("Midnight Echoes").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_mini_player_play_pause").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_mini_player_close").assertIsDisplayed()
+
+        // Verify horizontal ordering: LinkUp < mini-player < Search < Premium < Theme < Profile
+        val logoBounds = composeRule.onNodeWithText("LinkUp").getUnclippedBoundsInRoot()
+        val miniBounds = composeRule.onNodeWithTag("top_nav_music_mini_player").getUnclippedBoundsInRoot()
+        val searchBounds = composeRule.onNodeWithTag("topbar_search_button").getUnclippedBoundsInRoot()
+        assertTrue(logoBounds.right <= miniBounds.left)
+        assertTrue(miniBounds.right <= searchBounds.left)
+        composeRule.onNodeWithTag("topbar_premium_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_theme_toggle_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_profile_button").assertIsDisplayed()
+
+        // 3. Play/Pause toggles controller playback state immediately while staying visible
+        assertTrue(controller.state.value.isPlaying)
+        composeRule.onNodeWithTag("top_mini_player_play_pause").performClick()
+        composeRule.waitForIdle()
+        assertFalse(controller.state.value.isPlaying)
+        composeRule.onNodeWithTag("top_nav_music_mini_player").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("top_mini_player_play_pause").performClick()
+        composeRule.waitForIdle()
+        assertTrue(controller.state.value.isPlaying)
+
+        // 4. Starting another song updates mini-player title automatically
+        composeRule.runOnUiThread {
+            controller.playTrack(tracks[1], tracks)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Crimson Horizon").assertIsDisplayed()
+
+        // 5. Close (X) stops playback and dismisses mini-player
+        composeRule.onNodeWithTag("top_mini_player_close").performClick()
+        composeRule.waitForIdle()
+        assertFalse(controller.state.value.isPlaying)
+        assertNull(controller.state.value.currentTrack)
+        composeRule.onNodeWithTag("top_nav_music_mini_player").assertDoesNotExist()
+
+        controller.release()
+        scope.cancel()
+        tempFile1.delete()
+        tempFile2.delete()
+    }
+
+    @Test
+    fun topBarMiniPlayerRemainsResponsiveWithoutIncreasingHeaderHeightOnSmallPhone() {
+        val longTrack = sampleTracks().first().copy(
+            title = "Very Long Track Title For Small Phone Screen Truncation Check"
+        )
+        var showMusic by mutableStateOf(false)
+        var idleHeightPx = 0
+        var activeHeightPx = 0
+
+        composeRule.setContent {
+            LinkUpTheme(themeMode = AppThemeMode.LIGHT) {
+                Box(modifier = Modifier.width(360.dp)) {
+                    LinkUpTopBar(
+                        onThemeToggleClick = {},
+                        onSearchClick = {},
+                        onPremiumClick = {},
+                        onProfileClick = {},
+                        musicState = if (showMusic) {
+                            MusicUiState(
+                                currentTrack = longTrack,
+                                isPlaying = true,
+                                isMiniPlayerVisible = true
+                            )
+                        } else {
+                            MusicUiState()
+                        },
+                        modifier = Modifier.onSizeChanged { size ->
+                            if (showMusic) {
+                                activeHeightPx = size.height
+                            } else {
+                                idleHeightPx = size.height
+                            }
+                        }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue(idleHeightPx > 0)
+
+        showMusic = true
+        composeRule.waitForIdle()
+
+        assertTrue(activeHeightPx > 0)
+        assertTrue(
+            "Header height must not increase when mini-player is visible ($activeHeightPx vs $idleHeightPx)",
+            activeHeightPx <= idleHeightPx
+        )
+        composeRule.onNodeWithTag("top_nav_music_mini_player").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_mini_player_play_pause").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_mini_player_close").assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_search_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_premium_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_theme_toggle_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_profile_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun fullScreenMusicPlayerEntersBlackScreenModeAfter30sInactivityAndRestoresOnTouch() {
+        var currentState by mutableStateOf(
+            sampleUiState().copy(
+                isFullPlayerOpen = true,
+                isPlaying = false,
+                positionMs = 45_000L,
+                durationMs = 215_000L
+            )
+        )
+        var repeatMode by mutableStateOf(MusicRepeatMode.OFF)
+
+        composeRule.setContent {
+            LinkUpTheme(themeMode = AppThemeMode.LIGHT) {
+                FullScreenMusicPlayer(
+                    state = currentState.copy(repeatMode = repeatMode),
+                    onCollapse = {},
+                    onTogglePlayPause = { currentState = currentState.copy(isPlaying = !currentState.isPlaying) },
+                    onSkipPrevious = {},
+                    onSkipNext = {},
+                    onSeekTo = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {
+                        repeatMode = when (repeatMode) {
+                            MusicRepeatMode.OFF -> MusicRepeatMode.ALL
+                            MusicRepeatMode.ALL -> MusicRepeatMode.ONE
+                            MusicRepeatMode.ONE -> MusicRepeatMode.OFF
+                        }
+                    },
+                    onToggleFavorite = {},
+                    onJumpToQueueIndex = {},
+                    onRemoveFromQueue = {},
+                    onMoveQueueItem = { _, _ -> },
+                    onClearQueue = {},
+                    onShowMessage = {},
+                    inactivityTimeoutMs = 30_000L
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Must NOT enter black-screen mode while music is paused
+        composeRule.mainClock.advanceTimeBy(31_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("full_player_black_screen_mode").assertDoesNotExist()
+        composeRule.onNodeWithTag("full_player_linkup_background").assertExists()
+
+        // 2. Start playing; interaction resets the 30-second timer
+        currentState = currentState.copy(isPlaying = true)
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(20_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("full_player_black_screen_mode").assertDoesNotExist()
+
+        // Tap a control -> resets 30s countdown
+        composeRule.onNodeWithTag("full_player_repeat_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(MusicRepeatMode.ALL, repeatMode)
+
+        composeRule.mainClock.advanceTimeBy(20_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("full_player_black_screen_mode").assertDoesNotExist()
+
+        // 3. Complete 30 consecutive seconds of inactivity while playing -> switches to black-screen artwork mode
+        composeRule.mainClock.advanceTimeBy(11_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("full_player_black_screen_mode").assertIsDisplayed()
+        composeRule.onNodeWithTag("full_player_black_screen_artwork").assertIsDisplayed()
+        composeRule.onNodeWithTag("full_player_linkup_background").assertDoesNotExist()
+        composeRule.onNodeWithTag("full_player_title").assertDoesNotExist()
+        composeRule.onNodeWithTag("full_player_artist").assertDoesNotExist()
+        composeRule.onNodeWithTag("full_player_play_pause_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("full_player_progress_slider").assertDoesNotExist()
+        composeRule.onNodeWithTag("full_player_volume_slider").assertDoesNotExist()
+        assertTrue(currentState.isPlaying)
+        assertEquals(45_000L, currentState.positionMs)
+
+        // 4. Touching anywhere on the black screen immediately restores player layout without pausing or changing position
+        composeRule.onNodeWithTag("full_player_black_screen_mode").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("full_player_black_screen_mode").assertDoesNotExist()
+        composeRule.onNodeWithTag("full_player_linkup_background").assertExists()
+        composeRule.onNodeWithTag("full_player_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("full_player_play_pause_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("full_player_volume_slider").assertIsDisplayed()
+        assertTrue(currentState.isPlaying)
+        assertEquals(45_000L, currentState.positionMs)
+        assertEquals(MusicRepeatMode.ALL, repeatMode)
     }
 }

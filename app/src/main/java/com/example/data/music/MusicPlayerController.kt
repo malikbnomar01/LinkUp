@@ -7,9 +7,12 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.database.ContentObserver
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
@@ -19,7 +22,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.BuildConfig
 import com.example.data.local.AppDatabase
-import com.example.data.model.FileCategory
+import com.example.data.local.IndexedFileDao
 import com.example.data.model.FileItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,20 +44,31 @@ class MusicPlayerController(
     private val _state = MutableStateFlow(
         MusicUiState(
             playlists = store.getPlaylists(),
-            settings = store.loadSettings()
+            settings = store.loadSettings(),
+            permissionState = store.checkAudioPermissionState()
         )
     )
     val state: StateFlow<MusicUiState> = _state.asStateFlow()
 
     private var allRawTracks: List<MusicTrack> = emptyList()
+    @Volatile
     private var latestSourceFiles: List<FileItem> = emptyList()
 
     private var exoPlayer: ExoPlayer? = null
+    private var refreshJob: Job? = null
+    private var mediaObserverDebounceJob: Job? = null
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var crossfadeJob: Job? = null
     private var lyricsFetchJob: Job? = null
     private var receiverRegistered = false
+    private var mediaObserverRegistered = false
+
+    private val audioMediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            scheduleDebouncedAudioRefresh()
+        }
+    }
 
     private val audioConnectionReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -98,15 +112,19 @@ class MusicPlayerController(
 
     init {
         registerReceivers()
+        registerMediaStoreObserver()
         restorePlaybackSnapshotIfIdle()
         scope.launch(Dispatchers.IO) {
             val cacheBytes = store.calculateMusicCacheBytes()
             val btStatus = store.queryBluetoothAndAudioStatus()
+            val permState = store.checkAudioPermissionState()
             _state.value = _state.value.copy(
                 musicCacheSizeBytes = cacheBytes,
-                bluetoothStatus = btStatus
+                bluetoothStatus = btStatus,
+                permissionState = permState
             )
         }
+        refreshLibrary(showLoading = false)
     }
 
     private fun restorePlaybackSnapshotIfIdle() {
@@ -119,7 +137,8 @@ class MusicPlayerController(
             currentQueueIndex = 0,
             positionMs = snapshot.positionMs,
             durationMs = snapshot.track.durationMs.coerceAtLeast(0L),
-            isPlaying = false
+            isPlaying = false,
+            isMiniPlayerVisible = false
         )
     }
 
@@ -131,96 +150,81 @@ class MusicPlayerController(
         }
     }
 
-    suspend fun ensureLibraryLoadedFromStorage() {
-        if (allRawTracks.isNotEmpty()) return
-        val dbFiles = withContext(Dispatchers.IO) {
-            val fromDb = try {
-                AppDatabase.getDatabase(context)
-                    .indexedFileDao()
-                    .getByCategory(FileCategory.AUDIO.name)
-                    .map { it.toFileItem() }
-            } catch (_: Throwable) {
-                emptyList()
-            }
-            val rawList = if (fromDb.isNotEmpty()) fromDb else queryMediaStoreAudioFallback()
-            rawList.filterNot { isHiddenAudioPath(it.path) }
-        }
-        if (dbFiles.isNotEmpty()) {
-            val currentSettings = _state.value.settings
-            val (_, enrichedRaw) = store.buildTracksFromFiles(
-                files = dbFiles,
-                settings = currentSettings.copy(
-                    hideShortClipsUnder30s = false,
-                    hideSmallFilesUnder100Kb = false,
-                    excludeVoiceRecordings = false
-                )
-            )
-            allRawTracks = enrichedRaw
-            rebuildDerivedCollections()
+    private fun safeIndexedFileDao(): IndexedFileDao? {
+        return try {
+            AppDatabase.getDatabase(context).indexedFileDao()
+        } catch (_: Throwable) {
+            null
         }
     }
 
-    private fun queryMediaStoreAudioFallback(): List<FileItem> {
-        val list = mutableListOf<FileItem>()
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.DISPLAY_NAME,
-            MediaStore.Audio.Media.DATA,
-            MediaStore.Audio.Media.SIZE,
-            MediaStore.Audio.Media.DATE_MODIFIED,
-            MediaStore.Audio.Media.MIME_TYPE
+    suspend fun ensureLibraryLoadedFromStorage() {
+        if (allRawTracks.isNotEmpty()) return
+        val currentSettings = _state.value.settings
+        val loaded = store.loadAllTracks(
+            indexedOverride = latestSourceFiles,
+            settings = currentSettings,
+            indexedFileDao = safeIndexedFileDao()
         )
-        try {
-            context.contentResolver.query(
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                projection,
-                null,
-                null,
-                "${MediaStore.Audio.Media.DATE_MODIFIED} DESC"
-            )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
-                val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
-                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
-                val modCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
-                val mimeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+        allRawTracks = loaded.rawTracks
+        _state.value = _state.value.copy(permissionState = loaded.permissionState)
+        rebuildDerivedCollections()
+    }
 
-                while (cursor.moveToNext() && list.size < 300) {
-                    val id = cursor.getLong(idCol)
-                    val name = cursor.getString(nameCol) ?: continue
-                    val rawPath = if (dataCol >= 0) cursor.getString(dataCol) else null
-                    val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString()
-                    val path = rawPath?.takeIf { it.isNotBlank() } ?: contentUri
-                    if (isHiddenAudioPath(path)) continue
-                    val parentDir = rawPath?.let { File(it).parent } ?: ""
-                    list.add(
-                        FileItem(
-                            id = path,
-                            name = name,
-                            path = path,
-                            sizeBytes = cursor.getLong(sizeCol).coerceAtLeast(0L),
-                            modifiedTime = cursor.getLong(modCol) * 1000L,
-                            isDirectory = false,
-                            extension = name.substringAfterLast('.', ""),
-                            category = FileCategory.AUDIO,
-                            mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "audio/mpeg" else "audio/mpeg",
-                            contentUriString = contentUri,
-                            parentDirectory = parentDir
-                        )
-                    )
-                }
+    fun refreshLibrary(showLoading: Boolean = true) {
+        val immediatePerm = store.checkAudioPermissionState()
+        if (showLoading) {
+            _state.value = _state.value.copy(
+                isLoadingLibrary = true,
+                permissionState = immediatePerm
+            )
+        } else {
+            _state.value = _state.value.copy(permissionState = immediatePerm)
+        }
+        refreshJob?.cancel()
+        refreshJob = scope.launch(Dispatchers.IO) {
+            val currentSettings = _state.value.settings
+            val loaded = store.loadAllTracks(
+                indexedOverride = latestSourceFiles,
+                settings = currentSettings,
+                indexedFileDao = safeIndexedFileDao()
+            )
+            val cacheBytes = store.calculateMusicCacheBytes()
+            withContext(Dispatchers.Main.immediate) {
+                allRawTracks = loaded.rawTracks
+                _state.value = _state.value.copy(
+                    permissionState = loaded.permissionState,
+                    isLoadingLibrary = false,
+                    musicCacheSizeBytes = cacheBytes
+                )
+                rebuildDerivedCollections()
             }
+        }
+    }
+
+    private fun scheduleDebouncedAudioRefresh() {
+        mediaObserverDebounceJob?.cancel()
+        mediaObserverDebounceJob = scope.launch {
+            delay(250L)
+            refreshLibrary(showLoading = false)
+        }
+    }
+
+    private fun registerMediaStoreObserver() {
+        if (mediaObserverRegistered) return
+        try {
+            context.contentResolver.registerContentObserver(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                true,
+                audioMediaObserver
+            )
+            mediaObserverRegistered = true
         } catch (_: Throwable) {
         }
-        return list
     }
 
     private fun isHiddenAudioPath(path: String): Boolean {
-        val lower = path.lowercase()
-        return lower.contains("/.linkup_hidden/") ||
-            lower.endsWith("/.linkup_hidden") ||
-            lower.contains("/.linkup_trash/") ||
-            lower.endsWith("/.linkup_trash")
+        return MusicLibraryStore.isHiddenOrTrashPath(path)
     }
 
     private fun registerReceivers() {
@@ -294,24 +298,7 @@ class MusicPlayerController(
     fun syncIndexedAudioFiles(files: List<FileItem>) {
         val visibleFiles = files.filterNot { isHiddenAudioPath(it.path) }
         latestSourceFiles = visibleFiles
-        scope.launch {
-            _state.value = _state.value.copy(isLoadingLibrary = true)
-            val currentSettings = _state.value.settings
-            val (_, enrichedRaw) = store.buildTracksFromFiles(
-                files = visibleFiles,
-                settings = currentSettings.copy(
-                    hideShortClipsUnder30s = false,
-                    hideSmallFilesUnder100Kb = false,
-                    excludeVoiceRecordings = false
-                )
-            )
-            allRawTracks = enrichedRaw
-            rebuildDerivedCollections()
-            _state.value = _state.value.copy(
-                isLoadingLibrary = false,
-                musicCacheSizeBytes = store.calculateMusicCacheBytes()
-            )
-        }
+        refreshLibrary(showLoading = allRawTracks.isEmpty() && visibleFiles.isNotEmpty())
     }
 
     private fun rebuildDerivedCollections() {
@@ -513,7 +500,8 @@ class MusicPlayerController(
             currentQueueIndex = index,
             positionMs = 0L,
             durationMs = track.durationMs.coerceAtLeast(0L),
-            isPlaying = mediaItem != null
+            isPlaying = mediaItem != null,
+            isMiniPlayerVisible = true
         )
 
         if (player != null && mediaItem != null) {
@@ -611,6 +599,7 @@ class MusicPlayerController(
         return when {
             file.exists() && file.canRead() -> MediaItem.fromUri(Uri.fromFile(file))
             !track.contentUriString.isNullOrBlank() -> MediaItem.fromUri(Uri.parse(track.contentUriString))
+            track.path.startsWith("content://") -> MediaItem.fromUri(Uri.parse(track.path))
             else -> null
         }
     }
@@ -657,7 +646,10 @@ class MusicPlayerController(
             } catch (_: Throwable) {
             }
         }
-        _state.value = _state.value.copy(isPlaying = true)
+        _state.value = _state.value.copy(
+            isPlaying = true,
+            isMiniPlayerVisible = true
+        )
         store.savePlaybackSnapshot(current, _state.value.positionMs)
         startProgressLoop()
     }
@@ -733,7 +725,11 @@ class MusicPlayerController(
                     val nextIdx = state.currentQueueIndex + 1
                     loadAndStartTrack(queue[nextIdx], queue, nextIdx)
                 } else {
-                    _state.value = state.copy(isPlaying = false, positionMs = 0L)
+                    _state.value = state.copy(
+                        isPlaying = false,
+                        positionMs = 0L,
+                        isMiniPlayerVisible = false
+                    )
                     try {
                         exoPlayer?.seekTo(0L)
                         exoPlayer?.pause()
@@ -842,6 +838,10 @@ class MusicPlayerController(
         }
     }
 
+    fun stopAndDismissMiniPlayer() {
+        clearQueue()
+    }
+
     fun clearQueue() {
         try {
             exoPlayer?.stop()
@@ -849,6 +849,7 @@ class MusicPlayerController(
         } catch (_: Throwable) {
         }
         stopProgressLoop()
+        com.example.music.MusicPlaybackService.stop(context)
         store.savePlaybackSnapshot(null, 0L)
         _state.value = _state.value.copy(
             currentTrack = null,
@@ -858,7 +859,8 @@ class MusicPlayerController(
             isPlaying = false,
             positionMs = 0L,
             durationMs = 0L,
-            isFullPlayerOpen = false
+            isFullPlayerOpen = false,
+            isMiniPlayerVisible = false
         )
     }
 
@@ -1016,8 +1018,8 @@ class MusicPlayerController(
         if (prev.autoMatchOnlineLyrics != updated.autoMatchOnlineLyrics && updated.autoMatchOnlineLyrics) {
             _state.value.currentTrack?.let { maybeFetchOnlineLyricsIfNeeded(it) }
         }
-        if (prev.showMusicVideosInAudioLists != updated.showMusicVideosInAudioLists && latestSourceFiles.isNotEmpty()) {
-            syncIndexedAudioFiles(latestSourceFiles)
+        if (prev.showMusicVideosInAudioLists != updated.showMusicVideosInAudioLists) {
+            refreshLibrary(showLoading = false)
         } else {
             rebuildDerivedCollections()
         }
@@ -1080,10 +1082,19 @@ class MusicPlayerController(
     }
 
     fun release() {
+        refreshJob?.cancel()
+        mediaObserverDebounceJob?.cancel()
         stopProgressLoop()
         sleepTimerJob?.cancel()
         crossfadeJob?.cancel()
         lyricsFetchJob?.cancel()
+        if (mediaObserverRegistered) {
+            try {
+                context.contentResolver.unregisterContentObserver(audioMediaObserver)
+            } catch (_: Throwable) {
+            }
+            mediaObserverRegistered = false
+        }
         if (receiverRegistered) {
             try {
                 context.unregisterReceiver(audioConnectionReceiver)

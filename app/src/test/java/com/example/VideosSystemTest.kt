@@ -1,9 +1,17 @@
 package com.example
 
+import android.Manifest
+import android.app.Application
 import android.app.NotificationManager
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
 import android.os.Looper
+import android.provider.MediaStore
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +68,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -229,71 +238,162 @@ class VideosSystemTest {
     }
 
     @Test
-    fun `long videos are never auto classified as films and manual category plus progress persist`() = runBlocking {
-        val longFile = createDummyVideoFile("ThreeHourRecording.mp4", "Downloads")
-        val shortFile = createDummyVideoFile("DanceClip.mp4", "Camera")
+    fun `exact duration rules classify shorts videos and films without filename bias and keep manual overrides until reset`() = runBlocking {
+        // Exact boundary verification:
+        // 0..4:00 (240_000 ms) -> SHORTS
+        // 4:01..35:00 (240_001..2_100_000 ms) -> VIDEOS
+        // > 35:00 (> 2_100_000 ms) -> FILMS
+        assertEquals(VideoCategory.SHORTS, VideoLibraryStore.classifyByDuration(0L))
+        assertEquals(VideoCategory.SHORTS, VideoLibraryStore.classifyByDuration(240_000L))
+        assertEquals(VideoCategory.VIDEOS, VideoLibraryStore.classifyByDuration(240_001L))
+        assertEquals(VideoCategory.VIDEOS, VideoLibraryStore.classifyByDuration(241_000L))
+        assertEquals(VideoCategory.VIDEOS, VideoLibraryStore.classifyByDuration(2_100_000L))
+        assertEquals(VideoCategory.FILMS, VideoLibraryStore.classifyByDuration(2_100_001L))
+        assertEquals(VideoCategory.FILMS, VideoLibraryStore.classifyByDuration(2_101_000L))
 
-        database.indexedFileDao().upsertAll(
-            listOf(
-                IndexedFileEntity(
-                    path = longFile.absolutePath,
-                    name = longFile.name,
-                    sizeBytes = longFile.length(),
-                    modifiedTime = longFile.lastModified(),
-                    isDirectory = false,
-                    extension = "mp4",
-                    categoryName = FileCategory.VIDEOS.name,
-                    sourceName = "LOCAL",
-                    mimeType = "video/mp4",
-                    contentUriString = null,
-                    parentDirectory = longFile.parent.orEmpty(),
-                    isHidden = false
-                ),
-                IndexedFileEntity(
-                    path = shortFile.absolutePath,
-                    name = shortFile.name,
-                    sizeBytes = shortFile.length(),
-                    modifiedTime = shortFile.lastModified(),
-                    isDirectory = false,
-                    extension = "mp4",
-                    categoryName = FileCategory.VIDEOS.name,
-                    sourceName = "LOCAL",
-                    mimeType = "video/mp4",
-                    contentUriString = null,
-                    parentDirectory = shortFile.parent.orEmpty(),
-                    isHidden = false
+        val app = context.applicationContext as Application
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_VIDEO)
+
+        var clipDurationMs = 240_000L // 04:00 -> SHORTS (even if stored in /Movies/ and named "MovieClip.mp4")
+        val cursorRowsProvider = {
+            MatrixCursor(
+                arrayOf(
+                    MediaStore.Video.Media._ID,
+                    MediaStore.Video.Media.DISPLAY_NAME,
+                    MediaStore.Video.Media.DATA,
+                    MediaStore.Video.Media.SIZE,
+                    MediaStore.Video.Media.DATE_MODIFIED,
+                    MediaStore.Video.Media.DURATION,
+                    MediaStore.Video.Media.MIME_TYPE,
+                    MediaStore.Video.Media.WIDTH,
+                    MediaStore.Video.Media.HEIGHT,
+                    MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+                    MediaStore.Video.Media.RELATIVE_PATH,
+                    MediaStore.Video.Media.IS_PENDING
                 )
-            )
+            ).apply {
+                addRow(arrayOf<Any>(101L, "MovieClip.mp4", "/storage/emulated/0/Movies/MovieClip.mp4", 10_000_000L, 1_710_000_100L, clipDurationMs, "video/mp4", 1920, 1080, "Movies", "Movies/", 0))
+                addRow(arrayOf<Any>(102L, "Boundary401.mp4", "/storage/emulated/0/Shorts/Boundary401.mp4", 20_000_000L, 1_710_000_200L, 241_000L, "video/mp4", 1080, 1920, "Shorts", "Shorts/", 0))
+                addRow(arrayOf<Any>(103L, "Boundary3500.mp4", "/storage/emulated/0/Films/Boundary3500.mp4", 300_000_000L, 1_710_000_300L, 2_100_000L, "video/mp4", 1920, 1080, "Films", "Films/", 0))
+                addRow(arrayOf<Any>(104L, "Boundary3501.mp4", "/storage/emulated/0/Shorts/Boundary3501.mp4", 500_000_000L, 1_710_000_400L, 2_101_000L, "video/mp4", 1920, 1080, "Shorts", "Shorts/", 0))
+            }
+        }
+
+        ShadowContentResolver.registerProviderInternal(
+            MediaStore.AUTHORITY,
+            object : ContentProvider() {
+                override fun onCreate(): Boolean = true
+                override fun query(
+                    uri: Uri,
+                    projection: Array<out String>?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                    sortOrder: String?
+                ): Cursor? = if (uri.toString().contains("video")) cursorRowsProvider() else null
+                override fun getType(uri: Uri): String? = null
+                override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+                override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+                override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            }
         )
 
         val (_, initialVideos) = store.loadAllVideos()
-        assertEquals(2, initialVideos.size)
-        // Even long videos must default to VIDEOS unless user manually assigns them to Films
-        assertTrue(initialVideos.all { it.category == VideoCategory.VIDEOS })
+        assertEquals(4, initialVideos.size)
+        // Each video appears in exactly one category (no duplicates across categories)
+        assertEquals(1, initialVideos.count { it.name == "MovieClip.mp4" })
+        assertEquals(VideoCategory.SHORTS, initialVideos.first { it.name == "MovieClip.mp4" }.category)
+        assertEquals(VideoCategory.VIDEOS, initialVideos.first { it.name == "Boundary401.mp4" }.category)
+        assertEquals(VideoCategory.VIDEOS, initialVideos.first { it.name == "Boundary3500.mp4" }.category)
+        assertEquals(VideoCategory.FILMS, initialVideos.first { it.name == "Boundary3501.mp4" }.category)
 
-        val targetLong = initialVideos.first { it.name == "ThreeHourRecording.mp4" }
-        val targetShort = initialVideos.first { it.name == "DanceClip.mp4" }
+        // Saving playback progress must NOT lock in a manual category override
+        val clip = initialVideos.first { it.name == "MovieClip.mp4" }
+        store.savePlaybackProgress(clip, 30_000L, clipDurationMs)
 
-        store.setCategory(targetLong, VideoCategory.FILMS)
-        store.savePlaybackProgress(targetLong, 95_000L, 10_800_000L)
-        store.setCategory(targetShort, VideoCategory.SHORTS)
+        // When duration/metadata changes (04:00 -> 12:00 -> 40:00), auto-reclassify immediately
+        clipDurationMs = 720_000L // 12:00 -> VIDEOS
+        val (_, afterEditToVideo) = store.loadAllVideos()
+        assertEquals(VideoCategory.VIDEOS, afterEditToVideo.first { it.name == "MovieClip.mp4" }.category)
 
-        // Fresh store instance simulating app restart
+        clipDurationMs = 2_400_000L // 40:00 -> FILMS
+        val (_, afterEditToFilm) = store.loadAllVideos()
+        val reclassifiedFilm = afterEditToFilm.first { it.name == "MovieClip.mp4" }
+        assertEquals(VideoCategory.FILMS, reclassifiedFilm.category)
+        assertFalse(reclassifiedFilm.isManualCategoryOverride)
+
+        // Manual override persists across metadata changes & app restart until explicitly reset
+        val regular3500 = afterEditToFilm.first { it.name == "Boundary3500.mp4" }
+        store.setCategory(regular3500, VideoCategory.FILMS)
+
         val reloadedStore = VideoLibraryStore(context, database.videoMetadataDao(), database.indexedFileDao())
-        val (_, reloaded) = reloadedStore.loadAllVideos()
+        val (_, withOverride) = reloadedStore.loadAllVideos()
+        val overridden = withOverride.first { it.name == "Boundary3500.mp4" }
+        assertEquals(VideoCategory.FILMS, overridden.category)
+        assertTrue(overridden.isManualCategoryOverride)
 
-        val reloadedFilm = reloaded.first { it.name == "ThreeHourRecording.mp4" }
-        val reloadedShort = reloaded.first { it.name == "DanceClip.mp4" }
+        // Reset override restores exact duration classification (35:00 -> VIDEOS)
+        val resetCat = reloadedStore.resetCategoryOverride(overridden)
+        assertEquals(VideoCategory.VIDEOS, resetCat)
+        val (_, afterReset) = reloadedStore.loadAllVideos()
+        val restored = afterReset.first { it.name == "Boundary3500.mp4" }
+        assertEquals(VideoCategory.VIDEOS, restored.category)
+        assertFalse(restored.isManualCategoryOverride)
+    }
 
-        assertEquals(VideoCategory.FILMS, reloadedFilm.category)
-        assertEquals(95_000L, reloadedFilm.lastPositionMs)
-        assertEquals(10_800_000L, reloadedFilm.durationMs)
-        assertEquals(VideoCategory.SHORTS, reloadedShort.category)
+    @Test
+    fun `manually overridden video shows reset to auto category menu action in videos hub`() {
+        val clipFile = createDummyVideoFile("QuickClipOverride.mp4", "Downloads")
+        val overriddenFilm = sampleVideo(
+            clipFile,
+            VideoCategory.FILMS,
+            durationMs = 120_000L // 2:00 (auto = Shorts)
+        ).copy(isManualCategoryOverride = true)
 
-        // Manually remove from Films back to Videos
-        reloadedStore.setCategory(reloadedFilm, VideoCategory.VIDEOS)
-        val (_, afterRemoval) = reloadedStore.loadAllVideos()
-        assertEquals(VideoCategory.VIDEOS, afterRemoval.first { it.name == "ThreeHourRecording.mp4" }.category)
+        var resetTarget: VideoItem? = null
+        val uiState = VideoUiState(
+            allVideos = listOf(overriddenFilm),
+            films = listOf(overriddenFilm),
+            permissionState = VideoLibraryPermissionState(hasPermission = true)
+        )
+
+        composeRule.setContent {
+            LinkUpTheme {
+                VideosHubScreen(
+                    libraryState = uiState,
+                    playbackState = VideoPlaybackState(),
+                    castState = VideoCastState(),
+                    exoPlayerProvider = { null },
+                    initialCategory = VideoCategory.FILMS,
+                    onBack = {},
+                    onRequestPermissions = {},
+                    onOpenVideo = { _, _ -> },
+                    onAssignCategory = { _, _ -> },
+                    onResetCategory = { resetTarget = it },
+                    onPlayShort = { _, _ -> },
+                    onPauseShortsWhenInactive = {},
+                    onTogglePlayPause = {},
+                    onToggleMute = {},
+                    onSpeedChange = {},
+                    onPlayInBackground = {},
+                    onStartCastDiscovery = {},
+                    onStopCastDiscovery = {},
+                    onRefreshCastDevices = {},
+                    onSelectCastDevice = {},
+                    onToggleCastPlayPause = {},
+                    onSeekCast = {},
+                    onDisconnectCast = {},
+                    onShareVideo = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("film_menu_QuickClipOverride.mp4").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("video_reset_auto_category_QuickClipOverride.mp4").assertIsDisplayed()
+        composeRule.onNodeWithTag("video_reset_auto_category_QuickClipOverride.mp4").performClick()
+        composeRule.waitForIdle()
+        assertEquals(overriddenFilm.normalizedPath, resetTarget?.normalizedPath)
     }
 
     @Test

@@ -3,12 +3,15 @@ package com.example.ui.screens.music
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.Equalizer
+import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +29,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -98,12 +104,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,10 +120,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -123,6 +136,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.music.MusicRepeatMode
@@ -134,106 +153,9 @@ import com.example.ui.theme.DarkPrimaryBackground
 import com.example.util.LocalAppPreferences
 import com.example.util.ShareActionResult
 import com.example.util.ShareHelper
+import kotlinx.coroutines.delay
 import java.io.File
 import kotlin.math.roundToInt
-
-@Composable
-fun MusicMiniPlayer(
-    state: MusicUiState,
-    onOpenFullPlayer: () -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onSkipNext: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val track = state.currentTrack ?: return
-
-    val prefs = LocalAppPreferences.current
-    val surfaceAlpha = if (prefs.frostedGlassEnabled) 0.90f else 0.98f
-
-    Surface(
-        color = MusicPalette.SurfaceDark.copy(alpha = surfaceAlpha),
-        tonalElevation = 8.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .border(1.dp, MusicPalette.BorderSubtle.copy(alpha = 0.55f))
-            .clickable(onClick = onOpenFullPlayer)
-            .testTag("music_mini_player")
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            LinearProgressIndicator(
-                progress = { state.progressFraction },
-                color = MusicPalette.RedAccent,
-                trackColor = MusicPalette.BorderSubtle,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                MusicArtworkImage(
-                    artworkPath = track.artworkCachePath,
-                    contentDescription = track.title,
-                    size = 44.dp,
-                    cornerRadius = 10.dp,
-                    isPlayingPulse = state.isPlaying && state.settings.playbackAnimationsEnabled,
-                    useMinimalIconFallback = true
-                )
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        color = MusicPalette.TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = track.artist,
-                        color = MusicPalette.TextSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                IconButton(
-                    onClick = onTogglePlayPause,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("mini_player_play_pause")
-                ) {
-                    Icon(
-                        imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (state.isPlaying) "Pause" else "Play",
-                        tint = MusicPalette.TextPrimary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onSkipNext,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("mini_player_next")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SkipNext,
-                        contentDescription = "Next Track",
-                        tint = MusicPalette.RedAccent,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-        }
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -257,7 +179,8 @@ fun FullScreenMusicPlayer(
     onCreatePlaylistAndAdd: (String, String) -> Unit = { _, _ -> },
     onSetSleepTimer: (Int) -> Unit = {},
     onCancelSleepTimer: () -> Unit = {},
-    audioSessionIdProvider: () -> Int = { 0 }
+    audioSessionIdProvider: () -> Int = { 0 },
+    inactivityTimeoutMs: Long = 30_000L
 ) {
     val track = state.currentTrack
     val context = LocalContext.current
@@ -273,8 +196,90 @@ fun FullScreenMusicPlayer(
     var showSleepTimerDialog by remember { mutableStateOf(false) }
     var showInAppEqualizerDialog by remember { mutableStateOf(false) }
 
+    var isBlackScreenMode by rememberSaveable { mutableStateOf(false) }
+    var lastInteractionRealtimeMs by rememberSaveable { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    var wasBackgrounded by rememberSaveable { mutableStateOf(false) }
+    var interactionNonce by remember { mutableIntStateOf(0) }
+
+    val resetInactivityTimer: () -> Unit = {
+        lastInteractionRealtimeMs = SystemClock.elapsedRealtime()
+        wasBackgrounded = false
+        interactionNonce++
+    }
+    val exitBlackScreenAndResetTimer: () -> Unit = {
+        isBlackScreenMode = false
+        lastInteractionRealtimeMs = SystemClock.elapsedRealtime()
+        wasBackgrounded = false
+        interactionNonce++
+    }
+
+    LaunchedEffect(state.isPlaying, isBlackScreenMode, interactionNonce, inactivityTimeoutMs) {
+        if (state.isPlaying && !isBlackScreenMode && inactivityTimeoutMs > 0L) {
+            delay(inactivityTimeoutMs)
+            if (state.isPlaying) {
+                isBlackScreenMode = true
+                showMoreMenu = false
+            }
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, state.isPlaying, isBlackScreenMode, inactivityTimeoutMs) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    wasBackgrounded = true
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (wasBackgrounded) {
+                        wasBackgrounded = false
+                        if (state.isPlaying && !isBlackScreenMode && inactivityTimeoutMs > 0L) {
+                            val elapsed = SystemClock.elapsedRealtime() - lastInteractionRealtimeMs
+                            if (elapsed >= inactivityTimeoutMs) {
+                                isBlackScreenMode = true
+                                showMoreMenu = false
+                            } else {
+                                interactionNonce++
+                            }
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val hostWindow = remember(context) { context.findHostActivity()?.window }
+    DisposableEffect(hostWindow, isBlackScreenMode) {
+        if (hostWindow != null) {
+            runCatching {
+                val insetsController = WindowCompat.getInsetsController(hostWindow, hostWindow.decorView)
+                if (isBlackScreenMode) {
+                    insetsController.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    insetsController.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    insetsController.show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+        onDispose {
+            if (hostWindow != null && isBlackScreenMode) {
+                runCatching {
+                    WindowCompat.getInsetsController(hostWindow, hostWindow.decorView)
+                        .show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+    }
+
     BackHandler(enabled = true) {
         when {
+            isBlackScreenMode -> exitBlackScreenAndResetTimer()
             showLyrics -> showLyrics = false
             else -> onCollapse()
         }
@@ -374,21 +379,49 @@ fun FullScreenMusicPlayer(
         label = "play_button_scale"
     )
 
+    val blackScreenArtworkModel: Any? = remember(track.artworkCachePath) {
+        val art = track.artworkCachePath
+        when {
+            art.isNullOrBlank() -> null
+            art.startsWith("content://") ||
+                art.startsWith("file://") ||
+                art.startsWith("http://") ||
+                art.startsWith("https://") -> Uri.parse(art)
+            else -> File(art).takeIf { it.exists() && it.length() > 0L }
+        }
+    }
+
     Surface(
-        color = MaterialTheme.colorScheme.background,
+        color = if (isBlackScreenMode) Color.Black else MaterialTheme.colorScheme.background,
         modifier = modifier
             .fillMaxSize()
             .testTag("full_screen_music_player")
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            // LinkUp's exact global background (theme image, animated waves, and light/dark overlay)
-            BackgroundAtmosphere(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("full_player_linkup_background")
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(isBlackScreenMode) {
+                    if (!isBlackScreenMode) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (event.changes.any { it.pressed && !it.previousPressed }) {
+                                    resetInactivityTimer()
+                                }
+                            }
+                        }
+                    }
+                }
+        ) {
+            if (!isBlackScreenMode) {
+                // LinkUp's exact global background (theme image, animated waves, and light/dark overlay)
+                BackgroundAtmosphere(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("full_player_linkup_background")
+                )
 
-            // Foreground Responsive Content Container
+                // Foreground Responsive Content Container
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -637,8 +670,16 @@ fun FullScreenMusicPlayer(
                                     )
                                 }
                             } else {
-                                val artFile = remember(track.artworkCachePath) {
-                                    track.artworkCachePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                                val artModel: Any? = remember(track.artworkCachePath) {
+                                    val art = track.artworkCachePath
+                                    when {
+                                        art.isNullOrBlank() -> null
+                                        art.startsWith("content://") ||
+                                            art.startsWith("file://") ||
+                                            art.startsWith("http://") ||
+                                            art.startsWith("https://") -> Uri.parse(art)
+                                        else -> File(art).takeIf { it.exists() && it.length() > 0L }
+                                    }
                                 }
                                 Box(
                                     modifier = Modifier
@@ -654,9 +695,9 @@ fun FullScreenMusicPlayer(
                                         .border(1.dp, cardBorderColor, RoundedCornerShape(24.dp))
                                         .testTag("full_player_artwork")
                                 ) {
-                                    if (artFile != null) {
+                                    if (artModel != null) {
                                         AsyncImage(
-                                            model = artFile,
+                                            model = artModel,
                                             contentDescription = "${track.title} Cover Art",
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
@@ -977,14 +1018,64 @@ fun FullScreenMusicPlayer(
                     Spacer(modifier = Modifier.height(6.dp))
                 }
             }
+            } else {
+                // Automatic pure black-screen mode: hides all controls/text and displays only centered album artwork
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                        .testTag("full_player_black_screen_mode")
+                        .semantics {
+                            onClick(label = "Return to music player") {
+                                exitBlackScreenAndResetTimer()
+                                true
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                waitForUpOrCancellation()
+                                exitBlackScreenAndResetTimer()
+                            }
+                        }
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val artworkSize = min(maxWidth, maxHeight) * 0.72f
+                    if (blackScreenArtworkModel != null) {
+                        AsyncImage(
+                            model = blackScreenArtworkModel,
+                            contentDescription = "${track.title} Cover Art",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .size(artworkSize)
+                                .clip(RoundedCornerShape(24.dp))
+                                .testTag("full_player_black_screen_artwork")
+                        )
+                    } else {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_music_default_cover),
+                            contentDescription = "${track.title} Cover Art",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .size(artworkSize)
+                                .clip(RoundedCornerShape(24.dp))
+                                .testTag("full_player_black_screen_artwork")
+                        )
+                    }
+                }
+            }
         }
     }
 
     // 7. Queue / Playlist Bottom Sheet (Adapted to LinkUp Surface & Accent Identity)
-    if (showQueueSheet) {
+    if (!isBlackScreenMode && showQueueSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { showQueueSheet = false },
+            onDismissRequest = {
+                resetInactivityTimer()
+                showQueueSheet = false
+            },
             sheetState = sheetState,
             containerColor = MusicPalette.SurfaceOpaque,
             contentColor = MusicPalette.TextPrimary,
@@ -993,6 +1084,16 @@ fun FullScreenMusicPlayer(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (event.changes.any { it.pressed && !it.previousPressed }) {
+                                    resetInactivityTimer()
+                                }
+                            }
+                        }
+                    }
                     .padding(horizontal = 18.dp)
                     .padding(bottom = 24.dp)
             ) {
@@ -1197,7 +1298,7 @@ fun FullScreenMusicPlayer(
         }
     }
 
-    if (showAddToPlaylistDialog) {
+    if (!isBlackScreenMode && showAddToPlaylistDialog) {
         MusicAddToPlaylistDialog(
             track = track,
             playlists = state.playlists,
@@ -1209,36 +1310,49 @@ fun FullScreenMusicPlayer(
                 onCreatePlaylistAndAdd(name, track.path)
                 onShowMessage("Created '$name' and added track")
             },
-            onDismiss = { showAddToPlaylistDialog = false }
+            onDismiss = {
+                resetInactivityTimer()
+                showAddToPlaylistDialog = false
+            }
         )
     }
 
-    if (showTrackInfoDialog) {
+    if (!isBlackScreenMode && showTrackInfoDialog) {
         MusicTrackInfoDialog(
             track = track,
-            onDismiss = { showTrackInfoDialog = false }
+            onDismiss = {
+                resetInactivityTimer()
+                showTrackInfoDialog = false
+            }
         )
     }
 
-    if (showSleepTimerDialog) {
+    if (!isBlackScreenMode && showSleepTimerDialog) {
         SleepTimerQuickDialog(
             remainingSec = state.sleepTimerRemainingSec,
             onSelectMinutes = { mins ->
+                resetInactivityTimer()
                 if (mins <= 0) onCancelSleepTimer() else onSetSleepTimer(mins)
                 showSleepTimerDialog = false
             },
-            onDismiss = { showSleepTimerDialog = false }
+            onDismiss = {
+                resetInactivityTimer()
+                showSleepTimerDialog = false
+            }
         )
     }
 
-    if (showInAppEqualizerDialog) {
+    if (!isBlackScreenMode && showInAppEqualizerDialog) {
         DeviceEqualizerDialog(
             audioSessionId = audioSessionIdProvider(),
             onUnsupported = {
                 showInAppEqualizerDialog = false
                 onShowMessage("Equalizer is not supported on this device")
             },
-            onDismiss = { showInAppEqualizerDialog = false }
+            onDismiss = {
+                resetInactivityTimer()
+                showInAppEqualizerDialog = false
+            }
         )
     }
 }
@@ -1468,4 +1582,10 @@ private fun writeMediaVolumeFraction(audioManager: AudioManager?, fraction: Floa
         val targetIndex = (fraction.coerceIn(0f, 1f) * max).roundToInt().coerceIn(0, max)
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)
     }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }

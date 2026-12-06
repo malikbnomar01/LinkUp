@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.Note
 import com.example.data.model.Notebook
 import com.example.data.model.NoteTag
@@ -21,7 +23,7 @@ import com.example.data.model.SecureVaultItem
         FavoriteEntity::class,
         VideoMetadataEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -38,6 +40,14 @@ abstract class AppDatabase : RoomDatabase() {
         private var INSTANCE: AppDatabase? = null
         @Volatile
         private var instanceAppContext: Context? = null
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE video_metadata ADD COLUMN isManualCategoryOverride INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE video_metadata ADD COLUMN fileModifiedTime INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE video_metadata ADD COLUMN fileSizeBytes INTEGER NOT NULL DEFAULT 0")
+            }
+        }
 
         fun getDatabase(context: Context): AppDatabase {
             val appCtx = context.applicationContext
@@ -57,7 +67,10 @@ abstract class AppDatabase : RoomDatabase() {
                     appCtx,
                     AppDatabase::class.java,
                     "linkup_database"
-                ).fallbackToDestructiveMigration().build()
+                )
+                    .addMigrations(MIGRATION_10_11)
+                    .fallbackToDestructiveMigration()
+                    .build()
                 INSTANCE = instance
                 instanceAppContext = appCtx
                 instance

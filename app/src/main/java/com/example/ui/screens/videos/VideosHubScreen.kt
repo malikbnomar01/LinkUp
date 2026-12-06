@@ -51,6 +51,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -117,6 +118,7 @@ fun VideosHubScreen(
     onRequestPermissions: () -> Unit,
     onOpenVideo: (video: VideoItem, startFromBeginning: Boolean) -> Unit,
     onAssignCategory: (VideoItem, VideoCategory) -> Unit,
+    onResetCategory: (VideoItem) -> Unit = {},
     onPlayShort: (VideoItem, List<VideoItem>) -> Unit,
     onPauseShortsWhenInactive: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -144,7 +146,8 @@ fun VideosHubScreen(
     listSubdirectories: suspend (String) -> List<File> = { emptyList() },
     onCreateFolder: suspend (String, String) -> File? = { _, _ -> null },
     externalSearchQuery: String = "",
-    onClearExternalSearch: () -> Unit = {}
+    onClearExternalSearch: () -> Unit = {},
+    onOpenAppSettings: () -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val accent = LocalAppPreferences.current.accentColor
@@ -217,7 +220,11 @@ fun VideosHubScreen(
 
     ToolPageLayout(
         title = stringResource(R.string.videos_title),
-        subtitle = "${libraryState.allVideos.size} videos on device",
+        subtitle = if (libraryState.isLoading && libraryState.allVideos.isEmpty()) {
+            "Scanning device videos..."
+        } else {
+            "${libraryState.allVideos.size} videos on device"
+        },
         icon = Icons.Default.VideoLibrary,
         iconBg = accent,
         onBack = onBack,
@@ -227,13 +234,26 @@ fun VideosHubScreen(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (!libraryState.permissionState.hasPermission) {
+            if (libraryState.isLoading) {
+                LinearProgressIndicator(
+                    color = accent,
+                    trackColor = accent.copy(alpha = 0.2f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .testTag("videos_loading_indicator")
+                )
+            }
+
+            if (!libraryState.permissionState.hasPermission || libraryState.permissionState.hasPartialAccessOnly) {
                 VideoPermissionCard(
                     message = libraryState.permissionState.statusMessage
                         ?: "Allow video storage access to load your device videos.",
+                    isPartialAccess = libraryState.permissionState.hasPartialAccessOnly,
                     accent = accent,
                     isDark = isDark,
-                    onRequestPermission = onRequestPermissions
+                    onRequestPermission = onRequestPermissions,
+                    onOpenSettings = onOpenAppSettings
                 )
             }
 
@@ -320,6 +340,7 @@ fun VideosHubScreen(
                         onStartFromBeginning = { film -> onOpenVideo(film, true) },
                         onRemoveFromFilms = { film -> onAssignCategory(film, VideoCategory.VIDEOS) },
                         onMoveToShorts = { film -> onAssignCategory(film, VideoCategory.SHORTS) },
+                        onResetToAuto = { film -> onResetCategory(film) },
                         onToggleFavorite = onToggleFavorite,
                         onRename = { renameVideo = it },
                         onMove = { destinationTarget = it to FileDestinationMode.MOVE },
@@ -342,6 +363,26 @@ fun VideosHubScreen(
                             .fillMaxWidth()
                             .weight(1f)
                     )
+                } else if (libraryState.isLoading && sortedRegularVideos.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .testTag("videos_loading_state"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(color = accent)
+                            Text(
+                                text = "Loading device videos...",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 } else {
                     RegularVideosSection(
                         videos = sortedRegularVideos,
@@ -355,6 +396,7 @@ fun VideosHubScreen(
                         onPlayVideo = { vid -> onOpenVideo(vid, false) },
                         onAddToFilms = { vid -> onAssignCategory(vid, VideoCategory.FILMS) },
                         onMoveToShorts = { vid -> onAssignCategory(vid, VideoCategory.SHORTS) },
+                        onResetToAuto = { vid -> onResetCategory(vid) },
                         onToggleFavorite = onToggleFavorite,
                         onRename = { renameVideo = it },
                         onMove = { destinationTarget = it to FileDestinationMode.MOVE },
@@ -398,6 +440,7 @@ fun VideosHubScreen(
                         onPlayInBackground = onPlayInBackground,
                         onMoveToVideos = { s -> onAssignCategory(s, VideoCategory.VIDEOS) },
                         onAddToFilms = { s -> onAssignCategory(s, VideoCategory.FILMS) },
+                        onResetToAuto = { s -> onResetCategory(s) },
                         onOpenFullPlayer = { s -> onOpenVideo(s, false) },
                         onToggleFavorite = onToggleFavorite,
                         onRename = { renameVideo = it },
@@ -511,9 +554,11 @@ fun VideosHubScreen(
 @Composable
 private fun VideoPermissionCard(
     message: String,
+    isPartialAccess: Boolean,
     accent: Color,
     isDark: Boolean,
-    onRequestPermission: () -> Unit
+    onRequestPermission: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(14.dp),
@@ -525,31 +570,45 @@ private fun VideoPermissionCard(
             .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
             .testTag("videos_permission_banner")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Video Permission Needed",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = message,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Button(
-                onClick = onRequestPermission,
-                colors = ButtonDefaults.buttonColors(containerColor = accent),
-                shape = RoundedCornerShape(10.dp)
+            Text(
+                text = if (isPartialAccess) "Selected Videos Only" else "Video Permission Needed",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = message,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(stringResource(R.string.action_grant), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Button(
+                    onClick = onRequestPermission,
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("videos_grant_permission_button")
+                ) {
+                    Text(stringResource(R.string.action_grant), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onOpenSettings,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("videos_open_settings_button")
+                ) {
+                    Text("Settings", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
@@ -568,6 +627,7 @@ private fun FilmsSection(
     onStartFromBeginning: (VideoItem) -> Unit,
     onRemoveFromFilms: (VideoItem) -> Unit,
     onMoveToShorts: (VideoItem) -> Unit,
+    onResetToAuto: (VideoItem) -> Unit,
     onToggleFavorite: (VideoItem) -> Unit,
     onRename: (VideoItem) -> Unit,
     onMove: (VideoItem) -> Unit,
@@ -631,7 +691,7 @@ private fun FilmsSection(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Manually add full-length movies from your Videos tab or tap Add Film to display them in poster view.",
+                        text = "Videos longer than 35 minutes appear here automatically, or tap Add Film to include any video.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -669,6 +729,7 @@ private fun FilmsSection(
                         onStartBeginning = { onStartFromBeginning(film) },
                         onRemoveFromFilms = { onRemoveFromFilms(film) },
                         onMoveToShorts = { onMoveToShorts(film) },
+                        onResetToAuto = { onResetToAuto(film) },
                         onToggleFavorite = { onToggleFavorite(film) },
                         onRename = { onRename(film) },
                         onMove = { onMove(film) },
@@ -695,6 +756,7 @@ private fun FilmPosterCard(
     onStartBeginning: () -> Unit,
     onRemoveFromFilms: () -> Unit,
     onMoveToShorts: () -> Unit,
+    onResetToAuto: () -> Unit,
     onToggleFavorite: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
@@ -812,6 +874,17 @@ private fun FilmPosterCard(
                                     onMoveToShorts()
                                 }
                             )
+                            if (film.isManualCategoryOverride) {
+                                val autoCat = com.example.data.video.VideoLibraryStore.classifyByDuration(film.durationMs)
+                                DropdownMenuItem(
+                                    text = { Text("Reset to Auto (${autoCat.label})") },
+                                    modifier = Modifier.testTag("video_reset_auto_category_${film.name}"),
+                                    onClick = {
+                                        menuExpanded = false
+                                        onResetToAuto()
+                                    }
+                                )
+                            }
                             HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text("Share") },
@@ -942,6 +1015,7 @@ private fun RegularVideosSection(
     onPlayVideo: (VideoItem) -> Unit,
     onAddToFilms: (VideoItem) -> Unit,
     onMoveToShorts: (VideoItem) -> Unit,
+    onResetToAuto: (VideoItem) -> Unit,
     onToggleFavorite: (VideoItem) -> Unit,
     onRename: (VideoItem) -> Unit,
     onMove: (VideoItem) -> Unit,
@@ -1060,6 +1134,7 @@ private fun RegularVideosSection(
                         onPlay = { onPlayVideo(video) },
                         onAddToFilms = { onAddToFilms(video) },
                         onMoveToShorts = { onMoveToShorts(video) },
+                        onResetToAuto = { onResetToAuto(video) },
                         onToggleFavorite = { onToggleFavorite(video) },
                         onRename = { onRename(video) },
                         onMove = { onMove(video) },
@@ -1085,6 +1160,7 @@ private fun RegularVideosSection(
                         onPlay = { onPlayVideo(video) },
                         onAddToFilms = { onAddToFilms(video) },
                         onMoveToShorts = { onMoveToShorts(video) },
+                        onResetToAuto = { onResetToAuto(video) },
                         onToggleFavorite = { onToggleFavorite(video) },
                         onRename = { onRename(video) },
                         onMove = { onMove(video) },
@@ -1108,6 +1184,7 @@ private fun VideoListRowCard(
     onPlay: () -> Unit,
     onAddToFilms: () -> Unit,
     onMoveToShorts: () -> Unit,
+    onResetToAuto: () -> Unit,
     onToggleFavorite: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
@@ -1210,12 +1287,14 @@ private fun VideoListRowCard(
                     Icon(Icons.Default.MoreVert, contentDescription = "Video options")
                 }
                 VideoItemOptionsMenu(
+                    video = video,
                     expanded = menuExpanded,
                     isFavorite = isFavorite,
                     onDismiss = { menuExpanded = false },
                     onPlay = onPlay,
                     onAddToFilms = onAddToFilms,
                     onMoveToShorts = onMoveToShorts,
+                    onResetToAuto = onResetToAuto,
                     onToggleFavorite = onToggleFavorite,
                     onRename = onRename,
                     onMove = onMove,
@@ -1238,6 +1317,7 @@ private fun VideoGridCard(
     onPlay: () -> Unit,
     onAddToFilms: () -> Unit,
     onMoveToShorts: () -> Unit,
+    onResetToAuto: () -> Unit,
     onToggleFavorite: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
@@ -1289,12 +1369,14 @@ private fun VideoGridCard(
                         Icon(Icons.Default.MoreVert, contentDescription = "Video options", tint = Color.White)
                     }
                     VideoItemOptionsMenu(
+                        video = video,
                         expanded = menuExpanded,
                         isFavorite = isFavorite,
                         onDismiss = { menuExpanded = false },
                         onPlay = onPlay,
                         onAddToFilms = onAddToFilms,
                         onMoveToShorts = onMoveToShorts,
+                        onResetToAuto = onResetToAuto,
                         onToggleFavorite = onToggleFavorite,
                         onRename = onRename,
                         onMove = onMove,
@@ -1327,12 +1409,14 @@ private fun VideoGridCard(
 
 @Composable
 private fun VideoItemOptionsMenu(
+    video: VideoItem,
     expanded: Boolean,
     isFavorite: Boolean,
     onDismiss: () -> Unit,
     onPlay: () -> Unit,
     onAddToFilms: () -> Unit,
     onMoveToShorts: () -> Unit,
+    onResetToAuto: () -> Unit,
     onToggleFavorite: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
@@ -1363,6 +1447,17 @@ private fun VideoItemOptionsMenu(
                 onMoveToShorts()
             }
         )
+        if (video.isManualCategoryOverride) {
+            val autoCat = com.example.data.video.VideoLibraryStore.classifyByDuration(video.durationMs)
+            DropdownMenuItem(
+                text = { Text("Reset to Auto (${autoCat.label})") },
+                modifier = Modifier.testTag("video_reset_auto_category_${video.name}"),
+                onClick = {
+                    onDismiss()
+                    onResetToAuto()
+                }
+            )
+        }
         HorizontalDivider()
         DropdownMenuItem(
             text = { Text("Share") },
@@ -1441,6 +1536,7 @@ private fun ShortsFeedSection(
     onPlayInBackground: () -> Unit,
     onMoveToVideos: (VideoItem) -> Unit,
     onAddToFilms: (VideoItem) -> Unit,
+    onResetToAuto: (VideoItem) -> Unit,
     onOpenFullPlayer: (VideoItem) -> Unit,
     onToggleFavorite: (VideoItem) -> Unit,
     onRename: (VideoItem) -> Unit,
@@ -1472,7 +1568,7 @@ private fun ShortsFeedSection(
                 )
                 Text("No Shorts yet", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    text = "Move vertical or short video clips into Shorts to swipe and watch them in full-screen vertical feed.",
+                    text = "Videos up to 4 minutes appear here automatically, or add clips to watch in full-screen vertical feed.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -1506,6 +1602,7 @@ private fun ShortsFeedSection(
 
     VerticalPager(
         state = pagerState,
+        beyondViewportPageCount = 1,
         modifier = modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(18.dp))
@@ -1701,6 +1798,17 @@ private fun ShortsFeedSection(
                                 onAddToFilms(item)
                             }
                         )
+                        if (item.isManualCategoryOverride) {
+                            val autoCat = com.example.data.video.VideoLibraryStore.classifyByDuration(item.durationMs)
+                            DropdownMenuItem(
+                                text = { Text("Reset to Auto (${autoCat.label})") },
+                                modifier = Modifier.testTag("video_reset_auto_category_${item.name}"),
+                                onClick = {
+                                    showMoreMenu = false
+                                    onResetToAuto(item)
+                                }
+                            )
+                        }
                         if (hasAvailableToAdd) {
                             DropdownMenuItem(
                                 text = { Text("Add Another Short") },

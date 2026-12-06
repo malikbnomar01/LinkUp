@@ -1,5 +1,6 @@
 package com.example.ui.screens.music
 
+import android.net.Uri
 import android.text.format.DateUtils
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -167,8 +168,15 @@ fun MusicArtworkImage(
     useMinimalIconFallback: Boolean = false,
     modifier: Modifier = Modifier.size(size)
 ) {
-    val file = remember(artworkPath) {
-        artworkPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+    val imageModel: Any? = remember(artworkPath) {
+        when {
+            artworkPath.isNullOrBlank() -> null
+            artworkPath.startsWith("content://") ||
+                artworkPath.startsWith("file://") ||
+                artworkPath.startsWith("http://") ||
+                artworkPath.startsWith("https://") -> Uri.parse(artworkPath)
+            else -> File(artworkPath).takeIf { it.exists() && it.length() > 0L }
+        }
     }
     val scaleState = if (isPlayingPulse) {
         val transition = rememberInfiniteTransition(label = "art_pulse")
@@ -197,9 +205,9 @@ fun MusicArtworkImage(
             .border(1.dp, MusicPalette.BorderSubtle, RoundedCornerShape(cornerRadius)),
         contentAlignment = Alignment.Center
     ) {
-        if (file != null) {
+        if (imageModel != null) {
             AsyncImage(
-                model = file,
+                model = imageModel,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize()

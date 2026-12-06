@@ -143,6 +143,7 @@ data class VideoItem(
     val height: Int = 0,
     val folderName: String = "",
     val category: VideoCategory = VideoCategory.VIDEOS,
+    val isManualCategoryOverride: Boolean = false,
     val lastPositionMs: Long = 0L,
     val lastPlayedAt: Long = 0L,
     val sidecarSubtitles: List<String> = emptyList()

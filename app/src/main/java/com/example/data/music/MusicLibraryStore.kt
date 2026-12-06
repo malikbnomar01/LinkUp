@@ -1,12 +1,20 @@
 package com.example.data.music
 
+import android.content.ContentUris
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
+import android.util.Size
+import com.example.data.local.IndexedFileDao
+import com.example.data.local.StorageScannerEngine
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
+import com.example.util.StoragePermissionHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -38,6 +46,17 @@ class MusicLibraryStore(private val context: Context) {
         val lyricsText: String?
     )
 
+    private data class RawAudioCandidate(
+        val fileItem: FileItem,
+        val mediaTitle: String? = null,
+        val mediaArtist: String? = null,
+        val mediaAlbum: String? = null,
+        val mediaAlbumId: Long = 0L,
+        val mediaDurationMs: Long = 0L,
+        val mediaFolderName: String? = null,
+        val fromMediaStore: Boolean = false
+    )
+
     companion object {
         private const val KEY_PLAYLISTS = "playlists_json"
         private const val KEY_FAVORITES = "favorite_track_paths"
@@ -61,8 +80,8 @@ class MusicLibraryStore(private val context: Context) {
         private const val KEY_PLAY_SIMULTANEOUSLY = "music_play_simultaneously"
         private const val KEY_LAST_PLAYBACK_SNAPSHOT = "music_last_playback_snapshot"
 
-        private val AUDIO_EXTENSIONS = setOf(
-            "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "amr", "3gp", "mid"
+        val AUDIO_EXTENSIONS = setOf(
+            "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "amr", "3gp", "mid", "aiff", "alac", "mka"
         )
         private val MUSIC_VIDEO_EXTENSIONS = setOf(
             "mp4", "mkv", "mov", "webm", "m4v"
@@ -70,6 +89,52 @@ class MusicLibraryStore(private val context: Context) {
         private val VOICE_RECORDING_HINTS = listOf(
             "voice", "recording", "recorder", "call_rec", "callrec", "voicenote", "ptt-", "aud-"
         )
+
+        private val COMMON_AUDIO_SUBFOLDERS = listOf(
+            "Music",
+            "Download",
+            "Downloads",
+            "Bluetooth",
+            "Recordings",
+            "Audio",
+            "Podcasts",
+            "Audiobooks",
+            "WhatsApp/Media/WhatsApp Audio",
+            "WhatsApp/Media/WhatsApp Voice Notes",
+            "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Audio",
+            "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes",
+            "Telegram/Telegram Audio"
+        )
+
+        fun isHiddenOrTrashPath(path: String): Boolean {
+            val lower = path.lowercase()
+            return lower.contains("/.linkup_hidden/") ||
+                lower.endsWith("/.linkup_hidden") ||
+                lower.contains("/.linkup_trash/") ||
+                lower.endsWith("/.linkup_trash") ||
+                lower.contains("/.trashed-")
+        }
+
+        fun normalizePath(path: String): String {
+            if (path.startsWith("content://")) return path.trim()
+            return runCatching { File(path).canonicalPath }.getOrElse { path }.trim()
+        }
+    }
+
+    fun checkAudioPermissionState(): MusicPermissionState {
+        val granted = StoragePermissionHelper.hasAudioMediaPermission(context)
+        return if (granted) {
+            MusicPermissionState(hasPermission = true, statusMessage = null)
+        } else {
+            MusicPermissionState(
+                hasPermission = false,
+                statusMessage = "Allow audio media access to detect and play music files stored on your device."
+            )
+        }
+    }
+
+    fun getRequiredAudioPermissions(): Array<String> {
+        return StoragePermissionHelper.getRequiredAudioPermissions()
     }
 
     fun loadSettings(): MusicSettingsState {
@@ -322,7 +387,10 @@ class MusicLibraryStore(private val context: Context) {
             val obj = JSONObject(raw)
             val path = obj.optString("path", "").takeIf { it.isNotBlank() } ?: return null
             val favs = getFavoritePaths()
-            val artPath = obj.optString("artworkCachePath", "").takeIf { it.isNotBlank() && File(it).exists() }
+            val artRaw = obj.optString("artworkCachePath", "").takeIf { it.isNotBlank() }
+            val artPath = artRaw?.takeIf {
+                it.startsWith("content://") || it.startsWith("file://") || File(it).exists()
+            }
             val uriStr = obj.optString("contentUriString", "").takeIf { it.isNotBlank() }
             val track = MusicTrack(
                 path = path,
@@ -350,26 +418,358 @@ class MusicLibraryStore(private val context: Context) {
         }
     }
 
+    data class LoadedAudioLibrary(
+        val permissionState: MusicPermissionState,
+        val rawTracks: List<MusicTrack>,
+        val filteredTracks: List<MusicTrack>
+    )
+
+    suspend fun loadAllTracks(
+        indexedOverride: List<FileItem> = emptyList(),
+        settings: MusicSettingsState = loadSettings(),
+        indexedFileDao: IndexedFileDao? = null
+    ): LoadedAudioLibrary = withContext(Dispatchers.IO) {
+        val permState = checkAudioPermissionState()
+        val favs = getFavoritePaths()
+        val canBrowseFs = StoragePermissionHelper.hasFullFilesystemAccess(context)
+        val candidates = LinkedHashMap<String, RawAudioCandidate>()
+
+        // 1. Direct MediaStore audio query across internal & SD card volumes
+        if (permState.hasPermission) {
+            queryMediaStoreAudio().forEach { candidate ->
+                if (!isHiddenOrTrashPath(candidate.fileItem.path)) {
+                    candidates[candidate.fileItem.path.let(::normalizePath)] = candidate
+                }
+            }
+        }
+
+        // 2. Direct accessible folders fallback (internal storage, SD card, Music, Downloads, Bluetooth, messaging apps)
+        if (permState.hasPermission || canBrowseFs) {
+            scanAccessibleAudioFolders().forEach { candidate ->
+                val key = normalizePath(candidate.fileItem.path)
+                if (!candidates.containsKey(key) && !isHiddenOrTrashPath(candidate.fileItem.path)) {
+                    candidates[key] = candidate
+                }
+            }
+        }
+
+        // 3. In-memory indexed files from repository
+        indexedOverride
+            .filter { isAudioCandidateItem(it, settings.showMusicVideosInAudioLists) }
+            .forEach { item ->
+                val key = normalizePath(item.path)
+                val existing = candidates[key]
+                if (existing == null) {
+                    if (isAccessibleCandidate(item, permState.hasPermission, canBrowseFs)) {
+                        candidates[key] = RawAudioCandidate(fileItem = item)
+                    }
+                } else if (existing.fileItem.contentUriString.isNullOrBlank() && !item.contentUriString.isNullOrBlank()) {
+                    candidates[key] = existing.copy(
+                        fileItem = existing.fileItem.copy(contentUriString = item.contentUriString)
+                    )
+                }
+            }
+
+        // 4. Persisted Room index fallback
+        if (indexedFileDao != null) {
+            val categories = buildList {
+                add(FileCategory.AUDIO.name)
+                if (settings.showMusicVideosInAudioLists) add(FileCategory.VIDEOS.name)
+            }
+            categories.forEach { cat ->
+                runCatching { indexedFileDao.getByCategory(cat) }
+                    .getOrDefault(emptyList())
+                    .map { it.toFileItem() }
+                    .filter { isAudioCandidateItem(it, settings.showMusicVideosInAudioLists) }
+                    .forEach { item ->
+                        val key = normalizePath(item.path)
+                        if (!candidates.containsKey(key) &&
+                            isAccessibleCandidate(item, permState.hasPermission, canBrowseFs)
+                        ) {
+                            candidates[key] = RawAudioCandidate(fileItem = item)
+                        }
+                    }
+            }
+        }
+
+        val enrichedRaw = candidates.values.map { candidate ->
+            val path = candidate.fileItem.path
+            enrichTrack(
+                item = candidate.fileItem,
+                isFavorite = favs.contains(path) || favs.contains(normalizePath(path)),
+                candidate = candidate
+            )
+        }
+
+        val filtered = applyFilters(enrichedRaw, settings)
+        LoadedAudioLibrary(
+            permissionState = permState,
+            rawTracks = enrichedRaw,
+            filteredTracks = filtered
+        )
+    }
+
     suspend fun buildTracksFromFiles(
         files: List<FileItem>,
         settings: MusicSettingsState
     ): Pair<Int, List<MusicTrack>> = withContext(Dispatchers.IO) {
         val favs = getFavoritePaths()
         val audioFiles = files.filter { item ->
-            !item.isDirectory && (
-                item.category == FileCategory.AUDIO ||
-                    item.extension.lowercase() in AUDIO_EXTENSIONS ||
-                    (settings.showMusicVideosInAudioLists &&
-                        (item.category == FileCategory.VIDEOS || item.extension.lowercase() in MUSIC_VIDEO_EXTENSIONS))
-                )
-        }.distinctBy { it.path }
+            isAudioCandidateItem(item, settings.showMusicVideosInAudioLists)
+        }.distinctBy { normalizePath(it.path) }
 
         val enriched = audioFiles.map { item ->
-            enrichTrack(item, favs.contains(item.path))
+            enrichTrack(
+                item = item,
+                isFavorite = favs.contains(item.path) || favs.contains(normalizePath(item.path)),
+                candidate = null
+            )
         }
 
         val filtered = applyFilters(enriched, settings)
         enriched.size to filtered
+    }
+
+    private fun isAudioCandidateItem(item: FileItem, includeMusicVideos: Boolean): Boolean {
+        if (item.isDirectory || isHiddenOrTrashPath(item.path)) return false
+        val ext = item.extension.ifBlank { item.name.substringAfterLast('.', "") }.lowercase()
+        val mime = item.mimeType.lowercase()
+        return item.category == FileCategory.AUDIO ||
+            ext in AUDIO_EXTENSIONS ||
+            mime.startsWith("audio/") ||
+            (includeMusicVideos &&
+                (item.category == FileCategory.VIDEOS || ext in MUSIC_VIDEO_EXTENSIONS || mime.startsWith("video/")))
+    }
+
+    private fun isAccessibleCandidate(
+        item: FileItem,
+        hasAudioPermission: Boolean,
+        canBrowseFs: Boolean
+    ): Boolean {
+        if (isHiddenOrTrashPath(item.path)) return false
+        val file = File(item.path)
+        if (file.exists() && file.isFile) return true
+        // Under Scoped Storage without filesystem browse access, a MediaStore-backed contentUri may still be readable
+        if (!canBrowseFs && hasAudioPermission && !item.contentUriString.isNullOrBlank()) {
+            return runCatching {
+                context.contentResolver.openAssetFileDescriptor(Uri.parse(item.contentUriString), "r")?.use {
+                    true
+                } ?: false
+            }.getOrDefault(false)
+        }
+        return false
+    }
+
+    private fun queryMediaStoreAudio(): List<RawAudioCandidate> {
+        val list = mutableListOf<RawAudioCandidate>()
+        val hasRelativePath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val projection = buildList {
+            add(MediaStore.Audio.Media._ID)
+            add(MediaStore.Audio.Media.DISPLAY_NAME)
+            @Suppress("DEPRECATION")
+            add(MediaStore.Audio.Media.DATA)
+            add(MediaStore.Audio.Media.SIZE)
+            add(MediaStore.Audio.Media.DATE_MODIFIED)
+            add(MediaStore.Audio.Media.DATE_ADDED)
+            add(MediaStore.Audio.Media.MIME_TYPE)
+            add(MediaStore.Audio.Media.TITLE)
+            add(MediaStore.Audio.Media.ARTIST)
+            add(MediaStore.Audio.Media.ALBUM)
+            add(MediaStore.Audio.Media.ALBUM_ID)
+            add(MediaStore.Audio.Media.DURATION)
+            if (hasRelativePath) {
+                add(MediaStore.Audio.Media.RELATIVE_PATH)
+                add(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
+                add(MediaStore.Audio.Media.IS_PENDING)
+            }
+        }.toTypedArray()
+
+        try {
+            val collectionUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            } else {
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            }
+            context.contentResolver.query(
+                collectionUri,
+                projection,
+                null,
+                null,
+                "${MediaStore.Audio.Media.DATE_MODIFIED} DESC"
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
+                val nameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+                @Suppress("DEPRECATION")
+                val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
+                val modCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
+                val addedCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+                val titleCol = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
+                val artistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+                val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
+                val albumIdCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
+                val durCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+                val relCol = if (hasRelativePath) cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH) else -1
+                val bucketCol = if (hasRelativePath) cursor.getColumnIndex(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME) else -1
+                val pendingCol = if (hasRelativePath) cursor.getColumnIndex(MediaStore.Audio.Media.IS_PENDING) else -1
+
+                while (cursor.moveToNext()) {
+                    if (idCol < 0) continue
+                    if (pendingCol >= 0 && cursor.getInt(pendingCol) == 1) continue
+
+                    val id = cursor.getLong(idCol)
+                    val contentUri = ContentUris.withAppendedId(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        id
+                    ).toString()
+
+                    val rawPath = if (dataCol >= 0) cursor.getString(dataCol)?.takeIf { it.isNotBlank() } else null
+                    val relPath = if (relCol >= 0) cursor.getString(relCol)?.trim('/')?.takeIf { it.isNotBlank() } else null
+                    val rawTitle = if (titleCol >= 0) cursor.getString(titleCol)?.trim()?.takeIf { it.isNotBlank() } else null
+                    val displayName = (if (nameCol >= 0) cursor.getString(nameCol) else null)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: rawPath?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                        ?: rawTitle?.let { "$it.mp3" }
+                        ?: "Track_$id.mp3"
+
+                    val path = rawPath ?: if (relPath != null) {
+                        "/storage/emulated/0/$relPath/$displayName"
+                    } else {
+                        contentUri
+                    }
+
+                    if (isHiddenOrTrashPath(path)) continue
+
+                    // If we have direct filesystem read permission on that directory and file was removed, skip stale row
+                    if (rawPath != null) {
+                        val f = File(rawPath)
+                        if (f.parentFile?.canRead() == true && !f.exists()) continue
+                    }
+
+                    val ext = displayName.substringAfterLast('.', "").lowercase()
+                    val mime = (if (mimeCol >= 0) cursor.getString(mimeCol) else null)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: if (ext.isNotBlank()) "audio/$ext" else "audio/mpeg"
+
+                    if (!mime.startsWith("audio/", ignoreCase = true) && ext !in AUDIO_EXTENSIONS) continue
+
+                    val sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                    val rawMod = if (modCol >= 0) cursor.getLong(modCol) else 0L
+                    val rawAdded = if (addedCol >= 0) cursor.getLong(addedCol) else 0L
+                    val modifiedMs = when {
+                        rawMod > 0L -> rawMod * 1000L
+                        rawAdded > 0L -> rawAdded * 1000L
+                        else -> System.currentTimeMillis()
+                    }
+                    val durationMs = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
+                    val rawArtist = if (artistCol >= 0) cursor.getString(artistCol)?.trim() else null
+                    val cleanArtist = rawArtist?.takeIf {
+                        it.isNotBlank() && !it.equals("<unknown>", ignoreCase = true) && !it.equals("unknown", ignoreCase = true)
+                    }
+                    val rawAlbum = if (albumCol >= 0) cursor.getString(albumCol)?.trim() else null
+                    val cleanAlbum = rawAlbum?.takeIf {
+                        it.isNotBlank() && !it.equals("<unknown>", ignoreCase = true) && !it.equals("unknown", ignoreCase = true)
+                    }
+                    val albumId = if (albumIdCol >= 0) cursor.getLong(albumIdCol).coerceAtLeast(0L) else 0L
+                    val bucketName = if (bucketCol >= 0) cursor.getString(bucketCol)?.trim()?.takeIf { it.isNotBlank() } else null
+
+                    val parentDir = when {
+                        rawPath != null -> File(rawPath).parent ?: ""
+                        relPath != null -> "/storage/emulated/0/$relPath"
+                        else -> ""
+                    }
+                    val folderLabel = File(parentDir).name.takeIf { parentDir.isNotBlank() && it.isNotBlank() }
+                        ?: bucketName
+                        ?: "Music"
+
+                    val item = FileItem(
+                        id = path,
+                        name = displayName,
+                        path = path,
+                        sizeBytes = sizeBytes,
+                        modifiedTime = modifiedMs,
+                        isDirectory = false,
+                        extension = ext.ifBlank { "mp3" },
+                        category = FileCategory.AUDIO,
+                        mimeType = mime,
+                        contentUriString = contentUri,
+                        parentDirectory = parentDir,
+                        isHidden = displayName.startsWith(".")
+                    )
+                    list.add(
+                        RawAudioCandidate(
+                            fileItem = item,
+                            mediaTitle = rawTitle,
+                            mediaArtist = cleanArtist,
+                            mediaAlbum = cleanAlbum,
+                            mediaAlbumId = albumId,
+                            mediaDurationMs = durationMs,
+                            mediaFolderName = folderLabel,
+                            fromMediaStore = true
+                        )
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return list
+    }
+
+    private fun scanAccessibleAudioFolders(): List<RawAudioCandidate> {
+        val result = mutableListOf<RawAudioCandidate>()
+        val seen = HashSet<String>()
+        val scanner = StorageScannerEngine(context)
+        val roots = scanner.discoverStorageDevices()
+            .filter { it.isConnected && it.mountPath.isNotBlank() }
+            .map { File(it.mountPath) }
+            .ifEmpty { listOf(scanner.getPrimaryStorageRoot()) }
+
+        fun visitDir(dir: File, depth: Int) {
+            if (depth > 4 || !dir.exists() || !dir.isDirectory || !dir.canRead()) return
+            if (isHiddenOrTrashPath(dir.absolutePath)) return
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: return
+            for (child in children) {
+                if (child.name == ".linkup_hidden" || child.name == ".linkup_trash" || child.name == "Android" && depth == 0) {
+                    continue
+                }
+                if (child.isDirectory) {
+                    visitDir(child, depth + 1)
+                } else if (child.isFile) {
+                    val ext = child.extension.lowercase()
+                    if (ext in AUDIO_EXTENSIONS && child.length() > 0L) {
+                        val canonical = normalizePath(child.absolutePath)
+                        if (seen.add(canonical)) {
+                            val item = FileItem(
+                                id = child.absolutePath,
+                                name = child.name,
+                                path = child.absolutePath,
+                                sizeBytes = child.length(),
+                                modifiedTime = child.lastModified(),
+                                isDirectory = false,
+                                extension = ext,
+                                category = FileCategory.AUDIO,
+                                mimeType = StorageScannerEngine.detectMimeType(child.name, ext, null),
+                                parentDirectory = child.parent.orEmpty(),
+                                isHidden = child.name.startsWith(".")
+                            )
+                            result.add(RawAudioCandidate(fileItem = item))
+                        }
+                    }
+                }
+            }
+        }
+
+        for (root in roots) {
+            if (!root.exists()) continue
+            for (sub in COMMON_AUDIO_SUBFOLDERS) {
+                val target = File(root, sub)
+                if (target.exists() && target.isDirectory && target.canRead()) {
+                    visitDir(target, 0)
+                }
+            }
+        }
+        return result
     }
 
     fun applyFilters(
@@ -395,69 +795,131 @@ class MusicLibraryStore(private val context: Context) {
         }
     }
 
-    private fun enrichTrack(item: FileItem, isFavorite: Boolean): MusicTrack {
+    private fun enrichTrack(
+        item: FileItem,
+        isFavorite: Boolean,
+        candidate: RawAudioCandidate?
+    ): MusicTrack {
         val file = File(item.path)
         val folderFile = file.parentFile
         val folderPath = item.parentDirectory.ifBlank { folderFile?.absolutePath ?: "" }
-        val folderName = folderFile?.name?.takeIf { it.isNotBlank() } ?: "Root"
+        val folderName = candidate?.mediaFolderName?.takeIf { it.isNotBlank() }
+            ?: folderFile?.name?.takeIf { it.isNotBlank() && !item.path.startsWith("content://") }
+            ?: "Music"
 
         val cached = metadataCache[item.path]
         if (cached != null && cached.modifiedTime == item.modifiedTime && cached.sizeBytes == item.sizeBytes) {
+            val resolvedArt = cached.artworkPath?.takeIf {
+                it.startsWith("content://") || File(it).exists()
+            }
+            val resolvedTitle = cached.title.ifBlank {
+                candidate?.mediaTitle ?: file.nameWithoutExtension.ifBlank { item.name }
+            }
+            val resolvedArtist = if (cached.artist == "Unknown Artist" && !candidate?.mediaArtist.isNullOrBlank()) {
+                candidate!!.mediaArtist!!
+            } else {
+                cached.artist
+            }
+            val resolvedAlbum = if (cached.album == "Unknown Album" && !candidate?.mediaAlbum.isNullOrBlank()) {
+                candidate!!.mediaAlbum!!
+            } else {
+                cached.album
+            }
+            val resolvedDuration = if (cached.durationMs > 0L) cached.durationMs else candidate?.mediaDurationMs ?: 0L
             return MusicTrack(
                 path = item.path,
                 fileName = item.name,
-                title = cached.title,
-                artist = cached.artist,
-                album = cached.album,
+                title = resolvedTitle,
+                artist = resolvedArtist,
+                album = resolvedAlbum,
                 folderPath = folderPath,
                 folderName = folderName,
-                durationMs = cached.durationMs,
+                durationMs = resolvedDuration,
                 sizeBytes = item.sizeBytes,
                 dateModifiedMs = item.modifiedTime,
                 mimeType = cached.mimeType,
                 bitrateBps = cached.bitrateBps,
-                artworkCachePath = cached.artworkPath?.takeIf { File(it).exists() },
+                artworkCachePath = resolvedArt,
                 lyricsText = cached.lyricsText,
                 isFavorite = isFavorite,
                 contentUriString = item.contentUriString
             )
         }
 
-        var title = file.nameWithoutExtension.ifBlank { item.name }
-        var artist = "Unknown Artist"
-        var album = "Unknown Album"
-        var durationMs = 0L
+        var title = candidate?.mediaTitle?.takeIf { it.isNotBlank() }
+            ?: file.nameWithoutExtension.ifBlank { item.name }
+        var artist = candidate?.mediaArtist?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
+        var album = candidate?.mediaAlbum?.takeIf { it.isNotBlank() } ?: "Unknown Album"
+        var durationMs = candidate?.mediaDurationMs?.takeIf { it > 0L } ?: 0L
         var bitrateBps = 0L
         var mimeType = item.mimeType.takeIf { it.isNotBlank() && it != "application/octet-stream" }
             ?: "audio/${item.extension.lowercase().ifBlank { "mpeg" }}"
         var artworkPath: String? = null
-        var lyricsText: String? = loadSidecarLyrics(file)
+        val lyricsText: String? = loadSidecarLyrics(file)
 
-        if (file.exists() && file.canRead() && file.length() > 0L) {
+        val hash = sha1Hex(item.path)
+        val existingArtFile = File(artCacheDir, "$hash.jpg")
+        val noArtMarker = File(artCacheDir, "$hash.noart")
+        val fileFingerprint = "${item.modifiedTime}:${item.sizeBytes}"
+        val alreadyCheckedNoArt = noArtMarker.exists() && runCatching {
+            noArtMarker.readText() == fileFingerprint
+        }.getOrDefault(false)
+
+        if (existingArtFile.exists() && existingArtFile.length() > 0L) {
+            artworkPath = existingArtFile.absolutePath
+        }
+
+        // 1. Prefer MediaStore album art / thumbnailer first so we avoid invoking native getEmbeddedPicture unnecessarily
+        if (artworkPath == null && !alreadyCheckedNoArt) {
+            artworkPath = tryCacheMediaStoreArtwork(
+                contentUriString = item.contentUriString,
+                albumId = candidate?.mediaAlbumId ?: 0L,
+                outArt = existingArtFile
+            )
+        }
+
+        val canReadFileDirectly = file.exists() && file.canRead() && file.length() > 0L
+        val hasContentUri = !item.contentUriString.isNullOrBlank()
+        val hasMediaStoreMetadata = candidate?.fromMediaStore == true &&
+            !candidate.mediaTitle.isNullOrBlank() &&
+            durationMs > 0L
+        val shouldProbeEmbeddedArt = artworkPath == null &&
+            !alreadyCheckedNoArt &&
+            canReadFileDirectly &&
+            hasEmbeddedArtworkHeader(file, item.extension)
+
+        if ((canReadFileDirectly || hasContentUri) && (!hasMediaStoreMetadata || shouldProbeEmbeddedArt)) {
             val retriever = MediaMetadataRetriever()
             try {
-                retriever.setDataSource(file.absolutePath)
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                    ?.trim()?.takeIf { it.isNotBlank() }?.let { title = it }
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                    ?.trim()?.takeIf { it.isNotBlank() }?.let { artist = it }
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                    ?.trim()?.takeIf { it.isNotBlank() }?.let { album = it }
-                durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                    ?.toLongOrNull() ?: 0L
-                bitrateBps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
-                    ?.toLongOrNull() ?: 0L
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
-                    ?.takeIf { it.isNotBlank() }?.let { mimeType = it }
+                val configured = configureRetrieverDataSource(
+                    retriever = retriever,
+                    file = if (canReadFileDirectly) file else null,
+                    contentUriString = item.contentUriString
+                )
+                if (configured) {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                        ?.trim()?.takeIf { it.isNotBlank() }?.let { title = it }
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                        ?.trim()?.takeIf { it.isNotBlank() }?.let { artist = it }
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                        ?.trim()?.takeIf { it.isNotBlank() }?.let { album = it }
+                    val retDur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull() ?: 0L
+                    if (retDur > 0L) durationMs = retDur
+                    bitrateBps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
+                        ?.toLongOrNull() ?: 0L
+                    val retMime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
+                        ?.takeIf { it.isNotBlank() }
+                    if (retMime != null) mimeType = retMime
 
-                val artBytes = retriever.embeddedPicture
-                if (artBytes != null && artBytes.isNotEmpty()) {
-                    val hash = sha1Hex(item.path)
-                    val outArt = File(artCacheDir, "$hash.jpg")
-                    if (!outArt.exists()) {
-                        FileOutputStream(outArt).use { it.write(artBytes) }
+                    if (shouldProbeEmbeddedArt && (retDur > 0L || retMime != null)) {
+                        val artBytes = runCatching { retriever.embeddedPicture }.getOrNull()
+                        if (artBytes != null && artBytes.isNotEmpty()) {
+                            FileOutputStream(existingArtFile).use { it.write(artBytes) }
+                            artworkPath = existingArtFile.absolutePath
+                            runCatching { if (noArtMarker.exists()) noArtMarker.delete() }
+                        }
                     }
-                    artworkPath = outArt.absolutePath
                 }
             } catch (_: Exception) {
             } finally {
@@ -466,6 +928,10 @@ class MusicLibraryStore(private val context: Context) {
                 } catch (_: Exception) {
                 }
             }
+        }
+
+        if (artworkPath == null && !alreadyCheckedNoArt) {
+            runCatching { noArtMarker.writeText(fileFingerprint) }
         }
 
         val entry = EnrichedMeta(
@@ -500,6 +966,186 @@ class MusicLibraryStore(private val context: Context) {
             isFavorite = isFavorite,
             contentUriString = item.contentUriString
         )
+    }
+
+    private fun configureRetrieverDataSource(
+        retriever: MediaMetadataRetriever,
+        file: File?,
+        contentUriString: String?
+    ): Boolean {
+        if (file != null) {
+            val ok = runCatching { retriever.setDataSource(file.absolutePath) }.isSuccess
+            if (ok) return true
+        }
+        if (!contentUriString.isNullOrBlank()) {
+            return runCatching {
+                retriever.setDataSource(context, Uri.parse(contentUriString))
+            }.isSuccess
+        }
+        return false
+    }
+
+    private fun hasEmbeddedArtworkHeader(file: File, rawExtension: String): Boolean {
+        val ext = rawExtension.ifBlank { file.extension }.lowercase()
+        if (ext !in setOf("mp3", "flac", "m4a", "m4b", "alac", "mp4", "ogg", "opus")) {
+            return false
+        }
+        return runCatching {
+            file.inputStream().use { input ->
+                when (ext) {
+                    "mp3" -> {
+                        val header = ByteArray(10)
+                        if (input.read(header) < 10) return@use false
+                        if (header[0] != 'I'.code.toByte() ||
+                            header[1] != 'D'.code.toByte() ||
+                            header[2] != '3'.code.toByte()
+                        ) {
+                            return@use false
+                        }
+                        val tagSize = ((header[6].toInt() and 0x7F) shl 21) or
+                            ((header[7].toInt() and 0x7F) shl 14) or
+                            ((header[8].toInt() and 0x7F) shl 7) or
+                            (header[9].toInt() and 0x7F)
+                        val bytesToScan = tagSize.coerceIn(0, 524_288)
+                        if (bytesToScan == 0) return@use false
+                        val buf = ByteArray(bytesToScan)
+                        var totalRead = 0
+                        while (totalRead < bytesToScan) {
+                            val n = input.read(buf, totalRead, bytesToScan - totalRead)
+                            if (n <= 0) break
+                            totalRead += n
+                        }
+                        containsAsciiMarker(buf, totalRead, "APIC") ||
+                            containsAsciiMarker(buf, totalRead, "PIC")
+                    }
+
+                    "flac" -> {
+                        val magic = ByteArray(4)
+                        if (input.read(magic) < 4) return@use false
+                        if (magic[0] != 'f'.code.toByte() ||
+                            magic[1] != 'L'.code.toByte() ||
+                            magic[2] != 'a'.code.toByte() ||
+                            magic[3] != 'C'.code.toByte()
+                        ) {
+                            return@use false
+                        }
+                        val blockHeader = ByteArray(4)
+                        repeat(64) {
+                            if (input.read(blockHeader) < 4) return@use false
+                            val flags = blockHeader[0].toInt() and 0xFF
+                            val isLast = (flags and 0x80) != 0
+                            val blockType = flags and 0x7F
+                            if (blockType == 6) return@use true
+                            val blockLen = ((blockHeader[1].toInt() and 0xFF) shl 16) or
+                                ((blockHeader[2].toInt() and 0xFF) shl 8) or
+                                (blockHeader[3].toInt() and 0xFF)
+                            if (isLast || blockLen < 0) return@use false
+                            var remaining = blockLen.toLong()
+                            while (remaining > 0L) {
+                                val skipped = input.skip(remaining)
+                                if (skipped <= 0L) return@use false
+                                remaining -= skipped
+                            }
+                        }
+                        false
+                    }
+
+                    "m4a", "m4b", "alac", "mp4" -> {
+                        val head = ByteArray(262_144)
+                        val headLen = readUpTo(input, head)
+                        if (containsAsciiMarker(head, headLen, "covr")) return@use true
+                        val fileLen = file.length()
+                        if (fileLen > headLen) {
+                            val tailSize = minOf(262_144L, fileLen - headLen).toInt()
+                            val skipBytes = fileLen - headLen - tailSize
+                            if (skipBytes > 0L) {
+                                var rem = skipBytes
+                                while (rem > 0L) {
+                                    val s = input.skip(rem)
+                                    if (s <= 0L) break
+                                    rem -= s
+                                }
+                            }
+                            val tail = ByteArray(tailSize)
+                            val tailLen = readUpTo(input, tail)
+                            if (containsAsciiMarker(tail, tailLen, "covr")) return@use true
+                        }
+                        false
+                    }
+
+                    "ogg", "opus" -> {
+                        val buf = ByteArray(262_144)
+                        val len = readUpTo(input, buf)
+                        containsAsciiMarker(buf, len, "METADATA_BLOCK_PICTURE")
+                    }
+
+                    else -> false
+                }
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun readUpTo(input: java.io.InputStream, dest: ByteArray): Int {
+        var total = 0
+        while (total < dest.size) {
+            val n = input.read(dest, total, dest.size - total)
+            if (n <= 0) break
+            total += n
+        }
+        return total
+    }
+
+    private fun containsAsciiMarker(bytes: ByteArray, length: Int, marker: String): Boolean {
+        val mLen = marker.length
+        if (length < mLen) return false
+        val limit = length - mLen
+        for (i in 0..limit) {
+            var matched = true
+            for (j in 0 until mLen) {
+                if (bytes[i + j] != marker[j].code.toByte()) {
+                    matched = false
+                    break
+                }
+            }
+            if (matched) return true
+        }
+        return false
+    }
+
+    private fun tryCacheMediaStoreArtwork(
+        contentUriString: String?,
+        albumId: Long,
+        outArt: File
+    ): String? {
+        if (outArt.exists() && outArt.length() > 0L) return outArt.absolutePath
+        if (albumId > 0L) {
+            val albumArtUri = ContentUris.withAppendedId(
+                Uri.parse("content://media/external/audio/albumart"),
+                albumId
+            )
+            val copied = runCatching {
+                context.contentResolver.openInputStream(albumArtUri)?.use { input ->
+                    val bytes = input.readBytes()
+                    if (bytes.isNotEmpty()) {
+                        FileOutputStream(outArt).use { it.write(bytes) }
+                        outArt.absolutePath
+                    } else null
+                }
+            }.getOrNull()
+            if (!copied.isNullOrBlank()) return copied
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !contentUriString.isNullOrBlank()) {
+            val loaded = runCatching {
+                val bmp = context.contentResolver.loadThumbnail(Uri.parse(contentUriString), Size(320, 320), null)
+                FileOutputStream(outArt).use { out ->
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                }
+                bmp.recycle()
+                outArt.absolutePath
+            }.getOrNull()
+            if (!loaded.isNullOrBlank()) return loaded
+        }
+        return null
     }
 
     private fun loadSidecarLyrics(audioFile: File): String? {

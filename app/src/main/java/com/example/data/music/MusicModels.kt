@@ -135,6 +135,11 @@ data class BluetoothAudioStatus(
     val activeOutputLabel: String = "Phone Speaker"
 )
 
+data class MusicPermissionState(
+    val hasPermission: Boolean = true,
+    val statusMessage: String? = null
+)
+
 data class MusicUiState(
     val rawTracksCount: Int = 0,
     val allTracks: List<MusicTrack> = emptyList(),
@@ -159,9 +164,14 @@ data class MusicUiState(
     val musicCacheSizeBytes: Long = 0L,
     val bluetoothStatus: BluetoothAudioStatus = BluetoothAudioStatus(),
     val isFullPlayerOpen: Boolean = false,
+    val isMiniPlayerVisible: Boolean = false,
     val isLoadingLibrary: Boolean = false,
-    val updateStatusMessage: String? = null
+    val updateStatusMessage: String? = null,
+    val permissionState: MusicPermissionState = MusicPermissionState()
 ) {
     val progressFraction: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+    val shouldShowTopMiniPlayer: Boolean
+        get() = currentTrack != null && (isMiniPlayerVisible || isPlaying)
 }

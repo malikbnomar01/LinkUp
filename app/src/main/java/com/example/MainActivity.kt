@@ -122,7 +122,6 @@ import com.example.ui.screens.auth.AuthContainerPage
 import com.example.ui.screens.intro.IntroWalkthroughScreen
 import com.example.ui.screens.music.FullScreenMusicPlayer
 import com.example.ui.screens.music.MusicMainScreen
-import com.example.ui.screens.music.MusicMiniPlayer
 import com.example.util.BiometricAuthHelper
 import com.example.util.ShareActionResult
 import com.example.util.ShareHelper
@@ -610,6 +609,43 @@ fun MainAppContent(
         viewModel.videoController.refreshLibrary(showLoading = true)
     }
 
+    val musicPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshPermissionStatus()
+        viewModel.musicController.refreshLibrary(showLoading = true)
+    }
+
+    var hasAutoPromptedMusicPermission by remember { mutableStateOf(false) }
+    var hasAutoPromptedVideoPermission by remember { mutableStateOf(false) }
+
+    LaunchedEffect(activeToolId) {
+        when (activeToolId) {
+            "music_player", "quick_music" -> {
+                viewModel.musicController.refreshLibrary(
+                    showLoading = viewModel.musicController.state.value.allTracks.isEmpty()
+                )
+                if (!com.example.util.StoragePermissionHelper.hasAudioMediaPermission(context) &&
+                    !hasAutoPromptedMusicPermission
+                ) {
+                    hasAutoPromptedMusicPermission = true
+                    musicPermissionLauncher.launch(viewModel.musicController.store.getRequiredAudioPermissions())
+                }
+            }
+            "video_player", "quick_videos", "videos" -> {
+                viewModel.videoController.refreshLibrary(
+                    showLoading = viewModel.videoController.libraryState.value.allVideos.isEmpty()
+                )
+                if (!com.example.util.StoragePermissionHelper.hasVideoMediaPermission(context) &&
+                    !hasAutoPromptedVideoPermission
+                ) {
+                    hasAutoPromptedVideoPermission = true
+                    videoPermissionLauncher.launch(viewModel.videoController.store.getRequiredPermissions())
+                }
+            }
+        }
+    }
+
     LaunchedEffect(videoUiState.statusMessage) {
         val msg = videoUiState.statusMessage ?: return@LaunchedEffect
         viewModel.showSnackbar(msg)
@@ -1036,7 +1072,11 @@ fun MainAppContent(
                         unreadNotifications = viewModel.unreadNotificationCount,
                         onNotificationsClick = { viewModel.openNotificationCenter() },
                         isSearchActive = isSearchExpanded && searchContext.isSearchAvailable,
-                        showSearchButton = searchContext.isSearchAvailable
+                        showSearchButton = searchContext.isSearchAvailable,
+                        musicState = musicState,
+                        onMusicOpenFullPlayer = { viewModel.musicController.openFullPlayer() },
+                        onMusicTogglePlayPause = { viewModel.musicController.togglePlayPause() },
+                        onMusicDismissMiniPlayer = { viewModel.musicController.stopAndDismissMiniPlayer() }
                     )
                     AnimatedVisibility(visible = isSearchExpanded && searchContext.isSearchAvailable) {
                         UnifiedSearchBarStrip(
@@ -1056,8 +1096,6 @@ fun MainAppContent(
         bottomBar = {
             if (!isFullScreenDocReaderOpen && !isVideoPlayerShowing) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    val isVideoRouteActive = activeToolId in listOf("video_player", "quick_videos", "videos") ||
-                        videoPlaybackState.isPlayerOpen
                     if (videoPlaybackState.isBackgroundAudioActive &&
                         videoPlaybackState.currentVideo != null &&
                         !videoPlaybackState.isPlayerOpen &&
@@ -1072,17 +1110,6 @@ fun MainAppContent(
                             },
                             onTogglePlayPause = { viewModel.videoController.togglePlayPause() },
                             onStop = { viewModel.videoController.stopBackgroundPlayback() }
-                        )
-                    }
-                    if (musicState.currentTrack != null &&
-                        !musicState.isFullPlayerOpen &&
-                        !isVideoRouteActive
-                    ) {
-                        MusicMiniPlayer(
-                            state = musicState,
-                            onOpenFullPlayer = { viewModel.musicController.openFullPlayer() },
-                            onTogglePlayPause = { viewModel.musicController.togglePlayPause() },
-                            onSkipNext = { viewModel.musicController.skipNext() }
                         )
                     }
                     if (!hideBottomNavForShortcut) {
@@ -1192,6 +1219,9 @@ fun MainAppContent(
                                 onAssignCategory = { vid, target ->
                                     viewModel.videoController.setVideoCategory(vid, target)
                                 },
+                                onResetCategory = { vid ->
+                                    viewModel.videoController.resetVideoCategory(vid)
+                                },
                                 onPlayShort = { vid, list ->
                                     viewModel.videoController.playShort(vid, list)
                                 },
@@ -1232,7 +1262,14 @@ fun MainAppContent(
                                 onToggleFavorite = { vid -> viewModel.toggleFavoriteVideo(vid) },
                                 onDeleteVideo = { vid -> viewModel.moveVideoToTrash(vid) },
                                 externalSearchQuery = searchQuery,
-                                onClearExternalSearch = { viewModel.clearSearchQuery() }
+                                onClearExternalSearch = { viewModel.clearSearchQuery() },
+                                onOpenAppSettings = {
+                                    try {
+                                        context.startActivity(com.example.util.StoragePermissionHelper.createAppDetailsSettingsIntent(context))
+                                    } catch (_: Exception) {
+                                        viewModel.showSnackbar("Unable to open system app settings")
+                                    }
+                                }
                             )
                     }
                     "music_player", "quick_music" -> {
@@ -1262,7 +1299,20 @@ fun MainAppContent(
                             onShowMessage = { msg -> viewModel.showSnackbar(msg) },
                             externalSearchQuery = searchQuery,
                             onClearExternalSearch = { viewModel.clearSearchQuery() },
-                            onSectionChanged = { musicActiveSection = it }
+                            onSectionChanged = { musicActiveSection = it },
+                            onRequestPermissions = {
+                                musicPermissionLauncher.launch(viewModel.musicController.store.getRequiredAudioPermissions())
+                            },
+                            onOpenAppSettings = {
+                                try {
+                                    context.startActivity(com.example.util.StoragePermissionHelper.createAppDetailsSettingsIntent(context))
+                                } catch (_: Exception) {
+                                    viewModel.showSnackbar("Unable to open system app settings")
+                                }
+                            },
+                            onRefreshLibrary = {
+                                viewModel.musicController.refreshLibrary(showLoading = true)
+                            }
                         )
                     }
                     "gallery", "quick_photos" -> {

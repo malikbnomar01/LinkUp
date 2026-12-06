@@ -17,7 +17,10 @@ data class VideoMetadataEntity(
     val lastPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val lastPlayedAt: Long = 0L,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val isManualCategoryOverride: Boolean = false,
+    val fileModifiedTime: Long = 0L,
+    val fileSizeBytes: Long = 0L
 )
 
 @Dao
@@ -38,10 +41,11 @@ interface VideoMetadataDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(entities: List<VideoMetadataEntity>)
 
-    @Query("UPDATE video_metadata SET category = :category, updatedAt = :updatedAt WHERE normalizedPath = :normalizedPath")
+    @Query("UPDATE video_metadata SET category = :category, isManualCategoryOverride = :isManualOverride, updatedAt = :updatedAt WHERE normalizedPath = :normalizedPath")
     suspend fun updateCategory(
         normalizedPath: String,
         category: String,
+        isManualOverride: Boolean = true,
         updatedAt: Long = System.currentTimeMillis()
     ): Int
 
