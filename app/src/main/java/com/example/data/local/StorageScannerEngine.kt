@@ -11,14 +11,24 @@ import android.os.storage.StorageVolume
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import com.example.data.cloud.CloudAccount
+import com.example.data.cloud.CloudConnectionStatus
+import com.example.data.model.CloudInsightProvider
+import com.example.data.model.CloudStorageInsight
+import com.example.data.model.EmptyFolderItem
+import com.example.data.model.ExternalStorageAccount
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
+import com.example.data.model.InternalStorageInsight
+import com.example.data.model.SdCardStorageInsight
 import com.example.data.model.StorageDashboardStats
 import com.example.data.model.StorageDevice
 import com.example.data.model.StorageScanState
 import com.example.data.model.StorageSource
 import com.example.util.StoragePermissionHelper
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 data class ScannedStorageResult(
@@ -726,6 +736,286 @@ class StorageScannerEngine(private val context: Context) {
         )
     }
 
+    fun buildInternalStorageInsight(
+        items: List<FileItem>,
+        devices: List<StorageDevice>
+    ): InternalStorageInsight {
+        val localDevice = devices.firstOrNull { it.source == StorageSource.LOCAL && it.totalBytes > 0L }
+            ?: return InternalStorageInsight(isAvailable = false)
+        val sdMountPrefix = devices.firstOrNull { it.source == StorageSource.SD_CARD }?.mountPath?.trimEnd('/').orEmpty()
+        val usbMountPrefix = devices.firstOrNull { it.source == StorageSource.USB }?.mountPath?.trimEnd('/').orEmpty()
+
+        val catSizes = EnumMapHelper.createLongMap()
+        val catCounts = EnumMapHelper.createIntMap()
+        var count = 0
+
+        for (item in items) {
+            if (item.isDirectory) continue
+            val isOnOtherPhysical = (sdMountPrefix.isNotEmpty() && item.path.startsWith(sdMountPrefix)) ||
+                (usbMountPrefix.isNotEmpty() && item.path.startsWith(usbMountPrefix)) ||
+                item.source == StorageSource.SD_CARD ||
+                item.source == StorageSource.USB ||
+                item.source == StorageSource.GOOGLE_DRIVE
+            if (isOnOtherPhysical) continue
+            count++
+            catSizes[item.category] = (catSizes[item.category] ?: 0L) + item.sizeBytes
+            catCounts[item.category] = (catCounts[item.category] ?: 0) + 1
+        }
+
+        return InternalStorageInsight(
+            isAvailable = true,
+            volumeLabel = localDevice.volumeLabel.ifBlank { "Internal Storage" },
+            mountPath = localDevice.mountPath,
+            totalBytes = localDevice.totalBytes,
+            usedBytes = localDevice.usedBytes,
+            availableBytes = localDevice.freeBytes,
+            indexedFilesCount = count,
+            categoryBreakdown = catSizes,
+            categoryCounts = catCounts
+        )
+    }
+
+    fun buildSdCardInsight(
+        items: List<FileItem>,
+        devices: List<StorageDevice>,
+        testOverrideUnmountedVolumeLabel: String? = null
+    ): SdCardStorageInsight {
+        val sdDevice = devices.firstOrNull { it.source == StorageSource.SD_CARD && it.totalBytes > 0L }
+        if (sdDevice != null) {
+            val mountPrefix = sdDevice.mountPath.trimEnd('/')
+            val catSizes = EnumMapHelper.createLongMap()
+            val catCounts = EnumMapHelper.createIntMap()
+            for (item in items) {
+                if (item.isDirectory) continue
+                val belongsToSd = item.source == StorageSource.SD_CARD ||
+                    (mountPrefix.isNotEmpty() && item.path.startsWith(mountPrefix))
+                if (!belongsToSd) continue
+                catSizes[item.category] = (catSizes[item.category] ?: 0L) + item.sizeBytes
+                catCounts[item.category] = (catCounts[item.category] ?: 0) + 1
+            }
+            val readable = mountPrefix.isEmpty() || File(mountPrefix).let { !it.exists() || it.canRead() }
+            return SdCardStorageInsight(
+                isDetected = true,
+                isMounted = true,
+                isReadable = readable,
+                volumeLabel = sdDevice.volumeLabel.ifBlank { "SD Card" },
+                mountPath = sdDevice.mountPath,
+                totalBytes = sdDevice.totalBytes,
+                usedBytes = sdDevice.usedBytes,
+                availableBytes = sdDevice.freeBytes,
+                statusMessage = if (readable) "Mounted and accessible" else "Mounted (limited permission)",
+                categoryBreakdown = catSizes,
+                categoryCounts = catCounts
+            )
+        }
+
+        if (!testOverrideUnmountedVolumeLabel.isNullOrBlank()) {
+            return SdCardStorageInsight(
+                isDetected = true,
+                isMounted = false,
+                isReadable = false,
+                volumeLabel = testOverrideUnmountedVolumeLabel,
+                statusMessage = "SD card detected but not mounted"
+            )
+        }
+
+        try {
+            val storageManager = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+            val volumes = storageManager?.storageVolumes ?: emptyList()
+            for (vol in volumes) {
+                if (vol.isPrimary) continue
+                val desc = runCatching { vol.getDescription(context) }.getOrNull().orEmpty()
+                val isUsb = desc.contains("usb", ignoreCase = true) || desc.contains("otg", ignoreCase = true)
+                if (!isUsb && (vol.isRemovable || desc.contains("sd", ignoreCase = true))) {
+                    val state = vol.state
+                    val isMounted = state == Environment.MEDIA_MOUNTED || state == Environment.MEDIA_MOUNTED_READ_ONLY
+                    val label = desc.ifBlank { "SD Card" }
+                    return if (isMounted) {
+                        val rootFile = resolveVolumeDirectory(vol)
+                        val stat = rootFile?.takeIf { it.exists() }?.let { runCatching { StatFs(it.path) }.getOrNull() }
+                        val total = stat?.let { it.blockCountLong * it.blockSizeLong } ?: 0L
+                        val free = stat?.let { it.availableBlocksLong * it.blockSizeLong } ?: 0L
+                        SdCardStorageInsight(
+                            isDetected = true,
+                            isMounted = true,
+                            isReadable = rootFile?.canRead() == true,
+                            volumeLabel = label,
+                            mountPath = rootFile?.absolutePath.orEmpty(),
+                            totalBytes = total,
+                            usedBytes = (total - free).coerceAtLeast(0L),
+                            availableBytes = free,
+                            statusMessage = if (total > 0L) "Permission needed to index SD card" else "Mounted ($label)"
+                        )
+                    } else {
+                        SdCardStorageInsight(
+                            isDetected = true,
+                            isMounted = false,
+                            isReadable = false,
+                            volumeLabel = label,
+                            statusMessage = when (state) {
+                                Environment.MEDIA_REMOVED, Environment.MEDIA_BAD_REMOVAL -> "SD card removed"
+                                Environment.MEDIA_EJECTING -> "SD card ejecting"
+                                Environment.MEDIA_UNMOUNTABLE -> "SD card cannot be mounted"
+                                else -> "SD card unmounted ($state)"
+                            }
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Fall through gracefully on restricted ROMs
+        }
+
+        return SdCardStorageInsight(
+            isDetected = false,
+            isMounted = false,
+            isReadable = false,
+            volumeLabel = "SD Card",
+            statusMessage = "No SD card detected on this device"
+        )
+    }
+
+    fun buildCloudStorageInsights(
+        cloudAccounts: List<CloudAccount>,
+        externalAccounts: List<ExternalStorageAccount>
+    ): List<CloudStorageInsight> {
+        val result = ArrayList<CloudStorageInsight>()
+        val seenIds = HashSet<String>()
+
+        for (account in cloudAccounts) {
+            val provider = when (account.provider) {
+                com.example.data.cloud.CloudProvider.GOOGLE_DRIVE -> CloudInsightProvider.GOOGLE_DRIVE
+            }
+            seenIds.add(account.id)
+            val hasQuota = account.quotaTotalBytes > 0L || account.quotaUsedBytes > 0L
+            val available = if (account.quotaTotalBytes > 0L) {
+                (account.quotaTotalBytes - account.quotaUsedBytes).coerceAtLeast(0L)
+            } else 0L
+            val syncLabel = if (account.lastSyncedAtMs > 0L) {
+                SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(account.lastSyncedAtMs))
+            } else {
+                account.statusDetail ?: "Connected"
+            }
+            result.add(
+                CloudStorageInsight(
+                    id = account.id,
+                    provider = provider,
+                    accountName = account.displayName.ifBlank { account.storageName },
+                    accountEmail = account.emailOrUsername,
+                    totalQuotaBytes = account.quotaTotalBytes,
+                    usedBytes = account.quotaUsedBytes,
+                    availableBytes = available,
+                    hasQuotaMetadata = hasQuota,
+                    isConnected = account.status == CloudConnectionStatus.CONNECTED ||
+                        account.status == CloudConnectionStatus.REFRESHING,
+                    statusLabel = account.status.label,
+                    lastSyncLabel = syncLabel
+                )
+            )
+        }
+
+        for (ext in externalAccounts) {
+            if (!seenIds.add(ext.id)) continue
+            val provider = CloudInsightProvider.fromRawProvider(ext.provider) ?: continue
+            val hasQuota = ext.totalBytes > 0L || ext.usedBytes > 0L
+            val available = if (ext.totalBytes > 0L) (ext.totalBytes - ext.usedBytes).coerceAtLeast(0L) else 0L
+            result.add(
+                CloudStorageInsight(
+                    id = ext.id,
+                    provider = provider,
+                    accountName = ext.name.ifBlank { provider.displayName },
+                    accountEmail = ext.accountEmailOrHost,
+                    totalQuotaBytes = ext.totalBytes,
+                    usedBytes = ext.usedBytes,
+                    availableBytes = available,
+                    hasQuotaMetadata = hasQuota,
+                    isConnected = ext.isConnected,
+                    statusLabel = if (ext.isConnected) "Connected" else "Offline",
+                    lastSyncLabel = ext.lastSyncTime
+                )
+            )
+        }
+
+        return result
+    }
+
+    /**
+     * Scans accessible directories and returns ONLY genuinely empty folders.
+     * Any directory containing hidden files (dot-files), nested files, or subdirectories is NOT empty.
+     */
+    fun scanEmptyFolders(
+        customRoots: List<Pair<File, StorageSource>>? = null,
+        excludedPathsNormalized: Set<String> = emptySet()
+    ): List<EmptyFolderItem> {
+        val permStatus = StoragePermissionHelper.getPermissionStatus(context)
+        if (customRoots == null && !permStatus.canBrowseFilesystem && !permStatus.hasAnyAccess) {
+            return emptyList()
+        }
+
+        val devices = if (customRoots == null) discoverStorageDevices() else emptyList()
+        val roots: List<Pair<File, StorageSource>> = customRoots ?: run {
+            val discovered = devices
+                .filter { it.mountPath.isNotBlank() }
+                .map { File(it.mountPath) to it.source }
+            discovered.ifEmpty { listOf(getPrimaryStorageRoot() to StorageSource.LOCAL) }
+        }
+        val protectedRootKeys = roots.mapTo(HashSet()) { normalizePathKey(safeCanonicalPath(it.first)) }
+        val visited = HashSet<String>()
+        val queue = ArrayDeque<Pair<File, StorageSource>>()
+        val emptyFolders = ArrayList<EmptyFolderItem>()
+
+        for ((root, source) in roots) {
+            if (root.exists() && root.isDirectory && root.canRead()) {
+                queue.add(root to source)
+            }
+        }
+
+        while (queue.isNotEmpty()) {
+            val (dir, source) = queue.removeFirst()
+            val canonical = safeCanonicalPath(dir)
+            if (!visited.add(canonical)) continue
+            val normKey = normalizePathKey(canonical)
+            if (isPathExcluded(normKey, excludedPathsNormalized)) continue
+
+            val dirName = dir.name
+            if (dirName == ".linkup_trash" || dirName == ".linkup_hidden" ||
+                dirName == "Android" && dir.parentFile?.let { normalizePathKey(safeCanonicalPath(it)) } in protectedRootKeys
+            ) {
+                continue
+            }
+
+            val children = try {
+                dir.listFiles()
+            } catch (_: SecurityException) {
+                null
+            } catch (_: Exception) {
+                null
+            } ?: continue
+
+            if (children.isEmpty()) {
+                if (normKey !in protectedRootKeys) {
+                    emptyFolders.add(
+                        EmptyFolderItem(
+                            name = dir.name.ifBlank { dir.absolutePath },
+                            path = dir.absolutePath,
+                            modifiedTime = dir.lastModified(),
+                            parentDirectory = dir.parent ?: "",
+                            source = source
+                        )
+                    )
+                }
+            } else {
+                for (child in children) {
+                    if (child.isDirectory && child.canRead()) {
+                        queue.add(child to source)
+                    }
+                }
+            }
+        }
+
+        return emptyFolders.sortedBy { it.name.lowercase(Locale.ROOT) }
+    }
+
     companion object {
         fun safeCanonicalPath(file: File): String {
             return try {
@@ -838,10 +1128,13 @@ class StorageScannerEngine(private val context: Context) {
         }
 
         fun isInDownloadsFolder(path: String): Boolean {
-            val lower = path.lowercase(Locale.ROOT)
+            val lower = path.lowercase(Locale.ROOT).replace('\\', '/')
             return lower.contains("/download/") ||
                 lower.contains("/downloads/") ||
-                lower.contains("/linkup/downloaded/")
+                lower.contains("/downloaded/") ||
+                lower.contains("/linkup/downloaded/") ||
+                lower.endsWith("/download") ||
+                lower.endsWith("/downloads")
         }
 
         private val IMAGE_EXTENSIONS = setOf(

@@ -368,6 +368,7 @@ fun MainAppContent(
     val dashboardStats by viewModel.dashboardStats.collectAsState()
     val showHiddenFiles by viewModel.showHiddenFiles.collectAsState()
     val permissionStatus by viewModel.permissionStatus.collectAsState()
+    val storageInsights by viewModel.storageInsights.collectAsState()
     val linkupStorageStatus by viewModel.linkupStorageStatus.collectAsState()
     val appSettings by viewModel.appSettings.collectAsState()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsState()
@@ -472,6 +473,9 @@ fun MainAppContent(
         viewModel.resetSearchState()
         if (activeToolId == null) {
             isLauncherShortcutSession = false
+            if (selectedTab == 0) {
+                viewModel.refreshExploreStorageInsights()
+            }
         }
         if (activeToolId != "music_player" && activeToolId != "quick_music") {
             musicActiveSection = MusicSection.ALL_SONGS
@@ -1173,7 +1177,12 @@ fun MainAppContent(
                 }
                 "remote_sharing", "secure_sharing" -> UnifiedSearchContext("Search files to share", showTypeFilters = true)
                 "batch_file_studio" -> UnifiedSearchContext("Search files for batch operations", showTypeFilters = true)
-                "large_files", "clean_duplicates", "storage_cleaner" -> UnifiedSearchContext("Search files in cleaner", showTypeFilters = true)
+                "storage_cleaner" -> UnifiedSearchContext("Search files in cleaner", showTypeFilters = true)
+                "large_files", "discovery_large_files" -> UnifiedSearchContext("Search large files", showTypeFilters = true)
+                "clean_duplicates", "discovery_duplicates" -> UnifiedSearchContext("Search duplicate files", showTypeFilters = true)
+                "discovery_empty_folders" -> UnifiedSearchContext("Search empty folders", showTypeFilters = false)
+                "discovery_old_downloads" -> UnifiedSearchContext("Search old downloads", showTypeFilters = true)
+                "discovery_recently_modified" -> UnifiedSearchContext("Search recently modified files", showTypeFilters = true)
                 "secure_transfer" -> UnifiedSearchContext("Search files for encrypted transfer", showTypeFilters = true)
                 "music_player", "quick_music" -> if (musicActiveSection != MusicSection.SETTINGS) {
                     UnifiedSearchContext("Search music, artists & playlists", showTypeFilters = false)
@@ -1634,31 +1643,146 @@ fun MainAppContent(
                             }
                         )
                     }
-                    "large_files" -> {
-                        CleanerUtilityPage(
-                            allFiles = allIndexedOrLoadedFiles,
+                    "large_files", "discovery_large_files" -> {
+                        LargeFilesDiscoveryPage(
+                            onLoadLargeFiles = { minBytes -> viewModel.loadLargeFilesOp(minBytes) },
+                            hasStoragePermission = permissionStatus.hasAnyAccess,
+                            onRequestStoragePermission = requestStorageAccess,
+                            onOpenFile = openFileItem,
+                            onShareFiles = { files ->
+                                when (val res = ShareHelper.shareFiles(context, files)) {
+                                    is ShareActionResult.Launched -> viewModel.showSnackbar(res.message)
+                                    is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                                }
+                            },
+                            onMoveFiles = { files, destDir ->
+                                when (val res = viewModel.batchCopyOrMoveOp(files, destDir.absolutePath, move = true)) {
+                                    is ToolResult.Success -> {
+                                        viewModel.showSnackbar("Moved ${files.size} file(s) to ${destDir.name}")
+                                        true
+                                    }
+                                    is ToolResult.Error -> {
+                                        viewModel.showSnackbar(res.message)
+                                        false
+                                    }
+                                }
+                            },
                             onDeleteFiles = { filesToDelete ->
                                 viewModel.moveFilesToTrash(filesToDelete)
                             },
+                            quickFolders = viewModel.getLabeledQuickDestinationFolders(),
+                            listSubdirectories = { path -> viewModel.listSubdirectories(path) },
+                            onCreateFolder = { parent, name -> viewModel.createFolderAndReturnSuccess(parent, name) },
                             onBack = { activeToolId = null },
-                            initialMode = CleanerMode.LARGE_FILES,
-                            onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
-                            onOpenFile = openFileItem,
                             externalSearchQuery = searchQuery,
                             externalTypeFilter = searchTypeFilter,
                             onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
-                    "clean_duplicates" -> {
-                        CleanerUtilityPage(
-                            allFiles = allIndexedOrLoadedFiles,
+                    "clean_duplicates", "discovery_duplicates" -> {
+                        DuplicateFilesDiscoveryPage(
+                            onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
+                            hasStoragePermission = permissionStatus.hasAnyAccess,
+                            onRequestStoragePermission = requestStorageAccess,
+                            onOpenFile = openFileItem,
+                            onShareFiles = { files ->
+                                when (val res = ShareHelper.shareFiles(context, files)) {
+                                    is ShareActionResult.Launched -> viewModel.showSnackbar(res.message)
+                                    is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                                }
+                            },
                             onDeleteFiles = { filesToDelete ->
                                 viewModel.moveFilesToTrash(filesToDelete)
                             },
                             onBack = { activeToolId = null },
-                            initialMode = CleanerMode.DUPLICATE_ENTRIES,
-                            onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
+                        )
+                    }
+                    "discovery_empty_folders" -> {
+                        EmptyFoldersDiscoveryPage(
+                            onLoadEmptyFolders = { viewModel.loadEmptyFoldersOp() },
+                            onDeleteFolders = { folders -> viewModel.deleteEmptyFoldersOp(folders) },
+                            onOpenFolder = { folder ->
+                                viewModel.loadDirectory(folder.path)
+                                activeToolId = null
+                                viewModel.selectTab(1)
+                            },
+                            hasStoragePermission = permissionStatus.hasAnyAccess,
+                            onRequestStoragePermission = requestStorageAccess,
+                            onBack = { activeToolId = null },
+                            externalSearchQuery = searchQuery,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
+                        )
+                    }
+                    "discovery_old_downloads" -> {
+                        OldDownloadsDiscoveryPage(
+                            onLoadOldDownloads = { viewModel.loadOldDownloadsOp() },
+                            hasStoragePermission = permissionStatus.hasAnyAccess,
+                            onRequestStoragePermission = requestStorageAccess,
                             onOpenFile = openFileItem,
+                            onShareFiles = { files ->
+                                when (val res = ShareHelper.shareFiles(context, files)) {
+                                    is ShareActionResult.Launched -> viewModel.showSnackbar(res.message)
+                                    is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                                }
+                            },
+                            onMoveFiles = { files, destDir ->
+                                when (val res = viewModel.batchCopyOrMoveOp(files, destDir.absolutePath, move = true)) {
+                                    is ToolResult.Success -> {
+                                        viewModel.showSnackbar("Moved ${files.size} file(s) to ${destDir.name}")
+                                        true
+                                    }
+                                    is ToolResult.Error -> {
+                                        viewModel.showSnackbar(res.message)
+                                        false
+                                    }
+                                }
+                            },
+                            onDeleteFiles = { filesToDelete ->
+                                viewModel.moveFilesToTrash(filesToDelete)
+                            },
+                            quickFolders = viewModel.getLabeledQuickDestinationFolders(),
+                            listSubdirectories = { path -> viewModel.listSubdirectories(path) },
+                            onCreateFolder = { parent, name -> viewModel.createFolderAndReturnSuccess(parent, name) },
+                            onBack = { activeToolId = null },
+                            externalSearchQuery = searchQuery,
+                            externalTypeFilter = searchTypeFilter,
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
+                        )
+                    }
+                    "discovery_recently_modified" -> {
+                        RecentlyModifiedDiscoveryPage(
+                            onLoadRecentlyModified = { viewModel.loadRecentlyModifiedOp() },
+                            hasStoragePermission = permissionStatus.hasAnyAccess,
+                            onRequestStoragePermission = requestStorageAccess,
+                            onOpenFile = openFileItem,
+                            onShareFiles = { files ->
+                                when (val res = ShareHelper.shareFiles(context, files)) {
+                                    is ShareActionResult.Launched -> viewModel.showSnackbar(res.message)
+                                    is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                                }
+                            },
+                            onMoveFiles = { files, destDir ->
+                                when (val res = viewModel.batchCopyOrMoveOp(files, destDir.absolutePath, move = true)) {
+                                    is ToolResult.Success -> {
+                                        viewModel.showSnackbar("Moved ${files.size} file(s) to ${destDir.name}")
+                                        true
+                                    }
+                                    is ToolResult.Error -> {
+                                        viewModel.showSnackbar(res.message)
+                                        false
+                                    }
+                                }
+                            },
+                            onDeleteFiles = { filesToDelete ->
+                                viewModel.moveFilesToTrash(filesToDelete)
+                            },
+                            quickFolders = viewModel.getLabeledQuickDestinationFolders(),
+                            listSubdirectories = { path -> viewModel.listSubdirectories(path) },
+                            onCreateFolder = { parent, name -> viewModel.createFolderAndReturnSuccess(parent, name) },
+                            onBack = { activeToolId = null },
                             externalSearchQuery = searchQuery,
                             externalTypeFilter = searchTypeFilter,
                             onClearExternalSearch = { viewModel.clearSearchQuery() }
@@ -2467,24 +2591,18 @@ fun MainAppContent(
                             recentFiles = recentFiles,
                             notes = allNotes,
                             isPlayingAudio = isPlayingAudio,
-                            onFreeUpSpace = { activeToolId = "storage_cleaner" },
-                            onFindDuplicates = { activeToolId = "clean_duplicates" },
-                            onOrganizeDownloads = {
-                                viewModel.selectTab(1)
-                                viewModel.setFilterCategory(FileCategory.DOWNLOADS)
-                                viewModel.showSnackbar("Displaying categorized downloads")
-                            },
+                            onFreeUpSpace = { activeToolId = "discovery_large_files" },
+                            onFindDuplicates = { activeToolId = "discovery_duplicates" },
+                            onOrganizeDownloads = { activeToolId = "discovery_old_downloads" },
                             onProtectFiles = { activeToolId = "private_vault" },
                             onCategoryClick = { cat ->
                                 viewModel.selectTab(1)
                                 viewModel.setFilterCategory(cat)
                             },
                             onToggleAudio = { viewModel.toggleAudioPlayback() },
-                            onOpenNote = { note ->
-                                activeToolId = "text_editor"
-                            },
+                            onOpenNote = { _ -> activeToolId = "block_note" },
                             onNewNote = {
-                                viewModel.addNote("Quick Note ${System.currentTimeMillis() % 1000}", "Created from Explore tab")
+                                viewModel.addNote("Quick Task ${System.currentTimeMillis() % 1000}", "Created from Explore tab", category = "TASKS")
                             },
                             onToggleNoteDone = { note -> viewModel.toggleNoteDone(note) },
                             onFileClick = { file -> openFileItem(file) },
@@ -2495,6 +2613,16 @@ fun MainAppContent(
                             musicUiState = musicState,
                             onMusicPrevious = { viewModel.musicController.skipPrevious() },
                             onMusicNext = { viewModel.musicController.skipNext() },
+                            storageInsights = storageInsights,
+                            onRefreshStorageInsights = { viewModel.refreshExploreStorageInsights() },
+                            onAddTask = { title, details ->
+                                viewModel.addNote(title, details, category = "TASKS")
+                            },
+                            onOpenLargeFiles = { activeToolId = "discovery_large_files" },
+                            onOpenDuplicateFiles = { activeToolId = "discovery_duplicates" },
+                            onOpenEmptyFolders = { activeToolId = "discovery_empty_folders" },
+                            onOpenOldDownloads = { activeToolId = "discovery_old_downloads" },
+                            onOpenRecentlyModified = { activeToolId = "discovery_recently_modified" },
                             externalSearchQuery = searchQuery,
                             externalTypeFilter = searchTypeFilter,
                             onClearExternalSearch = { viewModel.clearSearchQuery() }

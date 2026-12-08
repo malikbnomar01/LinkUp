@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import com.example.data.model.EmptyFolderItem
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
 import com.example.data.model.StorageDashboardStats
@@ -739,6 +740,139 @@ class FileManagerRepository(
             }
         }
         duplicates
+    }
+
+    suspend fun findDuplicateGroups(
+        indexedPool: List<FileItem>? = null
+    ): List<com.example.data.processing.DuplicateGroupResult> = withContext(Dispatchers.IO) {
+        val hiddenPaths = hiddenPathsProvider()
+        val pool = (indexedPool?.takeIf { it.isNotEmpty() } ?: getPersistedIndex().ifEmpty { getAllFilesRecursive() })
+            .filter {
+                !it.isDirectory &&
+                    it.sizeBytes > 0L &&
+                    !isPathHiddenNormalized(StorageScannerEngine.normalizePathKey(it.path), hiddenPaths)
+            }
+        utilityEngine.findExactDuplicates(pool)
+    }
+
+    suspend fun findLargeFiles(
+        minSizeBytes: Long = 1024L * 1024L,
+        indexedPool: List<FileItem>? = null
+    ): List<FileItem> = withContext(Dispatchers.IO) {
+        val hiddenPaths = hiddenPathsProvider()
+        val pool = indexedPool?.takeIf { it.isNotEmpty() } ?: getPersistedIndex().ifEmpty { getAllFilesRecursive() }
+        pool.filter {
+            !it.isDirectory &&
+                it.sizeBytes >= minSizeBytes &&
+                !isPathHiddenNormalized(StorageScannerEngine.normalizePathKey(it.path), hiddenPaths) &&
+                (File(it.path).exists() || !it.contentUriString.isNullOrBlank())
+        }.sortedByDescending { it.sizeBytes }
+    }
+
+    suspend fun findOldDownloads(
+        indexedPool: List<FileItem>? = null
+    ): List<FileItem> = withContext(Dispatchers.IO) {
+        val hiddenPaths = hiddenPathsProvider()
+        val merged = LinkedHashMap<String, FileItem>()
+        val basePool = indexedPool?.takeIf { it.isNotEmpty() } ?: getPersistedIndex().ifEmpty { getAllFilesRecursive() }
+
+        for (item in basePool) {
+            if (!item.isDirectory &&
+                (item.category == FileCategory.DOWNLOADS || StorageScannerEngine.isInDownloadsFolder(item.path)) &&
+                !isPathHiddenNormalized(StorageScannerEngine.normalizePathKey(item.path), hiddenPaths)
+            ) {
+                val key = StorageScannerEngine.normalizePathKey(item.path)
+                merged.putIfAbsent(key, item)
+            }
+        }
+
+        val candidateDownloadDirs = buildList {
+            add(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS))
+            add(File(realStorageRoot, Environment.DIRECTORY_DOWNLOADS))
+            add(File(realStorageRoot, "Downloads"))
+            add(LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.DOWNLOADED))
+            scannerEngine.discoverStorageDevices()
+                .filter { it.source == StorageSource.SD_CARD && it.mountPath.isNotBlank() }
+                .forEach { dev ->
+                    add(File(dev.mountPath, Environment.DIRECTORY_DOWNLOADS))
+                    add(File(dev.mountPath, "Downloads"))
+                }
+        }.filter { it.exists() && it.isDirectory && it.canRead() }
+            .distinctBy { StorageScannerEngine.safeCanonicalPath(it) }
+
+        for (dlDir in candidateDownloadDirs) {
+            val scanned = scannerEngine.scanAllStorage(
+                customRoots = listOf(dlDir to StorageSource.LOCAL),
+                includeMediaStore = false,
+                favoritesLookup = { path -> isFavorite(path) },
+                excludedPathsNormalized = hiddenPaths
+            ).items
+            for (item in scanned) {
+                if (!item.isDirectory &&
+                    !isPathHiddenNormalized(StorageScannerEngine.normalizePathKey(item.path), hiddenPaths)
+                ) {
+                    val key = StorageScannerEngine.normalizePathKey(
+                        File(item.path).takeIf { it.exists() }?.let { StorageScannerEngine.safeCanonicalPath(it) } ?: item.path
+                    )
+                    merged.putIfAbsent(key, item)
+                }
+            }
+        }
+
+        merged.values.sortedBy { it.modifiedTime }
+    }
+
+    suspend fun findRecentlyModifiedFiles(
+        limit: Int = 250,
+        indexedPool: List<FileItem>? = null
+    ): List<FileItem> = withContext(Dispatchers.IO) {
+        val hiddenPaths = hiddenPathsProvider()
+        val pool = indexedPool?.takeIf { it.isNotEmpty() } ?: getPersistedIndex().ifEmpty { getAllFilesRecursive() }
+        pool.asSequence()
+            .filter {
+                !it.isDirectory &&
+                    !isPathHiddenNormalized(StorageScannerEngine.normalizePathKey(it.path), hiddenPaths) &&
+                    (File(it.path).exists() || !it.contentUriString.isNullOrBlank())
+            }
+            .sortedByDescending { it.modifiedTime }
+            .take(limit)
+            .toList()
+    }
+
+    suspend fun findEmptyFolders(
+        customRoots: List<Pair<File, StorageSource>>? = null
+    ): List<EmptyFolderItem> = withContext(Dispatchers.IO) {
+        scannerEngine.scanEmptyFolders(
+            customRoots = customRoots,
+            excludedPathsNormalized = hiddenPathsProvider()
+        )
+    }
+
+    suspend fun deleteVerifiedEmptyFolders(paths: List<String>): Int = withContext(Dispatchers.IO) {
+        var deletedCount = 0
+        val deletedPaths = mutableListOf<String>()
+        for (path in paths.distinct()) {
+            val dir = File(path)
+            val children = try {
+                if (dir.exists() && dir.isDirectory && dir.canRead()) dir.listFiles() else null
+            } catch (_: Exception) {
+                null
+            }
+            // Strict safety check: NEVER delete unless truly empty (no hidden/nested files)
+            if (children != null && children.isEmpty()) {
+                val ok = runCatching { dir.delete() }.getOrDefault(false)
+                if (ok) {
+                    deletedCount++
+                    deletedPaths.add(path)
+                }
+            }
+        }
+        if (deletedPaths.isNotEmpty()) {
+            deletedPaths.chunked(450).forEach { chunk ->
+                indexedFileDao?.deleteByPaths(chunk)
+            }
+        }
+        deletedCount
     }
 
     fun getLargeFiles(minSizeBytes: Long = 100 * 1024): List<FileItem> {

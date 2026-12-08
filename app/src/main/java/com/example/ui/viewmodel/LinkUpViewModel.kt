@@ -475,6 +475,30 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         cloudController.toExternalStorageSummaries() + manual
     }.stateIn(viewModelScope, SharingStarted.Eagerly, cloudController.toExternalStorageSummaries())
 
+    private val _isInsightsRefreshing = MutableStateFlow(false)
+    private val _insightsLastUpdatedMs = MutableStateFlow(0L)
+
+    val storageInsights: StateFlow<com.example.data.model.StorageInsightsSummary> = combine(
+        _storageDevices,
+        indexedFiles,
+        cloudAccounts,
+        _manualExternalAccounts,
+        _permissionStatus
+    ) { devices, items, clouds, manualExt, perm ->
+        val internal = repository.scannerEngine.buildInternalStorageInsight(items, devices)
+        val sdCard = repository.scannerEngine.buildSdCardInsight(items, devices)
+        val cloudList = repository.scannerEngine.buildCloudStorageInsights(clouds, manualExt)
+        com.example.data.model.StorageInsightsSummary(
+            internalStorage = internal,
+            sdCard = sdCard,
+            cloudAccounts = cloudList,
+            hasStoragePermission = perm.hasAnyAccess,
+            isRefreshing = _isInsightsRefreshing.value,
+            lastUpdatedMs = _insightsLastUpdatedMs.value
+        )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, com.example.data.model.StorageInsightsSummary())
+
     // Persistent Trash items backed by Room database and .linkup_trash staging
     val trashItems: StateFlow<List<TrashItem>> = trashRepository.observeTrashItems()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -711,6 +735,30 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectTab(tabIndex: Int) {
         _selectedTab.value = tabIndex
+        if (tabIndex == 0) {
+            refreshExploreStorageInsights()
+        }
+    }
+
+    fun refreshExploreStorageInsights() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _isInsightsRefreshing.value = true
+            try {
+                refreshPermissionStatusSync()
+                refreshStorageDevicesSync()
+                val now = System.currentTimeMillis()
+                cloudAccounts.value.forEach { acc ->
+                    if (acc.status == com.example.data.cloud.CloudConnectionStatus.CONNECTED &&
+                        (now - acc.lastSyncedAtMs) > 60_000L
+                    ) {
+                        runCatching { cloudController.repository.refreshAccountConnection(acc.id) }
+                    }
+                }
+                _insightsLastUpdatedMs.value = System.currentTimeMillis()
+            } finally {
+                _isInsightsRefreshing.value = false
+            }
+        }
     }
 
     fun setThemeMode(mode: AppThemeMode) {
@@ -2106,8 +2154,36 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     suspend fun findDuplicateGroupsOp(): List<com.example.data.processing.DuplicateGroupResult> {
-        val all = indexedFiles.value.ifEmpty { repository.getAllFilesRecursive() }
-        return utilityEngine.findExactDuplicates(all)
+        return repository.findDuplicateGroups(indexedFiles.value)
+    }
+
+    suspend fun loadLargeFilesOp(minSizeBytes: Long = 1024L * 1024L): List<FileItem> {
+        return repository.findLargeFiles(minSizeBytes, indexedFiles.value)
+    }
+
+    suspend fun loadEmptyFoldersOp(): List<com.example.data.model.EmptyFolderItem> {
+        return repository.findEmptyFolders()
+    }
+
+    suspend fun deleteEmptyFoldersOp(folders: List<com.example.data.model.EmptyFolderItem>): Int {
+        val count = repository.deleteVerifiedEmptyFolders(folders.map { it.path })
+        if (count > 0) {
+            loadDirectory(_currentPath.value)
+            refreshStorageDevices()
+            refreshExploreStorageInsights()
+            showSnackbar("Deleted $count empty folder(s)")
+        } else {
+            showSnackbar("No empty folders were deleted (folders may no longer be empty or are protected)")
+        }
+        return count
+    }
+
+    suspend fun loadOldDownloadsOp(): List<FileItem> {
+        return repository.findOldDownloads(indexedFiles.value)
+    }
+
+    suspend fun loadRecentlyModifiedOp(): List<FileItem> {
+        return repository.findRecentlyModifiedFiles(indexedPool = indexedFiles.value)
     }
 
     suspend fun runLocalAiAssistantOp(
