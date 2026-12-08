@@ -73,7 +73,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -89,6 +91,9 @@ import com.example.R
 import com.example.data.model.StorageDevice
 import com.example.data.music.MusicPlaylist
 import com.example.data.music.MusicTrack
+import com.example.ui.components.glassmorphicSurface
+import com.example.ui.theme.DarkPrimaryBackground
+import com.example.util.LocalAppPreferences
 import java.io.File
 import java.util.Locale
 
@@ -127,8 +132,53 @@ object MusicPalette {
     val TextSecondary: Color
         @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurfaceVariant
 
+    val isDark: Boolean
+        @Composable
+        @ReadOnlyComposable
+        get() = MaterialTheme.colorScheme.background == DarkPrimaryBackground ||
+            MaterialTheme.colorScheme.background.luminance() < 0.5f
+
     val TextMuted: Color
         @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+}
+
+@Composable
+fun Modifier.musicCardSurface(
+    shape: Shape = RoundedCornerShape(14.dp),
+    isSelected: Boolean = false
+): Modifier {
+    val isDark = MusicPalette.isDark
+    val prefs = LocalAppPreferences.current
+    return glassmorphicSurface(
+        isDark = isDark,
+        shape = shape,
+        isSelected = isSelected,
+        accentColor = MusicPalette.RedAccent,
+        frostedEnabled = prefs.frostedGlassEnabled
+    )
+}
+
+@Composable
+@ReadOnlyComposable
+fun musicSecondaryContainerColor(): Color {
+    val isDark = MusicPalette.isDark
+    val frosted = LocalAppPreferences.current.frostedGlassEnabled
+    return if (isDark) {
+        Color(0xFF0E2A4C).copy(alpha = if (frosted) 0.65f else 0.95f)
+    } else {
+        Color.White.copy(alpha = if (frosted) 0.45f else 0.92f)
+    }
+}
+
+@Composable
+@ReadOnlyComposable
+fun musicSecondaryBorderColor(): Color {
+    val isDark = MusicPalette.isDark
+    return if (isDark) {
+        Color(0xFF1E3A8A).copy(alpha = 0.5f)
+    } else {
+        Color.White.copy(alpha = 0.85f)
+    }
 }
 
 fun formatMusicDuration(ms: Long): String {
@@ -249,9 +299,7 @@ fun MusicEmptyState(
         Box(
             modifier = Modifier
                 .size(60.dp)
-                .clip(CircleShape)
-                .background(MusicPalette.SurfaceDark)
-                .border(1.dp, MusicPalette.BorderSubtle, CircleShape),
+                .musicCardSurface(shape = CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -307,26 +355,15 @@ fun MusicTrackRow(
     onFavoriteClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val containerBg = when {
-        !showCardContainer -> Color.Transparent
-        isCurrentTrack -> MusicPalette.SurfaceElevated
-        else -> MusicPalette.SurfaceDark
-    }
-    val borderColor = when {
-        !showCardContainer -> Color.Transparent
-        isCurrentTrack -> MusicPalette.RedAccent.copy(alpha = 0.75f)
-        else -> MusicPalette.BorderSubtle
-    }
-
     Row(
         modifier = modifier
             .fillMaxWidth()
             .then(
                 if (showCardContainer) {
-                    Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(containerBg)
-                        .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+                    Modifier.musicCardSurface(
+                        shape = RoundedCornerShape(14.dp),
+                        isSelected = isCurrentTrack
+                    )
                 } else {
                     Modifier
                 }
@@ -348,13 +385,13 @@ fun MusicTrackRow(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color.Black.copy(alpha = 0.62f)),
+                        .background(Color.Black.copy(alpha = 0.56f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Default.GraphicEq else Icons.Default.PlayArrow,
                         contentDescription = if (isPlaying) "Playing" else "Selected",
-                        tint = MusicPalette.RedAccent,
+                        tint = Color.White,
                         modifier = Modifier.size(22.dp)
                     )
                 }

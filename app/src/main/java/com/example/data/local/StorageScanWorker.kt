@@ -61,7 +61,7 @@ class StorageScanWorker(
                 val request = OneTimeWorkRequestBuilder<StorageScanWorker>().build()
                 WorkManager.getInstance(context).enqueueUniqueWork(
                     UNIQUE_IMMEDIATE_SCAN,
-                    ExistingWorkPolicy.REPLACE,
+                    ExistingWorkPolicy.KEEP,
                     request
                 )
             } catch (_: Exception) {

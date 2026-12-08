@@ -46,14 +46,23 @@ class MusicPlaybackService : Service() {
         }
 
         val initialNotification = buildNotification(controller.state.value)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                initialNotification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, initialNotification)
+        val startedForeground = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    initialNotification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, initialNotification)
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+        if (!startedForeground) {
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
 
         serviceScope.launch {
@@ -75,8 +84,10 @@ class MusicPlaybackService : Service() {
                 ServiceCompat.stopForeground(this@MusicPlaybackService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
             } else {
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                nm?.notify(NOTIFICATION_ID, buildNotification(updatedState))
+                runCatching {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    nm?.notify(NOTIFICATION_ID, buildNotification(updatedState))
+                }
             }
         }
 

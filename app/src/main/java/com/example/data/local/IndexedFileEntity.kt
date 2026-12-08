@@ -13,7 +13,12 @@ import com.example.data.model.StorageSource
         Index(value = ["categoryName"]),
         Index(value = ["parentDirectory"]),
         Index(value = ["isDirectory"]),
-        Index(value = ["isHidden"])
+        Index(value = ["isHidden"]),
+        Index(value = ["extension"]),
+        Index(value = ["isDirectory", "modifiedTime"]),
+        Index(value = ["categoryName", "isDirectory", "modifiedTime"]),
+        Index(value = ["parentDirectory", "isDirectory", "name"]),
+        Index(value = ["isDirectory", "isHidden"])
     ]
 )
 data class IndexedFileEntity(

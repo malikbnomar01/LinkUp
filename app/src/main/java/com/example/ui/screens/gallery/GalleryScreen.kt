@@ -107,7 +107,8 @@ fun GalleryScreen(
     listSubdirectories: suspend (String) -> List<File> = { emptyList() },
     onCreateFolder: suspend (String, String) -> File? = { _, _ -> null },
     externalSearchQuery: String = "",
-    onClearExternalSearch: () -> Unit = {}
+    onClearExternalSearch: () -> Unit = {},
+    onOpenWithImage: (GalleryImage) -> Unit = {}
 ) {
     var bottomSection by remember { mutableStateOf(GalleryBottomSection.PHOTOS) }
     var topTab by remember { mutableStateOf(GalleryTopTab.PHOTOS) }
@@ -123,14 +124,16 @@ fun GalleryScreen(
 
     // Auto-open specific image if launched directly for an image item
     var consumedInitialPath by remember(initialImagePath) { mutableStateOf(false) }
-    if (!consumedInitialPath && !initialImagePath.isNullOrBlank() && state.allImages.isNotEmpty()) {
-        val targetIdx = state.allImages.indexOfFirst {
-            it.path == initialImagePath || it.selectionKey == GalleryImage.normalizeGalleryKey(initialImagePath)
-        }
-        consumedInitialPath = true
-        if (targetIdx >= 0) {
-            viewerImageKeys = state.allImages.map { it.selectionKey }
-            viewerInitialIndex = targetIdx
+    androidx.compose.runtime.LaunchedEffect(initialImagePath, state.allImages) {
+        if (!consumedInitialPath && !initialImagePath.isNullOrBlank() && state.allImages.isNotEmpty()) {
+            val targetIdx = state.allImages.indexOfFirst {
+                it.path == initialImagePath || it.selectionKey == GalleryImage.normalizeGalleryKey(initialImagePath)
+            }
+            consumedInitialPath = true
+            if (targetIdx >= 0) {
+                viewerImageKeys = state.allImages.map { it.selectionKey }
+                viewerInitialIndex = targetIdx
+            }
         }
     }
 
@@ -783,7 +786,8 @@ fun GalleryScreen(
                     onCopy = onCopyImage,
                     getQuickFolders = getQuickFolders,
                     listSubdirectories = listSubdirectories,
-                    onCreateFolder = onCreateFolder
+                    onCreateFolder = onCreateFolder,
+                    onOpenWith = onOpenWithImage
                 )
             } else if (viewerImageKeys != null) {
                 viewerImageKeys = null

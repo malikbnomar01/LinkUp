@@ -125,7 +125,8 @@ fun FavoritesScreen(
     onCreateFolder: suspend (String, String) -> File? = { _, _ -> null },
     externalSearchQuery: String = "",
     externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
-    onClearExternalSearch: () -> Unit = {}
+    onClearExternalSearch: () -> Unit = {},
+    onOpenWithItem: (FavoriteItem) -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val appPrefs = LocalAppPreferences.current
@@ -482,7 +483,8 @@ fun FavoritesScreen(
                                 onCopy = { destinationTarget = item to FileDestinationMode.COPY },
                                 onDelete = { itemToDelete = item },
                                 onRemoveFavorite = { onRemoveFavorite(item) },
-                                onDetails = { itemForDetails = item }
+                                onDetails = { itemForDetails = item },
+                                onOpenWith = { onOpenWithItem(item) }
                             )
                         }
                     }
@@ -747,7 +749,8 @@ private fun FavoriteItemRow(
     onCopy: () -> Unit,
     onDelete: () -> Unit,
     onRemoveFavorite: () -> Unit,
-    onDetails: () -> Unit
+    onDetails: () -> Unit,
+    onOpenWith: () -> Unit = {}
 ) {
     val (icon, iconColor) = getFileIcon(item.toFileItem())
     var menuExpanded by remember { mutableStateOf(false) }
@@ -897,6 +900,25 @@ private fun FavoriteItemRow(
                         },
                         modifier = Modifier.testTag("favorite_menu_open_${item.name}")
                     )
+                    if (!item.isDirectory && item.isAvailable &&
+                        com.example.util.ImageIntentHelper.isImageFileItem(item.toFileItem())
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_open_with), fontWeight = FontWeight.Medium) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.OpenInNew,
+                                    contentDescription = null,
+                                    tint = primaryAccent
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenWith()
+                            },
+                            modifier = Modifier.testTag("favorite_menu_open_with_${item.name}")
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.favorites_share), fontWeight = FontWeight.Medium) },
                         leadingIcon = {

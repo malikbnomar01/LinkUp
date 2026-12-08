@@ -149,6 +149,9 @@ class MainActivity : FragmentActivity() {
     private val pendingCloudOAuthRedirectUri = mutableStateOf<Uri?>(null)
     private val launcherShortcutCounter = mutableStateOf(0)
     private val pendingLauncherShortcutRoute = mutableStateOf<String?>(null)
+    private val incomingImageCounter = mutableStateOf(0)
+    private val pendingIncomingImageUri = mutableStateOf<Uri?>(null)
+    private val pendingIncomingImageMime = mutableStateOf<String?>(null)
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -160,21 +163,35 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             val appSettings by viewModel.appSettings.collectAsState()
+            val perfProfile = remember {
+                com.example.util.DevicePerformanceManager.getProfile(applicationContext)
+            }
 
-            LinkUpTheme(themeMode = appSettings.themeMode, appSettings = appSettings) {
-                MainAppContent(
-                    viewModel = viewModel,
-                    widgetOpenHomeCounter = widgetOpenHomeCounter.value,
-                    widgetOpenMusicCounter = widgetOpenMusicCounter.value,
-                    widgetOpenFullPlayer = widgetOpenFullPlayer.value,
-                    widgetOpenVideoCounter = widgetOpenVideoCounter.value,
-                    pendingCloudOAuthRedirectUri = pendingCloudOAuthRedirectUri.value,
-                    onConsumeCloudOAuthRedirect = { pendingCloudOAuthRedirectUri.value = null },
-                    launcherShortcutCounter = launcherShortcutCounter.value,
-                    pendingLauncherShortcutRoute = pendingLauncherShortcutRoute.value,
-                    onConsumeLauncherShortcut = { pendingLauncherShortcutRoute.value = null },
-                    onEnterVideoPipMode = { enterVideoPipMode() }
-                )
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.example.util.LocalDevicePerformanceProfile provides perfProfile
+            ) {
+                LinkUpTheme(themeMode = appSettings.themeMode, appSettings = appSettings) {
+                    MainAppContent(
+                        viewModel = viewModel,
+                        widgetOpenHomeCounter = widgetOpenHomeCounter.value,
+                        widgetOpenMusicCounter = widgetOpenMusicCounter.value,
+                        widgetOpenFullPlayer = widgetOpenFullPlayer.value,
+                        widgetOpenVideoCounter = widgetOpenVideoCounter.value,
+                        pendingCloudOAuthRedirectUri = pendingCloudOAuthRedirectUri.value,
+                        onConsumeCloudOAuthRedirect = { pendingCloudOAuthRedirectUri.value = null },
+                        launcherShortcutCounter = launcherShortcutCounter.value,
+                        pendingLauncherShortcutRoute = pendingLauncherShortcutRoute.value,
+                        onConsumeLauncherShortcut = { pendingLauncherShortcutRoute.value = null },
+                        incomingImageCounter = incomingImageCounter.value,
+                        pendingIncomingImageUri = pendingIncomingImageUri.value,
+                        pendingIncomingImageMime = pendingIncomingImageMime.value,
+                        onConsumeIncomingImage = {
+                            pendingIncomingImageUri.value = null
+                            pendingIncomingImageMime.value = null
+                        },
+                        onEnterVideoPipMode = { enterVideoPipMode() }
+                    )
+                }
             }
         }
     }
@@ -269,8 +286,39 @@ class MainActivity : FragmentActivity() {
             widgetOpenVideoCounter.value++
             launchIntent.removeExtra(com.example.video.VideoPlaybackService.EXTRA_OPEN_VIDEO_PLAYER)
         }
+        if (com.example.util.ImageIntentHelper.isIncomingImageIntent(this, launchIntent)) {
+            val incomingUri = com.example.util.ImageIntentHelper.extractIncomingImageUri(launchIntent)
+            if (incomingUri != null) {
+                if (launchIntent?.action == Intent.ACTION_VIEW &&
+                    (launchIntent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0
+                ) {
+                    runCatching {
+                        contentResolver.takePersistableUriPermission(
+                            incomingUri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                }
+                pendingIncomingImageUri.value = incomingUri
+                pendingIncomingImageMime.value = launchIntent?.type
+                incomingImageCounter.value++
+            }
+        }
     }
 }
+
+private data class DirectImageViewerSession(
+    val images: List<com.example.data.gallery.GalleryImage>,
+    val initialIndex: Int,
+    val isExternalIntent: Boolean = false
+)
+
+private data class OpenWithImageRequest(
+    val fileName: String,
+    val path: String,
+    val contentUriString: String?,
+    val mimeType: String
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -285,6 +333,10 @@ fun MainAppContent(
     launcherShortcutCounter: Int = 0,
     pendingLauncherShortcutRoute: String? = null,
     onConsumeLauncherShortcut: () -> Unit = {},
+    incomingImageCounter: Int = 0,
+    pendingIncomingImageUri: Uri? = null,
+    pendingIncomingImageMime: String? = null,
+    onConsumeIncomingImage: () -> Unit = {},
     onEnterVideoPipMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -310,6 +362,8 @@ fun MainAppContent(
     val musicState by viewModel.musicState.collectAsState()
     val snackbarMessage by viewModel.snackbarMessage.collectAsState()
     val indexedFiles by viewModel.indexedFiles.collectAsState()
+    val downloadFiles by viewModel.downloadFiles.collectAsState()
+    val documentFiles by viewModel.documentFiles.collectAsState()
     val scanState by viewModel.scanState.collectAsState()
     val dashboardStats by viewModel.dashboardStats.collectAsState()
     val showHiddenFiles by viewModel.showHiddenFiles.collectAsState()
@@ -331,7 +385,18 @@ fun MainAppContent(
     val archiveProgress by viewModel.archiveProgress.collectAsState()
 
     val allIndexedOrLoadedFiles = remember(indexedFiles, filesInCurrentDir, recentFiles) {
-        (indexedFiles + filesInCurrentDir + recentFiles).distinctBy { it.path }
+        if (indexedFiles.isNotEmpty() && filesInCurrentDir.isEmpty() && recentFiles.isEmpty()) {
+            indexedFiles
+        } else if (indexedFiles.isNotEmpty()) {
+            val seenPaths = HashSet<String>(indexedFiles.size)
+            indexedFiles.forEach { seenPaths.add(it.path) }
+            val extras = ArrayList<FileItem>()
+            filesInCurrentDir.forEach { if (seenPaths.add(it.path)) extras.add(it) }
+            recentFiles.forEach { if (seenPaths.add(it.path)) extras.add(it) }
+            if (extras.isEmpty()) indexedFiles else indexedFiles + extras
+        } else {
+            (filesInCurrentDir + recentFiles).distinctBy { it.path }
+        }
     }
 
     // Modals & Unified Search / Archive / Hidden Action State
@@ -369,6 +434,9 @@ fun MainAppContent(
     var handledWidgetHomeCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var handledWidgetMusicCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var handledWidgetVideoCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var handledIncomingImageCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var directImageViewerSession by remember { mutableStateOf<DirectImageViewerSession?>(null) }
+    var pendingOpenWithRequest by remember { mutableStateOf<OpenWithImageRequest?>(null) }
 
     val cloudAccounts by viewModel.cloudAccounts.collectAsState()
     val cloudBrowserState by viewModel.cloudBrowserState.collectAsState()
@@ -519,24 +587,79 @@ fun MainAppContent(
         }
     }
 
+    LaunchedEffect(incomingImageCounter, pendingIncomingImageUri, authState) {
+        if (authState.canAccessApp &&
+            incomingImageCounter > handledIncomingImageCounter &&
+            pendingIncomingImageUri != null
+        ) {
+            handledIncomingImageCounter = incomingImageCounter
+            val targetUri = pendingIncomingImageUri
+            val targetMime = pendingIncomingImageMime
+            val resolved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.example.util.ImageIntentHelper.resolveGalleryImageFromUri(context, targetUri, targetMime)
+            }
+            onConsumeIncomingImage()
+            if (resolved != null) {
+                sheetFileItem = null
+                viewModel.closeSearch()
+                directImageViewerSession = DirectImageViewerSession(
+                    images = listOf(resolved),
+                    initialIndex = 0,
+                    isExternalIntent = true
+                )
+            } else {
+                viewModel.showSnackbar("Unable to open image from external URI")
+            }
+        }
+    }
+
     var showStoragePermissionDialog by remember { mutableStateOf(false) }
 
     // Storage permission launcher and lifecycle reload
     val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        viewModel.refreshStorage()
+        viewModel.onPermissionsUpdated()
+    }
+
+    val safFolderGrantLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
+            viewModel.onPermissionsUpdated()
+        }
     }
 
     val requestStorageAccess: () -> Unit = {
-        if (com.example.util.StoragePermissionHelper.needsAllFilesAccess()) {
-            showStoragePermissionDialog = true
-        } else {
-            val neededPermissions = com.example.util.StoragePermissionHelper.getMissingRuntimePermissions(context)
-            if (neededPermissions.isNotEmpty()) {
+        val neededPermissions = com.example.util.StoragePermissionHelper.getMissingRuntimePermissions(context)
+        when {
+            neededPermissions.isNotEmpty() -> {
                 permissionLauncher.launch(neededPermissions)
-            } else {
-                viewModel.refreshStorage()
+            }
+            com.example.util.StoragePermissionHelper.needsAllFilesAccess() -> {
+                showStoragePermissionDialog = true
+            }
+            else -> {
+                viewModel.onPermissionsUpdated()
+            }
+        }
+    }
+
+    LaunchedEffect(authState.canAccessApp) {
+        if (!authState.canAccessApp) return@LaunchedEffect
+        val prefs = context.getSharedPreferences("linkup_preferences", android.content.Context.MODE_PRIVATE)
+        val alreadyPrompted = prefs.getBoolean("initial_storage_permission_requested", false)
+        if (!alreadyPrompted) {
+            prefs.edit().putBoolean("initial_storage_permission_requested", true).apply()
+            val missing = com.example.util.StoragePermissionHelper.getMissingRuntimePermissions(context)
+            if (missing.isNotEmpty()) {
+                runCatching { permissionLauncher.launch(missing) }
             }
         }
     }
@@ -791,19 +914,51 @@ fun MainAppContent(
         }
     }
 
+    val openImageInInternalViewer: (FileItem) -> Unit = { file ->
+        val (viewerList, initialIdx) = com.example.util.ImageIntentHelper.buildViewerListForFile(
+            clickedFile = file,
+            siblingCandidates = (filesInCurrentDir + allIndexedOrLoadedFiles).distinctBy { it.path },
+            galleryImages = galleryUiState.allImages,
+            favoritePaths = favoritePaths
+        )
+        directImageViewerSession = DirectImageViewerSession(
+            images = viewerList,
+            initialIndex = initialIdx,
+            isExternalIntent = false
+        )
+    }
+
+    val openWithExternalApp: (String, String, String?, String) -> Unit = { name, path, contentUri, mime ->
+        pendingOpenWithRequest = OpenWithImageRequest(
+            fileName = name,
+            path = path,
+            contentUriString = contentUri,
+            mimeType = com.example.util.ImageIntentHelper.resolveImageMimeType(name, mime)
+        )
+    }
+
     val openFileItem: (FileItem) -> Unit = { file ->
+        val hasMixedVideoStream = !file.isDirectory &&
+            com.example.data.music.MusicFormatPolicy.isSupportedMusicFileItem(file) &&
+            com.example.data.music.MusicFormatPolicy.containsVideoStream(
+                context = context,
+                path = file.path,
+                contentUriString = file.contentUriString,
+                modifiedMs = file.modifiedTime,
+                sizeBytes = file.sizeBytes
+            )
         if (file.isDirectory) {
             viewModel.loadDirectory(file.path)
             viewModel.selectTab(1)
-        } else if (file.category == FileCategory.AUDIO ||
-            file.extension.lowercase() in listOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus")
-        ) {
-            viewModel.playAudio(file)
-            viewModel.musicController.openFullPlayer()
-        } else if (com.example.data.video.VideoLibraryStore.isVideoFileItem(file)) {
+        } else if (com.example.data.video.VideoLibraryStore.isVideoFileItem(file) || hasMixedVideoStream) {
             standaloneVideoPlayerLaunched = true
             viewModel.videoController.openVideoFromFile(file)
             activeToolId = "video_player"
+        } else if (com.example.data.music.MusicFormatPolicy.isAudioOnlySupportedMusicItem(context, file)) {
+            viewModel.playAudio(file)
+            viewModel.musicController.openFullPlayer()
+        } else if (com.example.util.ImageIntentHelper.isImageFileItem(file)) {
+            openImageInInternalViewer(file)
         } else if (appSettings.openTextFilesInApp &&
             file.extension.lowercase() in listOf("txt", "json", "xml", "md", "csv", "log", "kt", "java", "html", "css", "js", "ini", "yaml", "yml", "properties")
         ) {
@@ -843,10 +998,7 @@ fun MainAppContent(
             }
             if (!openedWithIntent) {
                 when (file.category) {
-                    FileCategory.IMAGES -> {
-                        activeGalleryInitialPath = file.path
-                        activeToolId = "gallery"
-                    }
+                    FileCategory.IMAGES -> openImageInInternalViewer(file)
                     FileCategory.VIDEOS -> activeToolId = "video_player"
                     FileCategory.AUDIO -> activeToolId = "music_player"
                     FileCategory.PDF -> {
@@ -1275,6 +1427,7 @@ fun MainAppContent(
                     "music_player", "quick_music" -> {
                         MusicMainScreen(
                             state = musicState,
+                            useTransparentBackground = true,
                             resolvePlaylistTracks = { pl -> viewModel.resolvePlaylistTracks(pl) },
                             onBack = { activeToolId = null },
                             onPlayTrack = { track, queue -> viewModel.playMusicTrack(track, queue) },
@@ -1346,7 +1499,10 @@ fun MainAppContent(
                             applySystemBarInsets = false,
                             useTransparentBackground = true,
                             externalSearchQuery = searchQuery,
-                            onClearExternalSearch = { viewModel.clearSearchQuery() }
+                            onClearExternalSearch = { viewModel.clearSearchQuery() },
+                            onOpenWithImage = { img ->
+                                openWithExternalApp(img.name, img.path, img.contentUriString, img.mimeType)
+                            }
                         )
                     }
                     "video_lecture" -> {
@@ -2062,7 +2218,7 @@ fun MainAppContent(
                     }
                     "quick_downloads" -> {
                         QuickAccessDownloadsPage(
-                            allFiles = viewModel.getDownloadFiles(),
+                            allFiles = downloadFiles,
                             onClearCache = { viewModel.clearDownloadsCache() },
                             onCreateSampleDownload = { name -> viewModel.createSampleDownloadFile(name) },
                             onOpenFile = { file -> openFileItem(file) },
@@ -2074,7 +2230,10 @@ fun MainAppContent(
                             onBack = { activeToolId = null },
                             externalSearchQuery = searchQuery,
                             externalTypeFilter = searchTypeFilter,
-                            onClearExternalSearch = { viewModel.clearSearchQuery() }
+                            onClearExternalSearch = { viewModel.clearSearchQuery() },
+                            onOpenWithFile = { file ->
+                                openWithExternalApp(file.name, file.path, file.contentUriString, file.mimeType)
+                            }
                         )
                     }
                     // "quick_videos" is handled in the unified "video_player", "quick_videos", "videos" branch above.
@@ -2082,13 +2241,8 @@ fun MainAppContent(
                         LaunchedEffect(permissionStatus.hasAnyAccess) {
                             viewModel.refreshDocumentsIfNeeded()
                         }
-                        val documentPool = remember(indexedFiles, filesInCurrentDir, recentFiles) {
-                            val base = indexedFiles.ifEmpty { filesInCurrentDir + recentFiles }
-                            base.filter { com.example.data.model.DocumentClassifier.isDocument(it) }
-                                .distinctBy { it.path }
-                        }
                         DocumentsScreen(
-                            allDocuments = documentPool,
+                            allDocuments = documentFiles,
                             hasStoragePermission = permissionStatus.hasAnyAccess,
                             confirmBeforeDelete = appSettings.confirmBeforeDelete,
                             onRequestStoragePermission = requestStorageAccess,
@@ -2185,7 +2339,15 @@ fun MainAppContent(
                             onBack = { activeToolId = null },
                             externalSearchQuery = searchQuery,
                             externalTypeFilter = searchTypeFilter,
-                            onClearExternalSearch = { viewModel.clearSearchQuery() }
+                            onClearExternalSearch = { viewModel.clearSearchQuery() },
+                            onOpenWithItem = { favItem ->
+                                openWithExternalApp(
+                                    favItem.name,
+                                    favItem.path,
+                                    null,
+                                    favItem.mimeType
+                                )
+                            }
                         )
                     }
                     "quick_cloud_storage" -> {
@@ -2284,9 +2446,19 @@ fun MainAppContent(
                     }
                 }
             } else {
+                val perfProfile = com.example.util.LocalDevicePerformanceProfile.current
+                val transitionDuration = if (perfProfile.enableComplexAnimations && appSettings.animationsEnabled) 180 else 0
                 AnimatedContent(
                     targetState = selectedTab,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    transitionSpec = {
+                        if (transitionDuration == 0) {
+                            fadeIn(animationSpec = androidx.compose.animation.core.snap()) togetherWith
+                                fadeOut(animationSpec = androidx.compose.animation.core.snap())
+                        } else {
+                            fadeIn(animationSpec = androidx.compose.animation.core.tween(transitionDuration)) togetherWith
+                                fadeOut(animationSpec = androidx.compose.animation.core.tween(transitionDuration))
+                        }
+                    },
                     label = "screen_transition"
                 ) { tab ->
                     when (tab) {
@@ -2695,6 +2867,9 @@ fun MainAppContent(
                     }
                 }
             },
+            onOpenWith = { file ->
+                openWithExternalApp(file.name, file.path, file.contentUriString, file.mimeType)
+            },
             confirmBeforeDelete = appSettings.confirmBeforeDelete
         )
     }
@@ -2830,11 +3005,25 @@ fun MainAppContent(
                 )
             },
             text = {
-                Text(
-                    text = "LinkUp needs file storage access to scan directories recursively, manage all file types, view hidden dotfiles, and read SD card/USB storage.\n\nChoose 'All Files Access' to grant full filesystem permission in Android Settings, or 'Media / App Settings' for scoped media permissions.",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "LinkUp needs storage permission to scan internal storage and accessible SD cards recursively, index all documents, downloads, images, music and videos, and manage files.\n\nChoose 'All Files Access' for full folder access in Android Settings, 'Select Folder' to grant a specific directory, or 'Media Access' for media permissions.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(
+                        onClick = {
+                            showStoragePermissionDialog = false
+                            try {
+                                safFolderGrantLauncher.launch(null)
+                            } catch (_: Exception) {
+                                viewModel.showSnackbar("Folder picker unavailable on this device")
+                            }
+                        }
+                    ) {
+                        Text("Select Folder (SD Card / Documents)")
+                    }
+                }
             },
             confirmButton = {
                 Button(
@@ -2875,7 +3064,7 @@ fun MainAppContent(
                             }
                         }
                     ) {
-                        Text("Media Access")
+                        Text("Media / Settings")
                     }
                 }
             }
@@ -3126,6 +3315,127 @@ fun MainAppContent(
                 }
             },
             onDismiss = { pendingRestrictedHideItems = null }
+        )
+    }
+
+    directImageViewerSession?.let { session ->
+        val syncedImages = remember(session.images, favoritePaths) {
+            session.images.map { img ->
+                val key = com.example.data.gallery.GalleryImage.normalizeGalleryKey(
+                    img.path.ifBlank { img.contentUriString ?: img.id }
+                )
+                val fav = (img.path.isNotBlank() && favoritePaths.contains(img.path)) ||
+                    favoritePaths.contains(key) ||
+                    img.isFavorite
+                img.copy(isFavorite = fav)
+            }
+        }
+        com.example.ui.screens.gallery.GalleryViewerOverlay(
+            images = syncedImages,
+            initialIndex = session.initialIndex,
+            applySystemBarInsets = true,
+            onClose = { directImageViewerSession = null },
+            onToggleFavorite = { img ->
+                val nowFav = viewModel.galleryController.toggleFavorite(img)
+                directImageViewerSession = directImageViewerSession?.let { cur ->
+                    cur.copy(
+                        images = cur.images.map { item ->
+                            if (item.selectionKey == img.selectionKey) item.copy(isFavorite = nowFav) else item
+                        }
+                    )
+                }
+            },
+            onShare = { img ->
+                when (val res = ShareHelper.shareFiles(context, listOf(img.toFileItem()))) {
+                    is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                    is ShareActionResult.Launched -> Unit
+                }
+            },
+            onDelete = { img ->
+                viewModel.galleryController.deleteImages(listOf(img))
+                val remaining = session.images.filterNot { it.selectionKey == img.selectionKey }
+                if (remaining.isEmpty()) {
+                    directImageViewerSession = null
+                } else {
+                    directImageViewerSession = session.copy(
+                        images = remaining,
+                        initialIndex = session.initialIndex.coerceIn(0, remaining.lastIndex)
+                    )
+                }
+            },
+            onResolveInfo = { img -> viewModel.galleryController.resolveImageInfo(img) },
+            onRename = { img, newName ->
+                viewModel.renameFile(img.toFileItem(), newName)
+                val newPath = File(img.parentPath, newName).absolutePath
+                val updated = session.images.map { item ->
+                    if (item.selectionKey == img.selectionKey) {
+                        item.copy(id = newPath, name = newName, path = newPath)
+                    } else {
+                        item
+                    }
+                }
+                directImageViewerSession = session.copy(images = updated)
+            },
+            onMove = { img, destPath ->
+                viewModel.moveFile(img.toFileItem(), destPath)
+                val newPath = File(destPath, img.name).absolutePath
+                val updated = session.images.map { item ->
+                    if (item.selectionKey == img.selectionKey) {
+                        item.copy(id = newPath, path = newPath, parentPath = destPath)
+                    } else {
+                        item
+                    }
+                }
+                directImageViewerSession = session.copy(images = updated)
+            },
+            onCopy = { img, destPath ->
+                viewModel.copyFile(img.toFileItem(), destPath)
+            },
+            getQuickFolders = { viewModel.getQuickDestinationFolders() },
+            listSubdirectories = { path -> viewModel.listSubdirectories(path) },
+            onCreateFolder = { parent, name -> viewModel.createFolderForPicker(parent, name) },
+            onOpenWith = { img ->
+                openWithExternalApp(img.name, img.path, img.contentUriString, img.mimeType)
+            }
+        )
+    }
+
+    pendingOpenWithRequest?.let { req ->
+        val uri = remember(req) {
+            com.example.util.ImageIntentHelper.resolveShareableImageUri(
+                context = context,
+                path = req.path,
+                contentUriString = req.contentUriString
+            )
+        }
+        com.example.ui.components.ImageOpenWithDialog(
+            fileName = req.fileName,
+            imageUri = uri,
+            mimeType = req.mimeType,
+            onDismiss = { pendingOpenWithRequest = null },
+            onSelectApp = { app ->
+                pendingOpenWithRequest = null
+                if (uri == null) {
+                    viewModel.showSnackbar("Unable to share image URI for external viewer")
+                } else {
+                    when (val res = com.example.util.ImageIntentHelper.launchImageWithApp(
+                        context = context,
+                        uri = uri,
+                        mimeType = req.mimeType,
+                        app = app
+                    )) {
+                        is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                        is ShareActionResult.Launched -> Unit
+                    }
+                }
+            },
+            onOpenDefaultSettings = {
+                pendingOpenWithRequest = null
+                when (val res = com.example.util.ImageIntentHelper.openDefaultAppSettings(context)) {
+                    is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                    is ShareActionResult.Launched -> Unit
+                }
+            }
         )
     }
 

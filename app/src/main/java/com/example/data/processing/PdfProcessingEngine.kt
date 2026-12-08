@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import com.example.util.DevicePerformanceManager
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
@@ -150,7 +151,10 @@ class PdfProcessingEngine(context: Context) {
                     val safeIdx = pageIndexZeroBased.coerceIn(0, renderer.pageCount - 1)
                     renderer.openPage(safeIdx).use { page ->
                         val aspect = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
-                        val w = targetWidthPx.coerceIn(240, 2048)
+                        val maxRenderWidth = DevicePerformanceManager.getProfile(appContext)
+                            .pdfMaxRenderWidthPx
+                            .coerceIn(640, 2048)
+                        val w = targetWidthPx.coerceIn(240, maxRenderWidth)
                         val h = (w * aspect).roundToInt().coerceAtLeast(240)
                         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                         bmp.eraseColor(Color.WHITE)
@@ -172,8 +176,8 @@ class PdfProcessingEngine(context: Context) {
                 val bmp = renderer.renderImageWithDPI(safeIdx, 120f)
                 ToolResult.Success(bmp, "Rendered page ${safeIdx + 1}")
             }
-        } catch (e: Exception) {
-            ToolResult.Error("Unable to render page: ${e.message ?: "Invalid PDF"}", e)
+        } catch (t: Throwable) {
+            ToolResult.Error("Unable to render page: ${t.message ?: "Invalid PDF"}", t)
         }
     }
 

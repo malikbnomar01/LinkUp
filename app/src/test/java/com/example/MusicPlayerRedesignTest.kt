@@ -36,13 +36,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import com.example.data.local.AppSettings
 import com.example.data.music.MusicPlayerController
+import com.example.ui.components.BackgroundAtmosphere
 import com.example.ui.components.LinkUpTopBar
 import com.example.ui.screens.music.FullScreenMusicPlayer
 import com.example.ui.screens.music.MusicMainScreen
+import com.example.ui.screens.music.MusicPalette
 import com.example.ui.search.UnifiedSearchBarStrip
 import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.DarkPrimaryBackground
+import com.example.ui.theme.DarkPrimaryText
+import com.example.ui.theme.LightBackground
+import com.example.ui.theme.LightPrimaryText
 import com.example.ui.theme.LinkUpTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -171,10 +181,12 @@ class MusicPlayerRedesignTest {
             val tempDir = File(context.cacheDir, "music_test_${System.nanoTime()}").apply { mkdirs() }
             val audioFile = File(tempDir, "demo_song.mp3").apply { writeBytes(ByteArray(200_000)) }
             File(tempDir, "demo_song.lrc").writeText("[ti:Demo]\n[00:05.00]Hello Music World")
-            val voiceFile = File(tempDir, "Voice_Recording_001.m4a").apply { writeBytes(ByteArray(200_000)) }
+            val voiceFile = File(tempDir, "Voice_Recording_001.wav").apply { writeBytes(ByteArray(200_000)) }
             val smallFile = File(tempDir, "tiny_ping.mp3").apply { writeBytes(ByteArray(12_000)) }
+            val unsupportedFlac = File(tempDir, "unsupported_track.flac").apply { writeBytes(ByteArray(300_000)) }
+            val unsupportedM4a = File(tempDir, "unsupported_audio.m4a").apply { writeBytes(ByteArray(300_000)) }
 
-            val items = listOf(audioFile, voiceFile, smallFile).map { f ->
+            val items = listOf(audioFile, voiceFile, smallFile, unsupportedFlac, unsupportedM4a).map { f ->
                 FileItem(
                     id = f.absolutePath,
                     name = f.name,
@@ -778,5 +790,94 @@ class MusicPlayerRedesignTest {
         assertTrue(currentState.isPlaying)
         assertEquals(45_000L, currentState.positionMs)
         assertEquals(MusicRepeatMode.ALL, repeatMode)
+    }
+
+    @Test
+    fun musicListScreenAdaptsDynamicallyToAppTheme() {
+        val state = sampleUiState()
+        val tracksByPath = state.allTracks.associateBy { it.path }
+        var themeMode by mutableStateOf(AppThemeMode.LIGHT)
+        var frostedEnabled by mutableStateOf(true)
+        var customAccent by mutableStateOf(Color(0xFF087CF0))
+        var observedDark: Boolean? = null
+        var observedBg: Color? = null
+        var observedText: Color? = null
+        var observedAccent: Color? = null
+
+        composeRule.setContent {
+            LinkUpTheme(
+                themeMode = themeMode,
+                appSettings = AppSettings(
+                    themeMode = themeMode,
+                    accentColorArgb = customAccent.toArgb().toLong() and 0xFFFFFFFFL,
+                    frostedGlassEnabled = frostedEnabled
+                )
+            ) {
+                Box {
+                    BackgroundAtmosphere()
+                    MusicMainScreen(
+                        state = state,
+                        useTransparentBackground = true,
+                        resolvePlaylistTracks = { pl -> pl.trackPaths.mapNotNull { tracksByPath[it] } },
+                        onBack = {},
+                        onPlayTrack = { _, _ -> },
+                        onPlayAll = { _, _ -> },
+                        onPlayNext = {},
+                        onAddToQueue = {},
+                        onToggleFavorite = {},
+                        onCreatePlaylist = { _, _ -> },
+                        onRenamePlaylist = { _, _ -> },
+                        onDeletePlaylist = {},
+                        onAddTrackToPlaylist = { _, _ -> },
+                        onRemoveTrackFromPlaylist = { _, _ -> },
+                        onMoveTrackInPlaylist = { _, _, _ -> },
+                        onClearRecentlyPlayed = {},
+                        onUpdateSettings = {},
+                        onSetSleepTimer = {},
+                        onCancelSleepTimer = {},
+                        onRefreshConnections = {},
+                        onClearMusicCache = { 0L },
+                        onCheckUpdates = { "Up to date" },
+                        onOpenFullPlayer = {},
+                        onShowMessage = {}
+                    )
+                    observedDark = MusicPalette.isDark
+                    observedBg = MusicPalette.Background
+                    observedText = MusicPalette.TextPrimary
+                    observedAccent = MusicPalette.RedAccent
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Light mode assertions
+        assertEquals(false, observedDark)
+        assertEquals(LightBackground, observedBg)
+        assertEquals(LightPrimaryText, observedText)
+        assertEquals(Color(0xFF087CF0), observedAccent)
+        composeRule.onNodeWithTag("music_main_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("Midnight Echoes").assertIsDisplayed()
+
+        // Switch dynamically to BLACK mode + custom accent + frosted off
+        themeMode = AppThemeMode.BLACK
+        frostedEnabled = false
+        customAccent = Color(0xFF00C2FF)
+        composeRule.waitForIdle()
+
+        assertEquals(true, observedDark)
+        assertEquals(DarkPrimaryBackground, observedBg)
+        assertEquals(DarkPrimaryText, observedText)
+        assertEquals(Color(0xFF00C2FF), observedAccent)
+        composeRule.onNodeWithTag("music_main_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("Midnight Echoes").assertIsDisplayed()
+
+        // Navigate across tabs in dark theme cleanly
+        composeRule.onNodeWithTag("music_category_playlists").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Late Night Mix").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("music_category_settings").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("music_settings_screen").assertIsDisplayed()
     }
 }

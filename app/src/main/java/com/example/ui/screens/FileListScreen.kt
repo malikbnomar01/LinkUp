@@ -124,8 +124,16 @@ fun FileListScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
+                    val (folderCount, fileCount) = androidx.compose.runtime.remember(files) {
+                        var dirs = 0
+                        var nonDirs = 0
+                        for (f in files) {
+                            if (f.isDirectory) dirs++ else nonDirs++
+                        }
+                        dirs to nonDirs
+                    }
                     GlassmorphicBadge(
-                        text = "${files.count { it.isDirectory }} folders, ${files.count { !it.isDirectory }} files",
+                        text = "$folderCount folders, $fileCount files",
                         badgeColor = primaryAccent,
                         isDark = isDark,
                         fontSize = 9.sp
@@ -185,7 +193,11 @@ fun FileListScreen(
                         .fillMaxSize()
                         .testTag("file_list_grid")
                 ) {
-                    items(files, key = { it.id }) { item ->
+                    items(
+                        items = files,
+                        key = { it.id },
+                        contentType = { if (it.isDirectory) "folder" else "file" }
+                    ) { item ->
                         FileFolderGridItem(
                             item = item,
                             onClick = {

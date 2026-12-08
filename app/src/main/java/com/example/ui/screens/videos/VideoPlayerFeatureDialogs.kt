@@ -12,7 +12,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material3.Surface
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -32,7 +36,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
-import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -420,16 +423,34 @@ fun VideoCutTrimmerDialog(
     val startMs = (range.start * effectiveDuration).toLong().coerceIn(0L, effectiveDuration - 500L)
     val endMs = (range.endInclusive * effectiveDuration).toLong().coerceIn(startMs + 500L, effectiveDuration)
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = { if (!isProcessing) onDismiss() },
-        containerColor = Color(0xFF141414),
-        titleContentColor = Color.White,
-        textContentColor = Color.White,
-        modifier = Modifier.testTag("video_cut_trimmer_dialog"),
-        icon = { Icon(Icons.Default.ContentCut, contentDescription = null, tint = VideoOrangeAccent) },
-        title = { Text("Cut Video Clip", fontSize = 18.sp, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = Color(0xFF141414),
+            contentColor = Color.White,
+            shape = RoundedCornerShape(24.dp),
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .widthIn(max = 380.dp)
+                .testTag("video_cut_trimmer_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Default.ContentCut, contentDescription = null, tint = VideoOrangeAccent)
+                    Text("Cut Video Clip", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
                 Text(
                     text = video.name,
                     color = Color.White,
@@ -446,24 +467,42 @@ fun VideoCutTrimmerDialog(
                     Text("Clip: ${formatVideoDuration(endMs - startMs)}", color = Color.White, fontSize = 12.sp)
                     Text("End: ${formatVideoDuration(endMs)}", color = VideoOrangeAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
-                RangeSlider(
-                    value = range,
-                    onValueChange = { next ->
-                        val minSpan = (1_000f / effectiveDuration.toFloat()).coerceIn(0.02f, 0.25f)
-                        if (next.endInclusive - next.start >= minSpan) {
-                            range = next
-                        }
-                    },
-                    enabled = !isProcessing,
-                    colors = SliderDefaults.colors(
-                        thumbColor = VideoOrangeAccent,
-                        activeTrackColor = VideoOrangeAccent,
-                        inactiveTrackColor = Color(0xFF3A3A3C)
-                    ),
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("video_cut_range_slider")
-                )
+                        .testTag("video_cut_range_slider"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val minSpan = (1_000f / effectiveDuration.toFloat()).coerceIn(0.02f, 0.25f)
+                    Slider(
+                        value = range.start,
+                        onValueChange = { nextStart ->
+                            val clampedStart = nextStart.coerceIn(0f, (range.endInclusive - minSpan).coerceAtLeast(0f))
+                            range = clampedStart..range.endInclusive
+                        },
+                        enabled = !isProcessing,
+                        colors = SliderDefaults.colors(
+                            thumbColor = VideoOrangeAccent,
+                            activeTrackColor = VideoOrangeAccent,
+                            inactiveTrackColor = Color(0xFF3A3A3C)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Slider(
+                        value = range.endInclusive,
+                        onValueChange = { nextEnd ->
+                            val clampedEnd = nextEnd.coerceIn((range.start + minSpan).coerceAtMost(1f), 1f)
+                            range = range.start..clampedEnd
+                        },
+                        enabled = !isProcessing,
+                        colors = SliderDefaults.colors(
+                            thumbColor = VideoOrangeAccent,
+                            activeTrackColor = VideoOrangeAccent,
+                            inactiveTrackColor = Color(0xFF3A3A3C)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 if (isProcessing) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -480,39 +519,42 @@ fun VideoCutTrimmerDialog(
                 statusText?.let { msg ->
                     Text(msg, color = VideoOrangeAccent, fontSize = 12.sp)
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    isProcessing = true
-                    statusText = null
-                    scope.launch {
-                        when (val res = onTrimVideo(video, startMs, endMs)) {
-                            is ToolResult.Success -> {
-                                statusText = "Saved trimmed clip: ${res.data.name}"
-                            }
-                            is ToolResult.Error -> {
-                                statusText = res.message
-                            }
-                        }
-                        isProcessing = false
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        enabled = !isProcessing
+                    ) {
+                        Text("Close", color = Color.White)
                     }
-                },
-                enabled = !isProcessing,
-                colors = ButtonDefaults.buttonColors(containerColor = VideoOrangeAccent),
-                modifier = Modifier.testTag("video_cut_export_button")
-            ) {
-                Text("Export Trim", color = Color.White)
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isProcessing
-            ) {
-                Text("Close", color = Color.White)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            isProcessing = true
+                            statusText = null
+                            scope.launch {
+                                when (val res = onTrimVideo(video, startMs, endMs)) {
+                                    is ToolResult.Success -> {
+                                        statusText = "Saved trimmed clip: ${res.data.name}"
+                                    }
+                                    is ToolResult.Error -> {
+                                        statusText = res.message
+                                    }
+                                }
+                                isProcessing = false
+                            }
+                        },
+                        enabled = !isProcessing,
+                        colors = ButtonDefaults.buttonColors(containerColor = VideoOrangeAccent),
+                        modifier = Modifier.testTag("video_cut_export_button")
+                    ) {
+                        Text("Export Trim", color = Color.White)
+                    }
+                }
             }
         }
-    )
+    }
 }

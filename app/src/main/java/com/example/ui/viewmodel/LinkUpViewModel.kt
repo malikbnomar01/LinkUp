@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import android.app.Application
 import android.database.ContentObserver
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -68,7 +69,9 @@ import com.example.util.LocaleHelper
 import com.example.util.NotificationHelper
 import com.example.util.StoragePermissionHelper
 import com.example.util.StoragePermissionStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,8 +79,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -206,14 +212,41 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     private val _permissionStatus = MutableStateFlow(StoragePermissionHelper.getPermissionStatus(application))
     val permissionStatus: StateFlow<StoragePermissionStatus> = _permissionStatus.asStateFlow()
 
-    private val _linkupStorageStatus = MutableStateFlow(LinkupStorageManager.ensureLinkupStructure(application))
+    private val _linkupStorageStatus = MutableStateFlow(
+        LinkupStorageStatus(
+            rootDir = application.filesDir,
+            displayPath = "Internal Storage/Linkup",
+            isPrimaryRootLocation = false,
+            isAppSandboxFallback = false,
+            subfoldersReady = true,
+            needsStoragePermission = false,
+            permissionMessage = null
+        )
+    )
     val linkupStorageStatus: StateFlow<LinkupStorageStatus> = _linkupStorageStatus.asStateFlow()
 
-    private val _permissionAudit = MutableStateFlow(settingsRepository.auditDevicePermissions())
+    private val _permissionAudit = MutableStateFlow(
+        DevicePermissionAudit(
+            storageStatus = "Checking...",
+            storageGranted = _permissionStatus.value.hasAnyAccess,
+            biometricStatus = "Checking...",
+            biometricReady = false,
+            networkStatus = "Checking...",
+            networkActive = true,
+            notificationStatus = "Checking...",
+            notificationGranted = true
+        )
+    )
     val permissionAudit: StateFlow<DevicePermissionAudit> = _permissionAudit.asStateFlow()
 
     private val _cacheSizeBytes = MutableStateFlow(0L)
     val cacheSizeBytes: StateFlow<Long> = _cacheSizeBytes.asStateFlow()
+
+    @Volatile
+    private var cachedSqlCategoryBreakdown: Map<FileCategory, Long> = emptyMap()
+
+    @Volatile
+    private var lastRefreshStorageAtMs: Long = 0L
 
     // Storage Devices
     private val _storageDevices = MutableStateFlow<List<StorageDevice>>(emptyList())
@@ -230,7 +263,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     private var lowStorageNotifiedThisSession = false
     private var initialSettingsApplied = false
 
-    // Persistent Indexed Files from Room DB (survives restarts immediately)
+    // Persistent Indexed Files from Room DB (survives restarts immediately; processed off-Main)
     val indexedFiles: StateFlow<List<FileItem>> = combine(
         indexedFileDao.observeAll(),
         hiddenItems
@@ -238,7 +271,24 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         entities
             .filter { !hiddenRepository.isPathHidden(it.path) }
             .map { it.toFileItem(isFavorite = repository.isFavorite(it.path)) }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val downloadFiles: StateFlow<List<FileItem>> = combine(
+        indexedFiles,
+        _showHiddenFiles
+    ) { items, includeHidden ->
+        items.filter {
+            !it.isDirectory &&
+                (it.category == FileCategory.DOWNLOADS || StorageScannerEngine.isInDownloadsFolder(it.path)) &&
+                (includeHidden || !it.isHidden) &&
+                !hiddenRepository.isPathHidden(it.path)
+        }.sortedByDescending { it.modifiedTime }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _recentFiles = MutableStateFlow<List<FileItem>>(emptyList())
+    val recentFiles: StateFlow<List<FileItem>> = _recentFiles.asStateFlow()
 
     private val _scannedZipFiles = MutableStateFlow<List<FileItem>>(emptyList())
 
@@ -248,17 +298,25 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         hiddenItems
     ) { indexed, scanned, _ ->
         val merged = LinkedHashMap<String, FileItem>()
-        (indexed + scanned).forEach { item ->
+        for (item in indexed) {
             if (!item.isDirectory &&
                 item.extension.equals("zip", ignoreCase = true) &&
-                !hiddenRepository.isPathHidden(item.path) &&
-                File(item.path).exists()
+                !hiddenRepository.isPathHidden(item.path)
+            ) {
+                merged.putIfAbsent(StorageScannerEngine.normalizePathKey(item.path), item)
+            }
+        }
+        for (item in scanned) {
+            if (!item.isDirectory &&
+                item.extension.equals("zip", ignoreCase = true) &&
+                !hiddenRepository.isPathHidden(item.path)
             ) {
                 merged.putIfAbsent(StorageScannerEngine.normalizePathKey(item.path), item)
             }
         }
         merged.values.sortedByDescending { it.modifiedTime }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     // Dashboard Statistics derived directly from StorageDevices + Indexed Files
     val dashboardStats: StateFlow<StorageDashboardStats> = combine(
@@ -266,7 +324,8 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         indexedFiles
     ) { devices, items ->
         repository.scannerEngine.buildDashboardStats(items, devices)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, StorageDashboardStats())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, StorageDashboardStats())
 
     // Current File Browser State
     private val _currentSource = MutableStateFlow(StorageSource.LOCAL)
@@ -278,7 +337,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     private val _filesInCurrentDir = MutableStateFlow<List<FileItem>>(emptyList())
     val filesInCurrentDir: StateFlow<List<FileItem>> = _filesInCurrentDir.asStateFlow()
 
-    val downloadsRootPath: String = run {
+    val downloadsRootPath: String by lazy {
         val publicDl = android.os.Environment.getExternalStoragePublicDirectory(
             android.os.Environment.DIRECTORY_DOWNLOADS
         )
@@ -289,14 +348,27 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private val _downloadsCurrentPath = MutableStateFlow(downloadsRootPath)
+    private val _downloadsCurrentPath = MutableStateFlow("")
     val downloadsCurrentPath: StateFlow<String> = _downloadsCurrentPath.asStateFlow()
 
     private val _downloadsItems = MutableStateFlow<List<FileItem>>(emptyList())
     val downloadsItems: StateFlow<List<FileItem>> = _downloadsItems.asStateFlow()
 
-    private val _recentFiles = MutableStateFlow<List<FileItem>>(emptyList())
-    val recentFiles: StateFlow<List<FileItem>> = _recentFiles.asStateFlow()
+    val documentFiles: StateFlow<List<FileItem>> = combine(
+        indexedFiles,
+        filesInCurrentDir,
+        recentFiles,
+        _showHiddenFiles
+    ) { indexed, currentDir, recent, includeHidden ->
+        val base = indexed.ifEmpty { currentDir + recent }
+        base.asSequence()
+            .filter { com.example.data.model.DocumentClassifier.isDocument(it) }
+            .filter { (includeHidden || !it.isHidden) && !hiddenRepository.isPathHidden(it.path) }
+            .distinctBy { it.path }
+            .sortedByDescending { it.modifiedTime }
+            .toList()
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _viewMode = MutableStateFlow(ViewMode.LIST)
     val viewMode: StateFlow<ViewMode> = _viewMode.asStateFlow()
@@ -426,11 +498,14 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
-        refreshPermissionStatus()
-        refreshPermissionAudit()
-        refreshStorageDevices()
         refreshTrashItems()
         viewModelScope.launch(Dispatchers.IO) {
+            refreshPermissionStatusSync()
+            refreshStorageDevicesSync()
+            if (_downloadsCurrentPath.value.isBlank()) {
+                _downloadsCurrentPath.value = downloadsRootPath
+            }
+            cachedSqlCategoryBreakdown = repository.getCategoryStorageBreakdownSuspend()
             hiddenRepository.reloadAndReconcile()
             favoriteRepository.reconcileAndMigrateLegacyFavorites()
             val audioFavPaths = favoriteRepository.getFavoritesSnapshot()
@@ -442,11 +517,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                     musicController.mergeExternalFavoritePaths(audioFavPaths)
                 }
             }
+            refreshZipFilesList()
+            refreshCacheSize()
         }
-        refreshZipFilesList()
-        galleryController.refresh(showIndicator = false)
-        videoController.refreshLibrary(showLoading = false)
-        refreshCacheSize()
         registerMediaStoreObserver()
         seedInitialNotes()
         seedInitialSecuredVaultItems()
@@ -467,11 +540,15 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                     initialSettingsApplied = true
                     _selectedTab.value = loaded.defaultHomeTab.coerceIn(0, 3)
 
-                    val startPath = loaded.defaultOpenLocation.takeIf {
-                        it.isNotBlank() && File(it).exists() && File(it).isDirectory && File(it).canRead()
-                    } ?: repository.getRootPath()
+                    val startPath = withContext(Dispatchers.IO) {
+                        loaded.defaultOpenLocation.takeIf {
+                            it.isNotBlank() && File(it).exists() && File(it).isDirectory && File(it).canRead()
+                        } ?: repository.getRootPath()
+                    }
 
                     loadDirectory(startPath)
+                    galleryController.refresh(showIndicator = false)
+                    videoController.refreshLibrary(showLoading = false)
 
                     if (loaded.autoScanOnStartup) {
                         triggerFullStorageScan(quiet = true)
@@ -485,14 +562,50 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
+        @OptIn(FlowPreview::class)
         viewModelScope.launch {
-            combine(indexedFiles, filesInCurrentDir, recentFiles) { a, b, c ->
-                (a + b + c).distinctBy { it.path }
-            }.collect { files ->
-                musicController.syncIndexedAudioFiles(files)
-                galleryController.syncIndexedFiles(files)
-                videoController.syncIndexedFiles(files)
-            }
+            indexedFiles
+                .debounce(160L)
+                .map { items ->
+                    val settings = appSettings.value
+                    val includeHidden = _showHiddenFiles.value
+                    if (settings.incognitoBrowsing || !settings.trackRecentFiles) {
+                        emptyList()
+                    } else {
+                        items.asSequence()
+                            .filter {
+                                !it.isDirectory &&
+                                    (includeHidden || !it.isHidden) &&
+                                    !hiddenRepository.isPathHidden(it.path)
+                            }
+                            .sortedByDescending { it.modifiedTime }
+                            .take(20)
+                            .toList()
+                    }
+                }
+                .flowOn(Dispatchers.Default)
+                .distinctUntilChanged()
+                .collect { recent ->
+                    _recentFiles.value = recent
+                }
+        }
+
+        @OptIn(FlowPreview::class)
+        viewModelScope.launch {
+            indexedFiles
+                .debounce(260L)
+                .distinctUntilChanged { old, new ->
+                    old.size == new.size &&
+                        old.firstOrNull()?.path == new.firstOrNull()?.path &&
+                        old == new
+                }
+                .collect { files ->
+                    if (files.isNotEmpty()) {
+                        musicController.syncIndexedAudioFiles(files)
+                        galleryController.syncIndexedFiles(files)
+                        videoController.syncIndexedFiles(files)
+                    }
+                }
         }
 
         viewModelScope.launch {
@@ -525,15 +638,22 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun registerMediaStoreObserver() {
-        try {
-            val resolver = getApplication<Application>().contentResolver
-            resolver.registerContentObserver(
-                MediaStore.Files.getContentUri("external"),
-                true,
-                mediaStoreObserver
-            )
-        } catch (_: Exception) {
-            // Safe ignore if unavailable
+        val resolver = getApplication<Application>().contentResolver
+        val uris = buildList {
+            add(MediaStore.Files.getContentUri("external"))
+            add(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+            add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Downloads.EXTERNAL_CONTENT_URI)
+            }
+        }
+        uris.forEach { uri ->
+            try {
+                resolver.registerContentObserver(uri, true, mediaStoreObserver)
+            } catch (_: Exception) {
+                // Safe ignore if collection unavailable
+            }
         }
     }
 
@@ -541,7 +661,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         mediaObserverDebounceJob?.cancel()
         mediaObserverDebounceJob = viewModelScope.launch {
             delay(1500L)
-            triggerFullStorageScan(quiet = true)
+            triggerFullStorageScan(quiet = true, force = true)
         }
     }
 
@@ -606,24 +726,39 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         showSnackbar(if (nextMode == AppThemeMode.BLACK) "Dark theme activated" else "Light theme activated")
     }
 
-    fun refreshPermissionStatus() {
-        _permissionStatus.value = StoragePermissionHelper.getPermissionStatus(getApplication())
-        _linkupStorageStatus.value = LinkupStorageManager.ensureLinkupStructure(getApplication())
-        refreshPermissionAudit()
-    }
-
-    fun refreshPermissionAudit() {
+    private fun refreshPermissionStatusSync() {
+        val app = getApplication<Application>()
+        _permissionStatus.value = StoragePermissionHelper.getPermissionStatus(app)
+        _linkupStorageStatus.value = LinkupStorageManager.ensureLinkupStructure(app)
         _permissionAudit.value = settingsRepository.auditDevicePermissions()
     }
 
+    private fun refreshStorageDevicesSync() {
+        _storageDevices.value = repository.getStorageDevices()
+    }
+
+    fun refreshPermissionStatus() {
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshPermissionStatusSync()
+        }
+    }
+
+    fun refreshPermissionAudit() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _permissionAudit.value = settingsRepository.auditDevicePermissions()
+        }
+    }
+
     fun refreshCacheSize() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _cacheSizeBytes.value = settingsRepository.calculateCacheSizeBytes()
         }
     }
 
     fun refreshStorageDevices() {
-        _storageDevices.value = repository.getStorageDevices()
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshStorageDevicesSync()
+        }
     }
 
     fun refreshRecentFiles() {
@@ -652,11 +787,18 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun refreshStorage() {
+    fun refreshStorage(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val withinCooldown = !force && lastRefreshStorageAtMs > 0L && (now - lastRefreshStorageAtMs) < 15_000L
+        lastRefreshStorageAtMs = now
+
         refreshPermissionStatus()
         refreshStorageDevices()
-        refreshCacheSize()
         loadDirectory(_currentPath.value)
+        if (withinCooldown) {
+            return
+        }
+        refreshCacheSize()
         viewModelScope.launch(Dispatchers.IO) {
             favoriteRepository.reconcileAndMigrateLegacyFavorites()
         }
@@ -668,19 +810,40 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun onPermissionsUpdated() {
+        LinkupStorageManager.invalidateCache()
+        lastRefreshStorageAtMs = System.currentTimeMillis()
+        refreshPermissionStatus()
+        refreshStorageDevices()
+        refreshCacheSize()
+        loadDirectory(_currentPath.value)
+        viewModelScope.launch(Dispatchers.IO) {
+            favoriteRepository.reconcileAndMigrateLegacyFavorites()
+        }
+        galleryController.refresh(showIndicator = false)
+        videoController.refreshLibrary(showLoading = false)
+        musicController.refreshLibrary(showLoading = false)
+        triggerFullStorageScan(quiet = true, force = true)
+    }
+
     fun manualRescan() {
+        LinkupStorageManager.invalidateCache()
+        lastRefreshStorageAtMs = System.currentTimeMillis()
         refreshPermissionStatus()
         refreshStorageDevices()
         refreshCacheSize()
         galleryController.refresh(showIndicator = true)
         videoController.refreshLibrary(showLoading = true)
         musicController.refreshLibrary(showLoading = true)
-        triggerFullStorageScan(quiet = false)
+        triggerFullStorageScan(quiet = false, force = true)
         StorageScanWorker.enqueueImmediateScan(getApplication())
     }
 
-    fun triggerFullStorageScan(quiet: Boolean = false) {
-        if (activeScanJob?.isActive == true) return
+    fun triggerFullStorageScan(quiet: Boolean = false, force: Boolean = false) {
+        if (!force && activeScanJob?.isActive == true) return
+        if (force) {
+            activeScanJob?.cancel()
+        }
         activeScanJob = viewModelScope.launch {
             _scanState.value = _scanState.value.copy(
                 isScanning = true,
@@ -689,7 +852,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 errorMessage = null
             )
             try {
-                val result = repository.scanAndIndexAll { progress ->
+                val result = repository.scanAndIndexAll(force = force) { progress ->
                     _scanState.value = progress
                 }
                 _storageDevices.value = result.devices
@@ -729,6 +892,8 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 if (!quiet) {
                     showSnackbar("Indexed ${result.dashboardStats.totalFilesCount} files in ${result.dashboardStats.totalFoldersCount} folders")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: SecurityException) {
                 _scanState.value = _scanState.value.copy(
                     isScanning = false,
@@ -887,13 +1052,18 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private var loadDirectoryJob: Job? = null
+
     fun loadDirectory(path: String) {
         if (path.startsWith("/SD Card (Not") || path.startsWith("/USB OTG (Not")) return
         _currentPath.value = path
         _selectedFiles.value = emptySet()
-        viewModelScope.launch {
+        loadDirectoryJob?.cancel()
+        loadDirectoryJob = viewModelScope.launch {
             val list = repository.listFiles(path, includeHidden = _showHiddenFiles.value)
-            _filesInCurrentDir.value = list
+            if (_currentPath.value == path) {
+                _filesInCurrentDir.value = list
+            }
         }
     }
 
@@ -1677,7 +1847,10 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
 
     fun getCategoryStorageBreakdown(): Map<FileCategory, Long> {
         val statsSizes = dashboardStats.value.categorySizes
-        return if (statsSizes.isNotEmpty()) statsSizes else repository.getCategoryStorageBreakdown()
+        if (statsSizes.values.any { it > 0L }) return statsSizes
+        val sqlCached = cachedSqlCategoryBreakdown
+        if (sqlCached.values.any { it > 0L }) return sqlCached
+        return statsSizes.ifEmpty { sqlCached }
     }
 
     suspend fun getDuplicates(): List<Pair<FileItem, FileItem>> {

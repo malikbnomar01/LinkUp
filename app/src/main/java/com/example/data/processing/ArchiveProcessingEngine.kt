@@ -1,7 +1,10 @@
 package com.example.data.processing
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.exception.ZipException
@@ -184,6 +187,7 @@ class ArchiveProcessingEngine {
             val totalSources = validSources.size.coerceAtLeast(1)
             var processedSourceBytes = 0L
             for ((index, source) in validSources.withIndex()) {
+                currentCoroutineContext().ensureActive()
                 if (source.canonicalPath == resolvedOutput.canonicalPath) continue
                 val sourceBytes = calculateSizeRecursive(source)
                 zipFile.isRunInThread = true
@@ -194,6 +198,7 @@ class ArchiveProcessingEngine {
                 }
                 val monitor = zipFile.progressMonitor
                 while (monitor.state == ProgressMonitor.State.BUSY) {
+                    currentCoroutineContext().ensureActive()
                     val subFraction = (monitor.percentDone.coerceIn(0, 100)) / 100f
                     val approxProcessed = (processedSourceBytes + (sourceBytes * subFraction).toLong())
                         .coerceAtMost(estimatedSize)
@@ -243,6 +248,9 @@ class ArchiveProcessingEngine {
                 )
                 is ToolResult.Error -> inspected
             }
+        } catch (e: CancellationException) {
+            if (resolvedOutput.exists()) resolvedOutput.delete()
+            throw e
         } catch (e: ZipException) {
             if (resolvedOutput.exists()) resolvedOutput.delete()
             ToolResult.Error(mapZipException(e), e)
@@ -332,6 +340,7 @@ class ArchiveProcessingEngine {
                 zip.extractAll(outputDir.absolutePath)
                 val monitor = zip.progressMonitor
                 while (monitor.state == ProgressMonitor.State.BUSY) {
+                    currentCoroutineContext().ensureActive()
                     val pct = monitor.percentDone.coerceIn(0, 99)
                     onProgress(
                         ArchiveProgress(
@@ -355,8 +364,9 @@ class ArchiveProcessingEngine {
             } else {
                 // Safe entry-by-entry extraction preserving existing files when duplicates occur
                 var processedBytes = 0L
-                val buffer = ByteArray(16 * 1024)
+                val buffer = ByteArray(32 * 1024)
                 for (header in headers) {
+                    currentCoroutineContext().ensureActive()
                     val rawTarget = File(outputDir, header.fileName)
                     if (header.isDirectory) {
                         rawTarget.mkdirs()
@@ -372,6 +382,7 @@ class ArchiveProcessingEngine {
                     zip.getInputStream(header).use { input ->
                         finalTarget.outputStream().use { out ->
                             while (true) {
+                                currentCoroutineContext().ensureActive()
                                 val read = input.read(buffer)
                                 if (read == -1) break
                                 out.write(buffer, 0, read)
@@ -412,6 +423,8 @@ class ArchiveProcessingEngine {
                 message = "Extracted ${extracted.size} files to ${outputDir.name}",
                 outputFile = outputDir
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: ZipException) {
             ToolResult.Error(mapZipException(e), e)
         } catch (e: IOException) {

@@ -14,6 +14,9 @@ import com.example.data.model.StorageDevice
 import com.example.data.model.StorageScanState
 import com.example.data.model.StorageSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
@@ -58,21 +61,141 @@ class FileManagerRepository(
         return favoritesPrefs.getBoolean(path, false) || favoritesPrefs.getBoolean(norm, false)
     }
 
+    @Volatile
+    private var lastFullScanAtMs: Long = 0L
+
+    @Volatile
+    private var lastMediaSignature: String? = null
+
+    @Volatile
+    private var cachedCategoryBreakdown: Map<FileCategory, Long> = emptyMap()
+
+    private fun readMediaStoreWatermark(): String {
+        return try {
+            val cols = arrayOf("COUNT(*) AS cnt", "MAX(${MediaStore.MediaColumns.DATE_MODIFIED}) AS max_mod")
+            context.contentResolver.query(
+                MediaStore.Files.getContentUri("external"),
+                cols,
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val cnt = cursor.getLong(0)
+                    val maxMod = cursor.getLong(1)
+                    "$cnt:$maxMod"
+                } else {
+                    ""
+                }
+            } ?: ""
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
     suspend fun scanAndIndexAll(
         customRoots: List<Pair<File, StorageSource>>? = null,
         includeMediaStore: Boolean = customRoots == null,
+        force: Boolean = false,
         onProgress: (StorageScanState) -> Unit = {}
     ): ScannedStorageResult = withContext(Dispatchers.IO) {
         val hiddenPaths = hiddenPathsProvider()
-        val result = scannerEngine.scanAllStorage(
-            customRoots = customRoots,
-            includeMediaStore = includeMediaStore,
-            favoritesLookup = { path -> isFavorite(path) },
-            excludedPathsNormalized = hiddenPaths,
-            onProgress = onProgress
-        )
-        indexedFileDao?.replaceIndex(result.items.map { IndexedFileEntity.fromFileItem(it) })
+        val now = System.currentTimeMillis()
+        val currentWatermark = if (!force && customRoots == null && includeMediaStore) {
+            readMediaStoreWatermark()
+        } else {
+            ""
+        }
+        val withinCooldown = (now - lastFullScanAtMs) < 25_000L
+        val watermarkUnchanged = currentWatermark.isNotEmpty() && currentWatermark == lastMediaSignature
+        if (!force && customRoots == null && (withinCooldown || watermarkUnchanged) && lastFullScanAtMs > 0L) {
+            val cached = getPersistedIndex()
+            if (cached.isNotEmpty()) {
+                val devices = scannerEngine.discoverStorageDevices()
+                val stats = scannerEngine.buildDashboardStats(cached, devices)
+                cachedCategoryBreakdown = stats.categorySizes
+                val state = StorageScanState(
+                    isScanning = false,
+                    progressFraction = 1f,
+                    scannedDirectories = stats.totalFoldersCount,
+                    discoveredFilesCount = stats.totalFilesCount,
+                    discoveredFoldersCount = stats.totalFoldersCount,
+                    lastScanTimeMillis = lastFullScanAtMs,
+                    statusMessage = "Indexed ${stats.totalFilesCount} files in ${stats.totalFoldersCount} folders"
+                )
+                onProgress(state)
+                return@withContext ScannedStorageResult(cached, devices, state, stats)
+            }
+        }
+
+        val existingSignatures = indexedFileDao?.getAllSignatures()?.associateBy { it.path }.orEmpty()
+
+        val result = coroutineScope {
+            val batchChannel = Channel<List<IndexedFileEntity>>(Channel.UNLIMITED)
+            val writerJob = launch(Dispatchers.IO) {
+                for (batch in batchChannel) {
+                    indexedFileDao?.upsertBatches(batch)
+                }
+            }
+            val scanned = scannerEngine.scanAllStorage(
+                customRoots = customRoots,
+                includeMediaStore = includeMediaStore,
+                favoritesLookup = { path -> isFavorite(path) },
+                excludedPathsNormalized = hiddenPaths,
+                onProgress = onProgress,
+                onBatchDiscovered = { batch ->
+                    if (existingSignatures.isEmpty()) {
+                        batchChannel.trySend(batch.map { IndexedFileEntity.fromFileItem(it) })
+                    } else {
+                        val delta = ArrayList<IndexedFileEntity>(batch.size)
+                        for (item in batch) {
+                            val entity = IndexedFileEntity.fromFileItem(item)
+                            val prev = existingSignatures[entity.path]
+                            if (prev == null ||
+                                prev.modifiedTime != entity.modifiedTime ||
+                                prev.sizeBytes != entity.sizeBytes ||
+                                prev.categoryName != entity.categoryName ||
+                                prev.isDirectory != entity.isDirectory
+                            ) {
+                                delta.add(entity)
+                            }
+                        }
+                        if (delta.isNotEmpty()) {
+                            batchChannel.trySend(delta)
+                        }
+                    }
+                }
+            )
+            batchChannel.close()
+            writerJob.join()
+            scanned
+        }
+
+        if (indexedFileDao != null && existingSignatures.isNotEmpty()) {
+            val scannedPaths = result.items.mapTo(HashSet(result.items.size)) { it.path }
+            val toDelete = existingSignatures.keys.filter { it !in scannedPaths }
+            toDelete.chunked(450).forEach { chunk ->
+                indexedFileDao.deleteByPaths(chunk)
+            }
+        }
+        cachedCategoryBreakdown = result.dashboardStats.categorySizes
+        if (customRoots == null) {
+            lastFullScanAtMs = System.currentTimeMillis()
+            if (includeMediaStore) {
+                lastMediaSignature = readMediaStoreWatermark()
+            }
+        }
         result
+    }
+
+    suspend fun getZipFilesIndexed(): List<FileItem> = withContext(Dispatchers.IO) {
+        val hiddenPaths = hiddenPathsProvider()
+        indexedFileDao?.getZipFiles()
+            ?.asSequence()
+            ?.filter { !isPathHiddenNormalized(StorageScannerEngine.normalizePathKey(it.path), hiddenPaths) }
+            ?.map { it.toFileItem(isFavorite(it.path)) }
+            ?.toList()
+            ?: emptyList()
     }
 
     suspend fun getPersistedIndex(): List<FileItem> = withContext(Dispatchers.IO) {
@@ -173,21 +296,22 @@ class FileManagerRepository(
         }
 
     fun mapToFileItem(file: File): FileItem {
-        val ext = if (file.isDirectory) "" else StorageScannerEngine.extractExtension(file.name)
-        val mime = if (file.isDirectory) {
+        val isDir = file.isDirectory
+        val ext = if (isDir) "" else StorageScannerEngine.extractExtension(file.name)
+        val mime = if (isDir) {
             "vnd.android.document/directory"
         } else {
             StorageScannerEngine.detectMimeType(file.name, ext, null)
         }
-        val category = StorageScannerEngine.determineCategory(ext, mime, file.absolutePath, file.isDirectory)
+        val category = StorageScannerEngine.determineCategory(ext, mime, file.absolutePath, isDir)
         val isFav = isFavorite(file.absolutePath)
         return FileItem(
             id = file.absolutePath,
             name = file.name,
             path = file.absolutePath,
-            sizeBytes = if (file.isDirectory) getFolderSize(file) else file.length(),
+            sizeBytes = if (isDir) 0L else file.length(),
             modifiedTime = file.lastModified(),
-            isDirectory = file.isDirectory,
+            isDirectory = isDir,
             extension = ext,
             category = category,
             source = StorageSource.LOCAL,
@@ -196,16 +320,6 @@ class FileManagerRepository(
             parentDirectory = file.parent ?: "",
             isHidden = file.name.startsWith(".")
         )
-    }
-
-    private fun getFolderSize(dir: File): Long {
-        var size = 0L
-        try {
-            dir.listFiles()?.forEach { child ->
-                size += if (child.isDirectory) 0L else child.length()
-            }
-        } catch (_: Exception) {}
-        return size
     }
 
     private fun isPathHiddenNormalized(normalizedPath: String, hiddenPaths: Set<String>): Boolean {
@@ -269,6 +383,16 @@ class FileManagerRepository(
 
     fun getFilesByCategory(category: FileCategory): List<FileItem> {
         val hiddenPaths = hiddenPathsProvider()
+        if (category == FileCategory.DOWNLOADS) {
+            val fromDao = kotlinx.coroutines.runBlocking {
+                indexedFileDao?.getDownloadFiles()?.map { it.toFileItem(isFavorite(it.path)) }
+            }
+            if (!fromDao.isNullOrEmpty()) {
+                return fromDao.filterNot {
+                    isPathHiddenNormalized(StorageScannerEngine.normalizePathKey(it.path), hiddenPaths)
+                }
+            }
+        }
         val indexed = kotlinx.coroutines.runBlocking { getPersistedIndex() }
         val pool = indexed.ifEmpty { getAllFilesRecursive() }
             .filterNot { isPathHiddenNormalized(StorageScannerEngine.normalizePathKey(it.path), hiddenPaths) }
@@ -623,12 +747,51 @@ class FileManagerRepository(
             .sortedByDescending { it.sizeBytes }
     }
 
-    fun getCategoryStorageBreakdown(): Map<FileCategory, Long> {
+    suspend fun getCategoryStorageBreakdownSuspend(): Map<FileCategory, Long> = withContext(Dispatchers.IO) {
         val result = LinkedHashMap<FileCategory, Long>()
         FileCategory.values().forEach { result[it] = 0L }
-        val pool = kotlinx.coroutines.runBlocking { getPersistedIndex() }.ifEmpty { getAllFilesRecursive() }
+        val dao = indexedFileDao
+        if (dao != null) {
+            val rows = runCatching { dao.getCategoryAggregates() }.getOrDefault(emptyList())
+            if (rows.isNotEmpty()) {
+                rows.forEach { row ->
+                    val cat = runCatching { FileCategory.valueOf(row.categoryName) }.getOrNull()
+                    if (cat != null) {
+                        result[cat] = (result[cat] ?: 0L) + row.totalBytes
+                    }
+                }
+                cachedCategoryBreakdown = result
+                return@withContext result
+            }
+        }
+        val pool = getPersistedIndex().ifEmpty { getAllFilesRecursive() }
         pool.filter { !it.isDirectory }.forEach { item ->
             result[item.category] = (result[item.category] ?: 0L) + item.sizeBytes
+        }
+        cachedCategoryBreakdown = result
+        result
+    }
+
+    fun getCategoryStorageBreakdown(): Map<FileCategory, Long> {
+        val cached = cachedCategoryBreakdown
+        if (cached.isNotEmpty()) return cached
+        val result = LinkedHashMap<FileCategory, Long>()
+        FileCategory.values().forEach { result[it] = 0L }
+        val dao = indexedFileDao
+        if (dao != null) {
+            val rows = runCatching {
+                kotlinx.coroutines.runBlocking { dao.getCategoryAggregates() }
+            }.getOrDefault(emptyList())
+            if (rows.isNotEmpty()) {
+                rows.forEach { row ->
+                    val cat = runCatching { FileCategory.valueOf(row.categoryName) }.getOrNull()
+                    if (cat != null) {
+                        result[cat] = (result[cat] ?: 0L) + row.totalBytes
+                    }
+                }
+                cachedCategoryBreakdown = result
+                return result
+            }
         }
         return result
     }

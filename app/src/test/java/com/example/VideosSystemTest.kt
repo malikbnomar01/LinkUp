@@ -876,7 +876,7 @@ class VideosSystemTest {
         composeRule.onNodeWithTag("video_options_grid_cut").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("video_cut_trimmer_dialog").assertIsDisplayed()
-        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.onNodeWithText("Close").performClick()
         composeRule.waitForIdle()
 
         // Reopen options -> Delete -> confirm moves video to Trash

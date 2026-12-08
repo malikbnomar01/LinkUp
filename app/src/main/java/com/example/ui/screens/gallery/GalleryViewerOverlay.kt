@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -98,7 +99,8 @@ fun GalleryViewerOverlay(
     onCopy: (GalleryImage, String) -> Unit = { _, _ -> },
     getQuickFolders: () -> List<File> = { emptyList() },
     listSubdirectories: suspend (String) -> List<File> = { emptyList() },
-    onCreateFolder: suspend (String, String) -> File? = { _, _ -> null }
+    onCreateFolder: suspend (String, String) -> File? = { _, _ -> null },
+    onOpenWith: (GalleryImage) -> Unit = {}
 ) {
     if (images.isEmpty()) {
         LaunchedEffect(Unit) { onClose() }
@@ -305,6 +307,27 @@ fun GalleryViewerOverlay(
                                 pendingDestinationTarget = currentImage to FileDestinationMode.COPY
                             },
                             modifier = Modifier.testTag("viewer_copy_menu_item")
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Open with",
+                                    color = GalleryPalette.TextPrimary,
+                                    fontSize = 14.sp
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.OpenInNew,
+                                    contentDescription = null,
+                                    tint = GalleryPalette.TextSecondary
+                                )
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenWith(currentImage)
+                            },
+                            modifier = Modifier.testTag("viewer_open_with_menu_item")
                         )
                         DropdownMenuItem(
                             text = {
@@ -551,10 +574,13 @@ private fun ZoomableGalleryPage(
         contentAlignment = Alignment.Center
     ) {
         SubcomposeAsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(image.effectiveModelData)
-                .crossfade(true)
-                .build(),
+            model = androidx.compose.runtime.remember(image.effectiveModelData) {
+                ImageRequest.Builder(context)
+                    .data(image.effectiveModelData)
+                    .size(1920)
+                    .crossfade(true)
+                    .build()
+            },
             contentDescription = image.name,
             contentScale = ContentScale.Fit,
             modifier = Modifier

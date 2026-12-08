@@ -299,6 +299,26 @@ class CloudStorageRepository(
             }
         }
 
+    private data class CachedFolderEntry(
+        val items: List<CloudFileItem>,
+        val cachedAtMs: Long
+    )
+
+    private val folderCache = java.util.concurrent.ConcurrentHashMap<String, CachedFolderEntry>()
+    private val folderCacheTtlMs = 30_000L
+
+    private fun folderCacheKey(accountId: String, folderIdOrPath: String): String =
+        "$accountId::${folderIdOrPath.ifBlank { "root" }}"
+
+    fun invalidateFolderCache(accountId: String, folderIdOrPath: String? = null) {
+        if (folderIdOrPath == null) {
+            val prefix = "$accountId::"
+            folderCache.keys.removeIf { it.startsWith(prefix) }
+        } else {
+            folderCache.remove(folderCacheKey(accountId, folderIdOrPath))
+        }
+    }
+
     suspend fun disconnectAccount(accountId: String): Boolean = withContext(Dispatchers.IO) {
         val account = accountStore.getSnapshot().firstOrNull { it.id == accountId }
         val tokens = tokenVault.getTokens(accountId)
@@ -307,20 +327,33 @@ class CloudStorageRepository(
         }
         tokenVault.removeTokens(accountId)
         accountStore.remove(accountId)
+        invalidateFolderCache(accountId)
         _downloadedLocalPaths.value = _downloadedLocalPaths.value.filterKeys { !it.startsWith("$accountId::") }
         true
     }
 
     suspend fun listFolder(
         accountId: String,
-        folderIdOrPath: String
+        folderIdOrPath: String,
+        forceRefresh: Boolean = false
     ): CloudOperationResult<List<CloudFileItem>> = withContext(Dispatchers.IO) {
+        val key = folderCacheKey(accountId, folderIdOrPath)
+        if (!forceRefresh) {
+            val cached = folderCache[key]
+            if (cached != null && (System.currentTimeMillis() - cached.cachedAtMs) <= folderCacheTtlMs) {
+                val annotated = cached.items.map { item ->
+                    item.copy(localCachedPath = getDownloadedPath(accountId, item.id))
+                }
+                return@withContext CloudOperationResult.Success(annotated)
+            }
+        }
         executeAuthenticated(accountId) { account, client, tokens ->
             when (val res = client.listFolder(account, tokens, folderIdOrPath)) {
                 is CloudOperationResult.Success -> {
                     val annotated = res.data.map { item ->
                         item.copy(localCachedPath = getDownloadedPath(accountId, item.id))
                     }
+                    folderCache[key] = CachedFolderEntry(annotated, System.currentTimeMillis())
                     CloudOperationResult.Success(annotated)
                 }
                 else -> res
@@ -337,9 +370,13 @@ class CloudStorageRepository(
         if (trimmed.isEmpty() || trimmed.contains('/')) {
             return@withContext CloudOperationResult.Error("Enter a valid folder name.")
         }
-        executeAuthenticated(accountId) { account, client, tokens ->
+        val res = executeAuthenticated(accountId) { account, client, tokens ->
             client.createFolder(account, tokens, parentFolderIdOrPath, trimmed)
         }
+        if (res is CloudOperationResult.Success) {
+            invalidateFolderCache(accountId, parentFolderIdOrPath)
+        }
+        res
     }
 
     suspend fun renameItem(
@@ -351,9 +388,13 @@ class CloudStorageRepository(
         if (trimmed.isEmpty() || trimmed.contains('/')) {
             return@withContext CloudOperationResult.Error("Enter a valid file or folder name.")
         }
-        executeAuthenticated(accountId) { account, client, tokens ->
+        val res = executeAuthenticated(accountId) { account, client, tokens ->
             client.renameItem(account, tokens, item, trimmed)
         }
+        if (res is CloudOperationResult.Success) {
+            invalidateFolderCache(accountId, item.parentId)
+        }
+        res
     }
 
     suspend fun moveItem(
@@ -361,9 +402,13 @@ class CloudStorageRepository(
         item: CloudFileItem,
         targetFolderIdOrPath: String
     ): CloudOperationResult<Unit> = withContext(Dispatchers.IO) {
-        executeAuthenticated(accountId) { account, client, tokens ->
+        val res = executeAuthenticated(accountId) { account, client, tokens ->
             client.moveItem(account, tokens, item, targetFolderIdOrPath)
         }
+        if (res is CloudOperationResult.Success) {
+            invalidateFolderCache(accountId)
+        }
+        res
     }
 
     suspend fun copyItem(
@@ -371,18 +416,26 @@ class CloudStorageRepository(
         item: CloudFileItem,
         targetFolderIdOrPath: String
     ): CloudOperationResult<Unit> = withContext(Dispatchers.IO) {
-        executeAuthenticated(accountId) { account, client, tokens ->
+        val res = executeAuthenticated(accountId) { account, client, tokens ->
             client.copyItem(account, tokens, item, targetFolderIdOrPath)
         }
+        if (res is CloudOperationResult.Success) {
+            invalidateFolderCache(accountId, targetFolderIdOrPath)
+        }
+        res
     }
 
     suspend fun deleteItem(
         accountId: String,
         item: CloudFileItem
     ): CloudOperationResult<Unit> = withContext(Dispatchers.IO) {
-        executeAuthenticated(accountId) { account, client, tokens ->
+        val res = executeAuthenticated(accountId) { account, client, tokens ->
             client.deleteItem(account, tokens, item)
         }
+        if (res is CloudOperationResult.Success) {
+            invalidateFolderCache(accountId, item.parentId)
+        }
+        res
     }
 
     suspend fun downloadCloudFile(
@@ -433,7 +486,7 @@ class CloudStorageRepository(
             return@withContext CloudOperationResult.Error("Local file is unavailable.")
         }
         val length = localFile.length()
-        executeAuthenticated(accountId) { account, client, tokens ->
+        val res = executeAuthenticated(accountId) { account, client, tokens ->
             client.uploadFile(
                 account = account,
                 tokens = tokens,
@@ -446,6 +499,10 @@ class CloudStorageRepository(
                 onProgress = onProgress
             )
         }
+        if (res is CloudOperationResult.Success) {
+            invalidateFolderCache(accountId, targetFolderIdOrPath)
+        }
+        res
     }
 
     suspend fun uploadContentUri(
@@ -456,7 +513,7 @@ class CloudStorageRepository(
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): CloudOperationResult<CloudFileItem> = withContext(Dispatchers.IO) {
         val meta = queryUriMeta(sourceUri)
-        executeAuthenticated(accountId) { account, client, tokens ->
+        val res = executeAuthenticated(accountId) { account, client, tokens ->
             client.uploadFile(
                 account = account,
                 tokens = tokens,
@@ -469,6 +526,10 @@ class CloudStorageRepository(
                 onProgress = onProgress
             )
         }
+        if (res is CloudOperationResult.Success) {
+            invalidateFolderCache(accountId, targetFolderIdOrPath)
+        }
+        res
     }
 
     private data class UriFileMeta(val fileName: String, val mimeType: String, val sizeBytes: Long)

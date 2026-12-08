@@ -66,8 +66,10 @@ class SettingsRepository(
 
     private val dataStore = context.linkUpSettingsDataStore
 
-    // Mirror to legacy SharedPreferences keys for seamless backward compatibility
-    private val legacyHiddenPrefs = context.getSharedPreferences("linkup_preferences", Context.MODE_PRIVATE)
+    // Mirror to legacy SharedPreferences keys lazily for seamless backward compatibility
+    private val legacyHiddenPrefs by lazy {
+        context.getSharedPreferences("linkup_preferences", Context.MODE_PRIVATE)
+    }
     private val defaultDownloadDir: String by lazy {
         LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.DOWNLOADED).absolutePath
     }
@@ -636,7 +638,8 @@ class SettingsRepository(
         // 3. Room Database Integrity Check
         val (dbOk, dbNoteCount) = try {
             val db = AppDatabase.getDatabase(context)
-            val dbIndexedCount = db.indexedFileDao().getAllSnapshot().size
+            val dao = db.indexedFileDao()
+            val dbIndexedCount = dao.getFileCount() + dao.getFolderCount()
             true to dbIndexedCount
         } catch (_: Exception) {
             false to 0

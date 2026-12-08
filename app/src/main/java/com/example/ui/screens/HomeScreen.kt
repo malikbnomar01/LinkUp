@@ -342,7 +342,7 @@ fun HomeScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "${dashboardStats.totalFilesCount} files • ${dashboardStats.totalFoldersCount} folders indexed",
+                                    text = "${dashboardStats.totalFilesCount} files • ${dashboardStats.totalFoldersCount} folders",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -372,25 +372,6 @@ fun HomeScreen(
                                     onClick = { onOpenStorageAnalyzer() }
                                 )
                             }
-                        }
-
-                        if (scanState.isScanning) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "${scanState.statusMessage} (${scanState.discoveredFilesCount} files)",
-                                fontSize = 10.sp,
-                                color = primaryAccent,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            LinearProgressIndicator(
-                                progress = { scanState.progressFraction.coerceIn(0f, 1f) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(2.dp)),
-                                color = primaryAccent
-                            )
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))

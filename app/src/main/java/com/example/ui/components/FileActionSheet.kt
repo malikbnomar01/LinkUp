@@ -76,6 +76,7 @@ fun FileActionSheet(
     onCut: (FileItem) -> Unit = {},
     onMoveToTrash: (FileItem) -> Unit = {},
     onUploadToCloud: (FileItem) -> Unit = {},
+    onOpenWith: (FileItem) -> Unit = {},
     showUploadToCloud: Boolean = true,
     confirmBeforeDelete: Boolean = true
 ) {
@@ -151,6 +152,16 @@ fun FileActionSheet(
                 icon = Icons.Default.OpenInNew,
                 onClick = { onDismiss(); onOpen(fileItem) }
             )
+
+            if (!fileItem.isDirectory && com.example.util.ImageIntentHelper.isImageFileItem(fileItem)) {
+                SheetActionItem(
+                    label = "Open with",
+                    icon = Icons.Default.OpenInNew,
+                    iconTint = primaryAccent,
+                    modifier = Modifier.testTag("file_action_sheet_open_with"),
+                    onClick = { onDismiss(); onOpenWith(fileItem) }
+                )
+            }
 
             SheetActionItem(
                 label = "Share",
@@ -356,11 +367,12 @@ private fun SheetActionItem(
     label: String,
     icon: ImageVector,
     iconTint: Color? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)

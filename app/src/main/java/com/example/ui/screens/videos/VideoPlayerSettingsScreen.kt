@@ -282,16 +282,6 @@ fun VideoPlayerSettingsScreen(
                     )
                     SettingsRowDivider()
                     VideoSettingsSwitchRow(
-                        title = "Show Music Videos in Audio Lists",
-                        subtitle = "Include video soundtracks alongside music library",
-                        checked = musicSettings.showMusicVideosInAudioLists,
-                        testTag = "vsettings_music_show_mv",
-                        onCheckedChange = { enabled ->
-                            onUpdateMusicSettings { it.copy(showMusicVideosInAudioLists = enabled) }
-                        }
-                    )
-                    SettingsRowDivider()
-                    VideoSettingsSwitchRow(
                         title = "Play Simultaneously with Other Apps",
                         subtitle = "Keep audio playing alongside other media apps",
                         checked = musicSettings.playSimultaneouslyWithOtherApps,

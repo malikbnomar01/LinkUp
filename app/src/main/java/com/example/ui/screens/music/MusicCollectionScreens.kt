@@ -186,9 +186,7 @@ fun MusicPlaylistsTab(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MusicPalette.SurfaceDark)
-                                .border(1.dp, MusicPalette.BorderSubtle, RoundedCornerShape(12.dp))
+                                .musicCardSurface(shape = RoundedCornerShape(12.dp))
                                 .clickable { selectedPlaylistId = playlist.id }
                                 .padding(10.dp)
                                 .testTag("music_playlist_card_${playlist.name}"),
@@ -402,9 +400,9 @@ private fun PlaylistDetailScreen(
             OutlinedButton(
                 onClick = { onPlayAll(true) },
                 enabled = tracks.isNotEmpty(),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MusicPalette.BorderSubtle),
+                border = androidx.compose.foundation.BorderStroke(1.dp, musicSecondaryBorderColor()),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = MusicPalette.SurfaceDark,
+                    containerColor = musicSecondaryContainerColor(),
                     contentColor = MusicPalette.TextPrimary
                 ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -446,12 +444,9 @@ private fun PlaylistDetailScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MusicPalette.SurfaceDark)
-                            .border(
-                                1.dp,
-                                if (track.path == currentTrackPath) MusicPalette.RedAccent else MusicPalette.BorderSubtle,
-                                RoundedCornerShape(12.dp)
+                            .musicCardSurface(
+                                shape = RoundedCornerShape(12.dp),
+                                isSelected = track.path == currentTrackPath
                             )
                     ) {
                         MusicTrackRow(
@@ -676,9 +671,9 @@ fun MusicFavoritesTab(
             OutlinedButton(
                 onClick = { onPlayAll(favorites, true) },
                 enabled = favorites.isNotEmpty(),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MusicPalette.BorderSubtle),
+                border = androidx.compose.foundation.BorderStroke(1.dp, musicSecondaryBorderColor()),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = MusicPalette.SurfaceDark,
+                    containerColor = musicSecondaryContainerColor(),
                     contentColor = MusicPalette.TextPrimary
                 ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),

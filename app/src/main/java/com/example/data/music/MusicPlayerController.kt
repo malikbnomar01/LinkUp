@@ -430,10 +430,14 @@ class MusicPlayerController(
         queueSource: List<MusicTrack> = _state.value.allTracks,
         queueTitle: String = inferQueueTitle(queueSource)
     ) {
-        val activeQueue = if (queueSource.any { it.path == track.path }) {
-            queueSource
+        if (!MusicFormatPolicy.isAudioOnlySupportedMusicTrack(context, track)) {
+            return
+        }
+        val filteredSource = queueSource.filter { MusicFormatPolicy.isAudioOnlySupportedMusicTrack(context, it) }
+        val activeQueue = if (filteredSource.any { it.path == track.path }) {
+            filteredSource
         } else {
-            listOf(track) + queueSource
+            listOf(track) + filteredSource
         }
         val index = activeQueue.indexOfFirst { it.path == track.path }.coerceAtLeast(0)
         loadAndStartTrack(
@@ -445,6 +449,9 @@ class MusicPlayerController(
     }
 
     fun playFileItem(fileItem: FileItem) {
+        if (!MusicFormatPolicy.isAudioOnlySupportedMusicItem(context, fileItem)) {
+            return
+        }
         val existing = allRawTracks.firstOrNull { it.path == fileItem.path }
         if (existing != null) {
             playTrack(existing, _state.value.allTracks.ifEmpty { listOf(existing) }, "All Songs")
@@ -474,8 +481,9 @@ class MusicPlayerController(
         shuffle: Boolean = false,
         queueTitle: String = inferQueueTitle(tracks)
     ) {
-        if (tracks.isEmpty()) return
-        val ordered = if (shuffle) tracks.shuffled() else tracks
+        val supported = tracks.filter { MusicFormatPolicy.isAudioOnlySupportedMusicTrack(context, it) }
+        if (supported.isEmpty()) return
+        val ordered = if (shuffle) supported.shuffled() else supported
         if (shuffle && !_state.value.isShuffleEnabled) {
             _state.value = _state.value.copy(isShuffleEnabled = true)
         }

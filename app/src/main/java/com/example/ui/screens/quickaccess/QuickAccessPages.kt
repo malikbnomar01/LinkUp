@@ -42,14 +42,17 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -64,6 +67,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -155,7 +160,8 @@ fun QuickAccessDownloadsPage(
     onBack: () -> Unit,
     externalSearchQuery: String = "",
     externalTypeFilter: com.example.ui.search.UnifiedSearchTypeFilter = com.example.ui.search.UnifiedSearchTypeFilter.ALL,
-    onClearExternalSearch: () -> Unit = {}
+    onClearExternalSearch: () -> Unit = {},
+    onOpenWithFile: (FileItem) -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
@@ -339,6 +345,7 @@ fun QuickAccessDownloadsPage(
                 }
             } else {
                 items(filteredDownloads, key = { it.path }) { file ->
+                    var menuExpanded by remember { mutableStateOf(false) }
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.6f else 0.8f)),
@@ -370,8 +377,44 @@ fun QuickAccessDownloadsPage(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            IconButton(onClick = { ShareHelper.shareFiles(context, listOf(file)) }) {
-                                Icon(Icons.Default.FolderOpen, contentDescription = "Open", tint = primaryAccent, modifier = Modifier.size(20.dp))
+                            Box {
+                                IconButton(
+                                    onClick = { menuExpanded = true },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = primaryAccent, modifier = Modifier.size(20.dp))
+                                }
+                                DropdownMenu(
+                                    expanded = menuExpanded,
+                                    onDismissRequest = { menuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Open", fontWeight = FontWeight.Medium) },
+                                        leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null, tint = primaryAccent) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onOpenFile(file)
+                                        }
+                                    )
+                                    if (!file.isDirectory && com.example.util.ImageIntentHelper.isImageFileItem(file)) {
+                                        DropdownMenuItem(
+                                            text = { Text("Open with", fontWeight = FontWeight.Medium) },
+                                            leadingIcon = { Icon(Icons.Default.OpenInNew, contentDescription = null, tint = primaryAccent) },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onOpenWithFile(file)
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Share", fontWeight = FontWeight.Medium) },
+                                        leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            ShareHelper.shareFiles(context, listOf(file))
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1059,10 +1102,7 @@ fun QuickAccessMusicPage(
 
     val tracks = remember(allTracks) {
         allTracks.filter {
-            !it.isDirectory && (
-                it.category == FileCategory.AUDIO ||
-                    it.extension.lowercase() in listOf("mp3", "flac", "wav", "m4a", "aac", "ogg", "opus")
-                )
+            com.example.data.music.MusicFormatPolicy.isAudioOnlySupportedMusicItem(context, it)
         }
     }
 

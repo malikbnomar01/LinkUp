@@ -130,14 +130,22 @@ class GalleryRepository(
             }
         }
 
-        // 2. Reconcile with LinkUp's verified local filesystem index (captures SD card / custom paths when available)
-        for (fileItem in indexedFileItems) {
+        // 2. Reconcile with LinkUp's verified local filesystem index (captures SD card / custom paths / SAF when available)
+        val effectiveIndexed = indexedFileItems.ifEmpty {
+            runCatching {
+                indexedFileDao?.getByCategory(FileCategory.IMAGES.name)?.map { it.toFileItem() } ?: emptyList()
+            }.getOrDefault(emptyList())
+        }
+        for (fileItem in effectiveIndexed) {
             if (fileItem.isDirectory) continue
             if (!isStrictImageFileItem(fileItem)) continue
             if (isInternalHiddenGalleryExclusion(fileItem.path)) continue
 
             val fileObj = File(fileItem.path)
-            if (fileItem.path.startsWith("/") && (!fileObj.exists() || !fileObj.isFile || fileObj.length() <= 0L)) {
+            if (fileItem.path.startsWith("/") &&
+                fileItem.contentUriString.isNullOrBlank() &&
+                (!fileObj.exists() || !fileObj.isFile || fileObj.length() <= 0L)
+            ) {
                 // Skip deleted, moved, or empty ghost entries
                 continue
             }

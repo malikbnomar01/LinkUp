@@ -1,5 +1,6 @@
 package com.example.data.processing
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
@@ -9,9 +10,11 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import android.util.Xml
+import com.example.MemoryTrimRegistry
 import com.example.data.local.StorageScannerEngine
 import com.example.data.model.DocumentClassifier
 import com.example.data.model.FileItem
+import com.example.util.DevicePerformanceManager
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.rendering.PDFRenderer
 import kotlinx.coroutines.Dispatchers
@@ -192,15 +195,34 @@ class DocumentContentEngine(
     private var openPfd: ParcelFileDescriptor? = null
     private var openRenderer: PdfRenderer? = null
 
-    private val pageBitmapCache = object : LruCache<String, Bitmap>(MAX_PAGE_CACHE_KB) {
+    private val initialProfile = DevicePerformanceManager.getProfile(appContext)
+    private val pageCacheLimitKb = initialProfile.pdfPageCacheKb.coerceAtLeast(4 * 1024)
+    private val thumbCacheLimitKb = initialProfile.pdfThumbCacheKb.coerceAtLeast(2 * 1024)
+
+    private val pageBitmapCache = object : LruCache<String, Bitmap>(pageCacheLimitKb) {
         override fun sizeOf(key: String, value: Bitmap): Int {
             return (value.byteCount / 1024).coerceAtLeast(1)
         }
     }
 
-    private val thumbnailCache = object : LruCache<String, Bitmap>(MAX_THUMB_CACHE_KB) {
+    private val thumbnailCache = object : LruCache<String, Bitmap>(thumbCacheLimitKb) {
         override fun sizeOf(key: String, value: Bitmap): Int {
             return (value.byteCount / 1024).coerceAtLeast(1)
+        }
+    }
+
+    init {
+        MemoryTrimRegistry.register { level ->
+            when {
+                level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
+                    synchronized(pageBitmapCache) { pageBitmapCache.evictAll() }
+                    synchronized(thumbnailCache) { thumbnailCache.evictAll() }
+                }
+                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                    synchronized(pageBitmapCache) { pageBitmapCache.trimToSize(pageCacheLimitKb / 4) }
+                    synchronized(thumbnailCache) { thumbnailCache.trimToSize(thumbCacheLimitKb / 4) }
+                }
+            }
         }
     }
 
@@ -256,7 +278,9 @@ class DocumentContentEngine(
         if (!file.exists() || !file.isFile || !file.canRead()) {
             return@withContext ToolResult.Error("PDF file is missing or unreadable.")
         }
-        val bucketWidth = ((targetWidthPx.coerceIn(320, 2800) + 63) / 64) * 64
+        val maxRenderWidth = DevicePerformanceManager.getProfile(appContext).pdfMaxRenderWidthPx
+            .coerceIn(720, 2200)
+        val bucketWidth = ((targetWidthPx.coerceIn(320, maxRenderWidth) + 63) / 64) * 64
         val canonical = StorageScannerEngine.safeCanonicalPath(file)
         val cacheKey = "$canonical|${file.lastModified()}|$pageIndexZeroBased|$bucketWidth"
         synchronized(pageBitmapCache) {
@@ -410,8 +434,12 @@ class DocumentContentEngine(
                 val bmp = renderer.renderImageWithDPI(safeIdx, dpi)
                 ToolResult.Success(bmp, "Rendered page ${safeIdx + 1}")
             }
-        } catch (e: Exception) {
-            ToolResult.Error("Unable to render PDF page: ${e.message ?: "Invalid or corrupted PDF"}", e)
+        } catch (t: Throwable) {
+            if (t is OutOfMemoryError) {
+                synchronized(pageBitmapCache) { pageBitmapCache.evictAll() }
+                synchronized(thumbnailCache) { thumbnailCache.evictAll() }
+            }
+            ToolResult.Error("Unable to render PDF page: ${t.message ?: "Insufficient memory or invalid PDF"}", t)
         }
     }
 

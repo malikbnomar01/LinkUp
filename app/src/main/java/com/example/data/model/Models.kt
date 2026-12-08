@@ -1,5 +1,6 @@
 package com.example.data.model
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -26,6 +27,7 @@ enum class FileCategory(val displayName: String) {
     NOTES("Notes")
 }
 
+@Immutable
 data class FileItem(
     val id: String,
     val name: String,
@@ -51,6 +53,7 @@ data class FileItem(
         }
 }
 
+@Immutable
 data class StorageDevice(
     val source: StorageSource,
     val totalBytes: Long,
@@ -82,6 +85,7 @@ data class StorageDevice(
     }
 }
 
+@Immutable
 data class StorageScanState(
     val isScanning: Boolean = false,
     val progressFraction: Float = 0f,
@@ -94,6 +98,7 @@ data class StorageScanState(
     val errorMessage: String? = null
 )
 
+@Immutable
 data class StorageDashboardStats(
     val totalBytes: Long = 0L,
     val usedBytes: Long = 0L,
@@ -153,6 +158,7 @@ data class NoteTag(
 )
 
 
+@Immutable
 data class ToolItem(
     val id: String,
     val title: String,
@@ -162,6 +168,7 @@ data class ToolItem(
     val isPro: Boolean = false
 )
 
+@Immutable
 data class NotificationItem(
     val id: String,
     val title: String,
@@ -171,6 +178,7 @@ data class NotificationItem(
     val type: String = "INFO" // "INFO", "SECURITY", "STORAGE", "TRANSFER"
 )
 
+@Immutable
 data class ExternalStorageAccount(
     val id: String,
     val name: String,

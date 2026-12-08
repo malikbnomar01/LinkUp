@@ -1,5 +1,6 @@
 package com.example.data.music
 
+import android.content.ComponentCallbacks2
 import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
@@ -10,10 +11,12 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Size
+import com.example.MemoryTrimRegistry
 import com.example.data.local.IndexedFileDao
 import com.example.data.local.StorageScannerEngine
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
+import com.example.util.DevicePerformanceManager
 import com.example.util.StoragePermissionHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,6 +25,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.UUID
 
 class MusicLibraryStore(private val context: Context) {
@@ -31,7 +35,36 @@ class MusicLibraryStore(private val context: Context) {
         File(context.cacheDir, "music_art").apply { if (!exists()) mkdirs() }
     }
 
-    private val metadataCache = mutableMapOf<String, EnrichedMeta>()
+    private val metadataCacheMaxEntries: Int
+        get() = DevicePerformanceManager.getProfile(context).musicMetaCacheMaxEntries.coerceAtLeast(250)
+
+    private val metadataCache: MutableMap<String, EnrichedMeta> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, EnrichedMeta>(256, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, EnrichedMeta>?): Boolean {
+                return size > metadataCacheMaxEntries
+            }
+        }
+    )
+
+    init {
+        MemoryTrimRegistry.register { level ->
+            when {
+                level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
+                    synchronized(metadataCache) { metadataCache.clear() }
+                }
+                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                    synchronized(metadataCache) {
+                        val targetSize = (metadataCacheMaxEntries / 4).coerceAtLeast(64)
+                        val iter = metadataCache.entries.iterator()
+                        while (metadataCache.size > targetSize && iter.hasNext()) {
+                            iter.next()
+                            iter.remove()
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     private data class EnrichedMeta(
         val modifiedTime: Long,
@@ -80,12 +113,7 @@ class MusicLibraryStore(private val context: Context) {
         private const val KEY_PLAY_SIMULTANEOUSLY = "music_play_simultaneously"
         private const val KEY_LAST_PLAYBACK_SNAPSHOT = "music_last_playback_snapshot"
 
-        val AUDIO_EXTENSIONS = setOf(
-            "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "amr", "3gp", "mid", "aiff", "alac", "mka"
-        )
-        private val MUSIC_VIDEO_EXTENSIONS = setOf(
-            "mp4", "mkv", "mov", "webm", "m4v"
-        )
+        val AUDIO_EXTENSIONS = MusicFormatPolicy.SUPPORTED_MUSIC_EXTENSIONS
         private val VOICE_RECORDING_HINTS = listOf(
             "voice", "recording", "recorder", "call_rec", "callrec", "voicenote", "ptt-", "aud-"
         )
@@ -409,6 +437,9 @@ class MusicLibraryStore(private val context: Context) {
                 isFavorite = favs.contains(path),
                 contentUriString = uriStr
             )
+            if (!MusicFormatPolicy.isAudioOnlySupportedMusicTrack(context, track)) {
+                return null
+            }
             PlaybackSnapshot(
                 track = track,
                 positionMs = obj.optLong("positionMs", 0L).coerceAtLeast(0L)
@@ -453,9 +484,9 @@ class MusicLibraryStore(private val context: Context) {
             }
         }
 
-        // 3. In-memory indexed files from repository
+        // 3. In-memory indexed files from repository (strictly MP3, MP3 HD, WAV audio-only)
         indexedOverride
-            .filter { isAudioCandidateItem(it, settings.showMusicVideosInAudioLists) }
+            .filter { isAudioCandidateItem(it) }
             .forEach { item ->
                 val key = normalizePath(item.path)
                 val existing = candidates[key]
@@ -472,24 +503,18 @@ class MusicLibraryStore(private val context: Context) {
 
         // 4. Persisted Room index fallback
         if (indexedFileDao != null) {
-            val categories = buildList {
-                add(FileCategory.AUDIO.name)
-                if (settings.showMusicVideosInAudioLists) add(FileCategory.VIDEOS.name)
-            }
-            categories.forEach { cat ->
-                runCatching { indexedFileDao.getByCategory(cat) }
-                    .getOrDefault(emptyList())
-                    .map { it.toFileItem() }
-                    .filter { isAudioCandidateItem(it, settings.showMusicVideosInAudioLists) }
-                    .forEach { item ->
-                        val key = normalizePath(item.path)
-                        if (!candidates.containsKey(key) &&
-                            isAccessibleCandidate(item, permState.hasPermission, canBrowseFs)
-                        ) {
-                            candidates[key] = RawAudioCandidate(fileItem = item)
-                        }
+            runCatching { indexedFileDao.getByCategory(FileCategory.AUDIO.name) }
+                .getOrDefault(emptyList())
+                .map { it.toFileItem() }
+                .filter { isAudioCandidateItem(it) }
+                .forEach { item ->
+                    val key = normalizePath(item.path)
+                    if (!candidates.containsKey(key) &&
+                        isAccessibleCandidate(item, permState.hasPermission, canBrowseFs)
+                    ) {
+                        candidates[key] = RawAudioCandidate(fileItem = item)
                     }
-            }
+                }
         }
 
         val enrichedRaw = candidates.values.map { candidate ->
@@ -515,7 +540,7 @@ class MusicLibraryStore(private val context: Context) {
     ): Pair<Int, List<MusicTrack>> = withContext(Dispatchers.IO) {
         val favs = getFavoritePaths()
         val audioFiles = files.filter { item ->
-            isAudioCandidateItem(item, settings.showMusicVideosInAudioLists)
+            isAudioCandidateItem(item)
         }.distinctBy { normalizePath(it.path) }
 
         val enriched = audioFiles.map { item ->
@@ -530,15 +555,9 @@ class MusicLibraryStore(private val context: Context) {
         enriched.size to filtered
     }
 
-    private fun isAudioCandidateItem(item: FileItem, includeMusicVideos: Boolean): Boolean {
+    private fun isAudioCandidateItem(item: FileItem): Boolean {
         if (item.isDirectory || isHiddenOrTrashPath(item.path)) return false
-        val ext = item.extension.ifBlank { item.name.substringAfterLast('.', "") }.lowercase()
-        val mime = item.mimeType.lowercase()
-        return item.category == FileCategory.AUDIO ||
-            ext in AUDIO_EXTENSIONS ||
-            mime.startsWith("audio/") ||
-            (includeMusicVideos &&
-                (item.category == FileCategory.VIDEOS || ext in MUSIC_VIDEO_EXTENSIONS || mime.startsWith("video/")))
+        return MusicFormatPolicy.isAudioOnlySupportedMusicItem(context, item)
     }
 
     private fun isAccessibleCandidate(
@@ -650,9 +669,14 @@ class MusicLibraryStore(private val context: Context) {
                     val ext = displayName.substringAfterLast('.', "").lowercase()
                     val mime = (if (mimeCol >= 0) cursor.getString(mimeCol) else null)
                         ?.takeIf { it.isNotBlank() }
-                        ?: if (ext.isNotBlank()) "audio/$ext" else "audio/mpeg"
+                        ?: when (ext) {
+                            "mp3" -> "audio/mpeg"
+                            "mp3hd" -> "audio/mp3hd"
+                            "wav", "wave" -> "audio/wav"
+                            else -> if (ext.isNotBlank()) "audio/$ext" else "audio/mpeg"
+                        }
 
-                    if (!mime.startsWith("audio/", ignoreCase = true) && ext !in AUDIO_EXTENSIONS) continue
+                    if (!MusicFormatPolicy.isSupportedMusicFormat(ext, displayName, mime)) continue
 
                     val sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
                     val rawMod = if (modCol >= 0) cursor.getLong(modCol) else 0L
@@ -661,6 +685,9 @@ class MusicLibraryStore(private val context: Context) {
                         rawMod > 0L -> rawMod * 1000L
                         rawAdded > 0L -> rawAdded * 1000L
                         else -> System.currentTimeMillis()
+                    }
+                    if (MusicFormatPolicy.containsVideoStream(context, path, contentUri, modifiedMs, sizeBytes)) {
+                        continue
                     }
                     val durationMs = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
                     val rawArtist = if (artistCol >= 0) cursor.getString(artistCol)?.trim() else null
@@ -737,7 +764,16 @@ class MusicLibraryStore(private val context: Context) {
                     visitDir(child, depth + 1)
                 } else if (child.isFile) {
                     val ext = child.extension.lowercase()
-                    if (ext in AUDIO_EXTENSIONS && child.length() > 0L) {
+                    if (ext in MusicFormatPolicy.SUPPORTED_MUSIC_EXTENSIONS &&
+                        child.length() > 0L &&
+                        !MusicFormatPolicy.containsVideoStream(
+                            context = context,
+                            path = child.absolutePath,
+                            contentUriString = null,
+                            modifiedMs = child.lastModified(),
+                            sizeBytes = child.length()
+                        )
+                    ) {
                         val canonical = normalizePath(child.absolutePath)
                         if (seen.add(canonical)) {
                             val item = FileItem(
@@ -987,13 +1023,13 @@ class MusicLibraryStore(private val context: Context) {
 
     private fun hasEmbeddedArtworkHeader(file: File, rawExtension: String): Boolean {
         val ext = rawExtension.ifBlank { file.extension }.lowercase()
-        if (ext !in setOf("mp3", "flac", "m4a", "m4b", "alac", "mp4", "ogg", "opus")) {
+        if (ext !in setOf("mp3", "mp3hd")) {
             return false
         }
         return runCatching {
             file.inputStream().use { input ->
                 when (ext) {
-                    "mp3" -> {
+                    "mp3", "mp3hd" -> {
                         val header = ByteArray(10)
                         if (input.read(header) < 10) return@use false
                         if (header[0] != 'I'.code.toByte() ||
@@ -1136,7 +1172,14 @@ class MusicLibraryStore(private val context: Context) {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !contentUriString.isNullOrBlank()) {
             val loaded = runCatching {
-                val bmp = context.contentResolver.loadThumbnail(Uri.parse(contentUriString), Size(320, 320), null)
+                val targetDim = DevicePerformanceManager.getProfile(context)
+                    .thumbnailTargetPx
+                    .coerceIn(160, 480)
+                val bmp = context.contentResolver.loadThumbnail(
+                    Uri.parse(contentUriString),
+                    Size(targetDim, targetDim),
+                    null
+                )
                 FileOutputStream(outArt).use { out ->
                     bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
                 }
@@ -1192,7 +1235,9 @@ class MusicLibraryStore(private val context: Context) {
                 }
             }
         }
-        metadataCache.replaceAll { _, meta -> meta.copy(artworkPath = null) }
+        synchronized(metadataCache) {
+            metadataCache.replaceAll { _, meta -> meta.copy(artworkPath = null) }
+        }
         return freed
     }
 

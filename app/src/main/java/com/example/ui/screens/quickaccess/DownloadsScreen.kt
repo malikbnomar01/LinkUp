@@ -120,6 +120,7 @@ fun DownloadsScreen(
     externalSearchQuery: String = "",
     externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
     onClearExternalSearch: () -> Unit = {},
+    onOpenWithItem: (FileItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
@@ -454,7 +455,8 @@ fun DownloadsScreen(
                                         onDeleteItem(item)
                                     }
                                 },
-                                onDetails = { itemForDetails = item }
+                                onDetails = { itemForDetails = item },
+                                onOpenWith = { onOpenWithItem(item) }
                             )
                         }
                     }
@@ -529,7 +531,8 @@ private fun DownloadItemRow(
     onCopy: () -> Unit,
     onToggleFavorite: () -> Unit,
     onDelete: () -> Unit,
-    onDetails: () -> Unit
+    onDetails: () -> Unit,
+    onOpenWith: () -> Unit = {}
 ) {
     val appPrefs = LocalAppPreferences.current
     val (icon, iconColor) = remember(item.path, item.isDirectory, item.extension) {
@@ -651,6 +654,23 @@ private fun DownloadItemRow(
                         },
                         modifier = Modifier.testTag("download_menu_open_${item.name}")
                     )
+                    if (!item.isDirectory && com.example.util.ImageIntentHelper.isImageFileItem(item)) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_open_with), fontWeight = FontWeight.Medium) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = null,
+                                    tint = primaryAccent
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenWith()
+                            },
+                            modifier = Modifier.testTag("download_menu_open_with_${item.name}")
+                        )
+                    }
                     if (!item.isDirectory) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.documents_menu_share), fontWeight = FontWeight.Medium) },

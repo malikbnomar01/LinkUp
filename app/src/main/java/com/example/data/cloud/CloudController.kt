@@ -239,12 +239,16 @@ class CloudController(
         val current = _browserState.value
         val accountId = current.activeAccountId ?: return
         _browserState.value = current.copy(isLoading = true, error = null)
-        loadFolderInternal(accountId, current.currentFolderId)
+        loadFolderInternal(accountId, current.currentFolderId, forceRefresh = true)
     }
 
-    private fun loadFolderInternal(accountId: String, folderIdOrPath: String) {
+    private fun loadFolderInternal(
+        accountId: String,
+        folderIdOrPath: String,
+        forceRefresh: Boolean = false
+    ) {
         scope.launch {
-            when (val res = repository.listFolder(accountId, folderIdOrPath)) {
+            when (val res = repository.listFolder(accountId, folderIdOrPath, forceRefresh = forceRefresh)) {
                 is CloudOperationResult.Success -> {
                     if (_browserState.value.activeAccountId == accountId &&
                         _browserState.value.currentFolderId == folderIdOrPath

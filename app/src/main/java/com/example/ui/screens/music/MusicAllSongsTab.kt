@@ -183,9 +183,7 @@ fun MusicAllSongsTab(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 3.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(MusicPalette.SurfaceDark)
-                .border(1.dp, MusicPalette.BorderSubtle, RoundedCornerShape(10.dp))
+                .musicCardSurface(shape = RoundedCornerShape(10.dp))
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
@@ -238,9 +236,7 @@ fun MusicAllSongsTab(
                     onClick = { showSortMenu = true },
                     modifier = Modifier
                         .size(42.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MusicPalette.SurfaceDark)
-                        .border(1.dp, MusicPalette.BorderSubtle, RoundedCornerShape(10.dp))
+                        .musicCardSurface(shape = RoundedCornerShape(10.dp))
                         .testTag("music_sort_button")
                 ) {
                     Icon(
@@ -307,12 +303,9 @@ fun MusicAllSongsTab(
                 onClick = { showFiltersBar = !showFiltersBar },
                 modifier = Modifier
                     .size(42.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (filterActive || showFiltersBar) MusicPalette.RedAccentSoft else MusicPalette.SurfaceDark)
-                    .border(
-                        1.dp,
-                        if (filterActive || showFiltersBar) MusicPalette.RedAccent else MusicPalette.BorderSubtle,
-                        RoundedCornerShape(10.dp)
+                    .musicCardSurface(
+                        shape = RoundedCornerShape(10.dp),
+                        isSelected = filterActive || showFiltersBar
                     )
                     .testTag("music_filter_button")
             ) {
@@ -411,9 +404,9 @@ fun MusicAllSongsTab(
                                     }
                                     OutlinedButton(
                                         onClick = { onPlayAll(displayedTracks, true) },
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, MusicPalette.BorderSubtle),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, musicSecondaryBorderColor()),
                                         colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = MusicPalette.SurfaceDark,
+                                            containerColor = musicSecondaryContainerColor(),
                                             contentColor = MusicPalette.TextPrimary
                                         ),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -467,9 +460,7 @@ fun MusicAllSongsTab(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MusicPalette.SurfaceDark)
-                                        .border(1.dp, MusicPalette.BorderSubtle, RoundedCornerShape(12.dp))
+                                        .musicCardSurface(shape = RoundedCornerShape(12.dp))
                                         .clickable { drillDown = AllSongsDrillDown.Artist(artist) }
                                         .padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -536,9 +527,7 @@ fun MusicAllSongsTab(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(MusicPalette.SurfaceDark)
-                                        .border(1.dp, MusicPalette.BorderSubtle, RoundedCornerShape(14.dp))
+                                        .musicCardSurface(shape = RoundedCornerShape(14.dp))
                                         .clickable { drillDown = AllSongsDrillDown.Album(album) }
                                         .padding(8.dp)
                                 ) {
@@ -613,9 +602,7 @@ fun MusicAllSongsTab(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MusicPalette.SurfaceDark)
-                                        .border(1.dp, MusicPalette.BorderSubtle, RoundedCornerShape(12.dp))
+                                        .musicCardSurface(shape = RoundedCornerShape(12.dp))
                                         .clickable { drillDown = AllSongsDrillDown.Folder(folder) }
                                         .padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -757,9 +744,9 @@ private fun AllSongsDetailView(
             OutlinedButton(
                 onClick = { onPlayAll(tracks, true) },
                 enabled = tracks.isNotEmpty(),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MusicPalette.BorderSubtle),
+                border = androidx.compose.foundation.BorderStroke(1.dp, musicSecondaryBorderColor()),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = MusicPalette.SurfaceDark,
+                    containerColor = musicSecondaryContainerColor(),
                     contentColor = MusicPalette.TextPrimary
                 ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -811,12 +798,15 @@ private fun MusicFilterChip(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) MusicPalette.RedAccent else MusicPalette.SurfaceDark)
-            .border(
-                width = 1.dp,
-                color = if (selected) MusicPalette.RedAccent else MusicPalette.BorderSubtle,
-                shape = RoundedCornerShape(14.dp)
+            .then(
+                if (selected) {
+                    Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MusicPalette.RedAccent)
+                        .border(1.dp, MusicPalette.RedAccent, RoundedCornerShape(14.dp))
+                } else {
+                    Modifier.musicCardSurface(shape = RoundedCornerShape(14.dp))
+                }
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -824,7 +814,7 @@ private fun MusicFilterChip(
     ) {
         Text(
             text = label,
-            color = if (selected) MusicPalette.OnAccent else MusicPalette.TextSecondary,
+            color = if (selected) MusicPalette.OnAccent else MusicPalette.TextPrimary,
             fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
         )

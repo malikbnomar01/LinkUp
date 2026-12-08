@@ -149,85 +149,90 @@ fun MusicMainScreen(
                 .fillMaxSize()
                 .background(screenBg)
         ) {
-            // Minimalist Pure Black Header
-            Row(
+            // Theme-adaptive LinkUp Header + 5-Category Navigation Bar
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .musicCardSurface(shape = RoundedCornerShape(0.dp))
             ) {
-                IconButton(
-                    onClick = onBack,
+                Row(
                     modifier = Modifier
-                        .size(48.dp)
-                        .testTag("music_back_button")
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MusicPalette.TextPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Music",
-                        color = MusicPalette.TextPrimary,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (state.isLoadingLibrary && state.allTracks.isEmpty()) {
-                            "Scanning audio..."
-                        } else {
-                            "${state.allTracks.size} songs • ${state.playlists.size} playlists"
-                        },
-                        color = MusicPalette.TextSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        val launched = MusicWidgetUpdater.requestPinMusicWidget(context)
-                        onShowMessage(
-                            if (launched) "Pin widget prompt opened"
-                            else "Long-press home screen > Widgets > LinkUp Music to add."
-                        )
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("music_pin_widget_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Widgets,
-                        contentDescription = "Pin Music Widget to Home Screen",
-                        tint = MusicPalette.TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                if (state.currentTrack != null) {
-                    Spacer(modifier = Modifier.width(4.dp))
                     IconButton(
-                        onClick = onOpenFullPlayer,
+                        onClick = onBack,
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(MusicPalette.RedAccentSoft)
-                            .border(1.dp, MusicPalette.RedAccent.copy(alpha = 0.45f), CircleShape)
-                            .testTag("music_header_now_playing")
+                            .size(48.dp)
+                            .testTag("music_back_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.GraphicEq,
-                            contentDescription = "Open Full Player",
-                            tint = MusicPalette.RedAccent,
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MusicPalette.TextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Music",
+                            color = MusicPalette.TextPrimary,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (state.isLoadingLibrary && state.allTracks.isEmpty()) {
+                                "Scanning audio..."
+                            } else {
+                                "${state.allTracks.size} songs • ${state.playlists.size} playlists"
+                            },
+                            color = MusicPalette.TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            val launched = MusicWidgetUpdater.requestPinMusicWidget(context)
+                            onShowMessage(
+                                if (launched) "Pin widget prompt opened"
+                                else "Long-press home screen > Widgets > LinkUp Music to add."
+                            )
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("music_pin_widget_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Widgets,
+                            contentDescription = "Pin Music Widget to Home Screen",
+                            tint = MusicPalette.TextSecondary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
+
+                    if (state.currentTrack != null) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        IconButton(
+                            onClick = onOpenFullPlayer,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(MusicPalette.RedAccentSoft)
+                                .border(1.dp, MusicPalette.RedAccent.copy(alpha = 0.45f), CircleShape)
+                                .testTag("music_header_now_playing")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.GraphicEq,
+                                contentDescription = "Open Full Player",
+                                tint = MusicPalette.RedAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                 }
-            }
 
             // 5-Category Navigation Bar (Strictly: All Songs, Playlists, Favorites, Recently Played, Settings)
             Row(
@@ -252,12 +257,15 @@ fun MusicMainScreen(
                     Row(
                         modifier = Modifier
                             .height(34.dp)
-                            .clip(RoundedCornerShape(17.dp))
-                            .background(if (selected) MusicPalette.RedAccent else MusicPalette.SurfaceDark)
-                            .border(
-                                width = 1.dp,
-                                color = if (selected) MusicPalette.RedAccent else MusicPalette.BorderSubtle,
-                                shape = RoundedCornerShape(17.dp)
+                            .then(
+                                if (selected) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(17.dp))
+                                        .background(MusicPalette.RedAccent)
+                                        .border(1.dp, MusicPalette.RedAccent, RoundedCornerShape(17.dp))
+                                } else {
+                                    Modifier.musicCardSurface(shape = RoundedCornerShape(17.dp))
+                                }
                             )
                             .clickable { selectedSection = section }
                             .padding(horizontal = 10.dp)
@@ -284,13 +292,13 @@ fun MusicMainScreen(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(
                                         if (selected) MusicPalette.OnAccent.copy(alpha = 0.22f)
-                                        else MusicPalette.SurfaceElevated
+                                        else MusicPalette.RedAccentSoft
                                     )
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                             ) {
                                 Text(
                                     text = badgeCount.toString(),
-                                    color = if (selected) MusicPalette.OnAccent else MusicPalette.TextSecondary,
+                                    color = if (selected) MusicPalette.OnAccent else MusicPalette.RedAccent,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -299,13 +307,14 @@ fun MusicMainScreen(
                     }
                 }
             }
+            }
 
-            HorizontalDivider(color = MusicPalette.BorderSubtle.copy(alpha = 0.55f))
+            HorizontalDivider(color = MusicPalette.BorderSubtle.copy(alpha = 0.45f))
 
             if (state.isLoadingLibrary) {
                 LinearProgressIndicator(
                     color = MusicPalette.RedAccent,
-                    trackColor = MusicPalette.SurfaceDark,
+                    trackColor = MusicPalette.SurfaceElevated.copy(alpha = 0.45f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(2.dp)
@@ -560,9 +569,7 @@ private fun MusicPermissionBanner(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MusicPalette.SurfaceDark)
-            .border(1.dp, MusicPalette.RedAccent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .musicCardSurface(shape = RoundedCornerShape(14.dp), isSelected = true)
             .padding(12.dp)
             .testTag("music_permission_banner"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -598,9 +605,9 @@ private fun MusicPermissionBanner(
             }
             OutlinedButton(
                 onClick = onSettingsClick,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MusicPalette.BorderSubtle),
+                border = androidx.compose.foundation.BorderStroke(1.dp, musicSecondaryBorderColor()),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = MusicPalette.SurfaceElevated,
+                    containerColor = musicSecondaryContainerColor(),
                     contentColor = MusicPalette.TextPrimary
                 ),
                 shape = RoundedCornerShape(10.dp),

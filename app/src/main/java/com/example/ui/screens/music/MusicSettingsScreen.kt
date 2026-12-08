@@ -560,9 +560,7 @@ private fun SettingsGroupCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(MusicPalette.SurfaceDark)
-                .border(1.dp, MusicPalette.BorderSubtle, RoundedCornerShape(14.dp))
+                .musicCardSurface(shape = RoundedCornerShape(14.dp))
         ) {
             content()
         }
@@ -572,7 +570,7 @@ private fun SettingsGroupCard(
 @Composable
 private fun SettingsDivider() {
     HorizontalDivider(
-        color = MusicPalette.BorderSubtle,
+        color = MusicPalette.BorderSubtle.copy(alpha = 0.6f),
         modifier = Modifier.padding(horizontal = 12.dp)
     )
 }
@@ -597,7 +595,7 @@ private fun SettingsSwitchRow(
             modifier = Modifier
                 .size(36.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(MusicPalette.SurfaceElevated),
+                .background(MusicPalette.RedAccentSoft),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, contentDescription = null, tint = MusicPalette.RedAccent, modifier = Modifier.size(19.dp))
@@ -639,7 +637,7 @@ private fun SettingsActionRow(
             modifier = Modifier
                 .size(36.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(MusicPalette.SurfaceElevated),
+                .background(MusicPalette.RedAccentSoft),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, contentDescription = null, tint = MusicPalette.RedAccent, modifier = Modifier.size(19.dp))

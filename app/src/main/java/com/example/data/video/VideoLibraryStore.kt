@@ -66,8 +66,19 @@ class VideoLibraryStore(
             }
         }
 
-        // 3. Indexed files passed in memory
-        indexedOverride.filter { isVideoFileItem(it) }.forEach { item ->
+        // 3. Indexed files passed in memory (including music-extension containers with video streams)
+        indexedOverride.filter { item ->
+            isVideoFileItem(item) || (
+                com.example.data.music.MusicFormatPolicy.isSupportedMusicFileItem(item) &&
+                    com.example.data.music.MusicFormatPolicy.containsVideoStream(
+                        context = context,
+                        path = item.path,
+                        contentUriString = item.contentUriString,
+                        modifiedMs = item.modifiedTime,
+                        sizeBytes = item.sizeBytes
+                    )
+                )
+        }.forEach { item ->
             val entry = fromFileItem(item)
             if (entry != null) {
                 val existing = combined[entry.normalizedPath]
@@ -87,6 +98,25 @@ class VideoLibraryStore(
             }.getOrDefault(emptyList()).forEach { entity ->
                 val item = entity.toFileItem()
                 if (isVideoFileItem(item)) {
+                    val entry = fromFileItem(item)
+                    if (entry != null && !combined.containsKey(entry.normalizedPath)) {
+                        combined[entry.normalizedPath] = entry
+                    }
+                }
+            }
+            runCatching {
+                dao.getByCategory(FileCategory.AUDIO.name)
+            }.getOrDefault(emptyList()).forEach { entity ->
+                val item = entity.toFileItem()
+                if (com.example.data.music.MusicFormatPolicy.isSupportedMusicFileItem(item) &&
+                    com.example.data.music.MusicFormatPolicy.containsVideoStream(
+                        context = context,
+                        path = item.path,
+                        contentUriString = item.contentUriString,
+                        modifiedMs = item.modifiedTime,
+                        sizeBytes = item.sizeBytes
+                    )
+                ) {
                     val entry = fromFileItem(item)
                     if (entry != null && !combined.containsKey(entry.normalizedPath)) {
                         combined[entry.normalizedPath] = entry
@@ -447,7 +477,18 @@ class VideoLibraryStore(
                     visitDir(child, depth + 1)
                 } else if (child.isFile) {
                     val ext = child.extension.lowercase()
-                    if (ext in VIDEO_EXTENSIONS && child.length() > 0L) {
+                    val isDirectVideo = ext in VIDEO_EXTENSIONS
+                    val isMixedVideoInAudioExt = !isDirectVideo &&
+                        ext in com.example.data.music.MusicFormatPolicy.SUPPORTED_MUSIC_EXTENSIONS &&
+                        child.length() > 0L &&
+                        com.example.data.music.MusicFormatPolicy.containsVideoStream(
+                            context = context,
+                            path = child.absolutePath,
+                            contentUriString = null,
+                            modifiedMs = child.lastModified(),
+                            sizeBytes = child.length()
+                        )
+                    if ((isDirectVideo || isMixedVideoInAudioExt) && child.length() > 0L) {
                         val norm = normalizePath(child.absolutePath)
                         if (seen.add(norm)) {
                             result.add(

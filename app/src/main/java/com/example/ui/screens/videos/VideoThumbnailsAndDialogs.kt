@@ -1,5 +1,6 @@
 package com.example.ui.screens.videos
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
@@ -81,61 +82,135 @@ import com.example.data.video.VideoCategory
 import com.example.data.video.VideoItem
 import com.example.data.video.VideoSubtitleTrack
 import com.example.data.video.formatVideoDuration
+import com.example.MemoryTrimRegistry
 import com.example.ui.theme.DarkPrimaryBackground
+import com.example.util.DevicePerformanceManager
 import com.example.util.LocalAppPreferences
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 
 private object VideoThumbnailCache {
-    private val cache = object : LruCache<String, Bitmap>(48) {}
+    @Volatile
+    private var maxCacheKb = 12 * 1024
+
+    private val cache = object : LruCache<String, Bitmap>(maxCacheKb) {
+        override fun sizeOf(key: String, value: Bitmap): Int {
+            return (value.byteCount / 1024).coerceAtLeast(1)
+        }
+    }
+
+    init {
+        MemoryTrimRegistry.register { level ->
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+                cache.evictAll()
+            } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+                cache.trimToSize((maxCacheKb / 4).coerceAtLeast(1024))
+            }
+        }
+    }
+
+    fun configureForDevice(context: Context) {
+        val targetKb = DevicePerformanceManager.getProfile(context).videoThumbCacheKb.coerceAtLeast(4 * 1024)
+        if (targetKb != maxCacheKb) {
+            maxCacheKb = targetKb
+            cache.resize(targetKb)
+        }
+    }
 
     fun get(key: String): Bitmap? = cache.get(key)
     fun put(key: String, bitmap: Bitmap) {
-        cache.put(key, bitmap)
+        if (!bitmap.isRecycled) {
+            cache.put(key, bitmap)
+        }
+    }
+    fun evictAll() {
+        cache.evictAll()
     }
 }
 
+private val videoThumbSemaphoreLow = Semaphore(2)
+private val videoThumbSemaphoreBalanced = Semaphore(3)
+private val videoThumbSemaphoreHigh = Semaphore(4)
+
 private suspend fun loadVideoThumbnailBitmap(context: Context, video: VideoItem): Bitmap? {
+    VideoThumbnailCache.configureForDevice(context)
     VideoThumbnailCache.get(video.normalizedPath)?.let { return it }
+    val perfProfile = DevicePerformanceManager.getProfile(context)
+    val thumbDim = perfProfile.videoThumbMaxDimPx.coerceIn(192, 480)
+    val decodeSemaphore = when {
+        perfProfile.videoThumbConcurrency <= 2 -> videoThumbSemaphoreLow
+        perfProfile.videoThumbConcurrency >= 4 -> videoThumbSemaphoreHigh
+        else -> videoThumbSemaphoreBalanced
+    }
+
     return withContext(Dispatchers.IO) {
-        var bmp: Bitmap? = null
-        val contentUri = video.contentUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
-        if (contentUri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            bmp = runCatching {
-                context.contentResolver.loadThumbnail(contentUri, Size(480, 480), null)
-            }.getOrNull()
-        }
-        if (bmp == null) {
-            val file = File(video.path)
-            if (file.exists() && file.isFile && file.canRead()) {
-                val retriever = MediaMetadataRetriever()
-                bmp = try {
-                    retriever.setDataSource(file.absolutePath)
-                    retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                        ?: retriever.frameAtTime
-                } catch (_: Throwable) {
-                    null
-                } finally {
-                    runCatching { retriever.release() }
+        VideoThumbnailCache.get(video.normalizedPath)?.let { return@withContext it }
+        decodeSemaphore.withPermit {
+            VideoThumbnailCache.get(video.normalizedPath)?.let { return@withPermit it }
+            var bmp: Bitmap? = null
+            try {
+                val contentUri = video.contentUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                if (contentUri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    bmp = runCatching {
+                        context.contentResolver.loadThumbnail(contentUri, Size(thumbDim, thumbDim), null)
+                    }.getOrNull()
                 }
-            } else if (contentUri != null) {
-                val retriever = MediaMetadataRetriever()
-                bmp = try {
-                    retriever.setDataSource(context, contentUri)
-                    retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                        ?: retriever.frameAtTime
-                } catch (_: Throwable) {
-                    null
-                } finally {
-                    runCatching { retriever.release() }
+                if (bmp == null) {
+                    val file = File(video.path)
+                    if (file.exists() && file.isFile && file.canRead()) {
+                        val retriever = MediaMetadataRetriever()
+                        bmp = try {
+                            retriever.setDataSource(file.absolutePath)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                retriever.getScaledFrameAtTime(
+                                    1_000_000L,
+                                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                    thumbDim,
+                                    thumbDim
+                                ) ?: retriever.frameAtTime
+                            } else {
+                                retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                    ?: retriever.frameAtTime
+                            }
+                        } catch (_: Throwable) {
+                            null
+                        } finally {
+                            runCatching { retriever.release() }
+                        }
+                    } else if (contentUri != null) {
+                        val retriever = MediaMetadataRetriever()
+                        bmp = try {
+                            retriever.setDataSource(context, contentUri)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                retriever.getScaledFrameAtTime(
+                                    1_000_000L,
+                                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                    thumbDim,
+                                    thumbDim
+                                ) ?: retriever.frameAtTime
+                            } else {
+                                retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                    ?: retriever.frameAtTime
+                            }
+                        } catch (_: Throwable) {
+                            null
+                        } finally {
+                            runCatching { retriever.release() }
+                        }
+                    }
                 }
+            } catch (t: Throwable) {
+                if (t is OutOfMemoryError) {
+                    VideoThumbnailCache.evictAll()
+                }
+                bmp = null
             }
+            bmp?.let { VideoThumbnailCache.put(video.normalizedPath, it) }
+            bmp
         }
-        if (bmp != null) {
-            VideoThumbnailCache.put(video.normalizedPath, bmp)
-        }
-        bmp
     }
 }
 

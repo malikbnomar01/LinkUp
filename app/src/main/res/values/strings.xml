@@ -21,6 +21,12 @@
     <string name="action_ok">OK</string>
     <string name="action_grant">Grant</string>
     <string name="action_refresh">Refresh</string>
+    <string name="action_open_with">Open with</string>
+    <string name="open_with_title">Open with</string>
+    <string name="open_with_subtitle">Choose another app to open \"%1$s\". LinkUp remains your default viewer.</string>
+    <string name="open_with_no_apps">No other compatible image viewer apps found on this device.</string>
+    <string name="open_with_default_settings">Default app settings</string>
+    <string name="open_with_default_settings_desc">Change Android default viewer settings if desired</string>
 
     <!-- Settings Main Hub -->
     <string name="settings_title">Settings</string>

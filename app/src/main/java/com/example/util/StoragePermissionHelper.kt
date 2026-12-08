@@ -32,15 +32,21 @@ data class StoragePermissionStatus(
     val hasAudioPermission: Boolean = hasFullMediaAccess || hasAllFilesAccess || hasLegacyReadAccess,
     val hasVideoPermission: Boolean = hasFullMediaAccess || hasAllFilesAccess || hasLegacyReadAccess,
     val hasImagesPermission: Boolean = hasFullMediaAccess || hasAllFilesAccess || hasLegacyReadAccess,
-    val hasPartialVideoPermission: Boolean = false
+    val hasPartialVideoPermission: Boolean = false,
+    val hasPersistedSafFolders: Boolean = false
 ) {
-    val hasAnyAccess: Boolean get() = canBrowseFilesystem || canQueryMediaStore
+    val hasAnyAccess: Boolean get() = canBrowseFilesystem || canQueryMediaStore || hasPersistedSafFolders
 }
 
 object StoragePermissionHelper {
 
     fun getPermissionStatus(context: Context): StoragePermissionStatus {
         val sdk = Build.VERSION.SDK_INT
+        val hasPersistedSaf = try {
+            context.contentResolver.persistedUriPermissions.any { it.isReadPermission }
+        } catch (_: Exception) {
+            false
+        }
 
         if (sdk >= Build.VERSION_CODES.R) {
             val isAllFiles = try {
@@ -74,7 +80,7 @@ object StoragePermissionHelper {
             val mode = when {
                 isAllFiles -> StorageAccessMode.ALL_FILES
                 hasFullMedia -> StorageAccessMode.FULL_MEDIA
-                hasAnyMedia -> StorageAccessMode.PARTIAL_MEDIA
+                hasAnyMedia || hasPersistedSaf -> StorageAccessMode.PARTIAL_MEDIA
                 else -> StorageAccessMode.NONE
             }
 
@@ -84,7 +90,7 @@ object StoragePermissionHelper {
                 mode = mode,
                 hasAllFilesAccess = isAllFiles,
                 hasFullMediaAccess = hasFullMedia,
-                hasPartialMediaAccess = hasVisualSelected || (!hasFullMedia && hasAnyMedia),
+                hasPartialMediaAccess = hasVisualSelected || hasPersistedSaf || (!hasFullMedia && hasAnyMedia),
                 hasLegacyReadAccess = sdk < Build.VERSION_CODES.TIRAMISU && hasImages,
                 hasLegacyWriteAccess = isAllFiles,
                 canBrowseFilesystem = isAllFiles,
@@ -94,19 +100,24 @@ object StoragePermissionHelper {
                 hasAudioPermission = isAllFiles || hasAudio,
                 hasVideoPermission = isAllFiles || hasVideo || hasVisualSelected,
                 hasImagesPermission = isAllFiles || hasImages || hasVisualSelected,
-                hasPartialVideoPermission = !isAllFiles && !hasVideo && hasVisualSelected
+                hasPartialVideoPermission = !isAllFiles && !hasVideo && hasVisualSelected,
+                hasPersistedSafFolders = hasPersistedSaf
             )
         } else {
             val hasRead = isGranted(context, Manifest.permission.READ_EXTERNAL_STORAGE)
             val hasWrite = isGranted(context, Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            val mode = if (hasRead) StorageAccessMode.LEGACY_STORAGE else StorageAccessMode.NONE
+            val mode = when {
+                hasRead -> StorageAccessMode.LEGACY_STORAGE
+                hasPersistedSaf -> StorageAccessMode.PARTIAL_MEDIA
+                else -> StorageAccessMode.NONE
+            }
             val missing = getMissingRuntimePermissions(context).toList()
 
             return StoragePermissionStatus(
                 mode = mode,
                 hasAllFilesAccess = hasRead && hasWrite,
                 hasFullMediaAccess = hasRead,
-                hasPartialMediaAccess = false,
+                hasPartialMediaAccess = hasPersistedSaf && !hasRead,
                 hasLegacyReadAccess = hasRead,
                 hasLegacyWriteAccess = hasWrite,
                 canBrowseFilesystem = hasRead,
@@ -116,7 +127,8 @@ object StoragePermissionHelper {
                 hasAudioPermission = hasRead,
                 hasVideoPermission = hasRead,
                 hasImagesPermission = hasRead,
-                hasPartialVideoPermission = false
+                hasPartialVideoPermission = false,
+                hasPersistedSafFolders = hasPersistedSaf
             )
         }
     }

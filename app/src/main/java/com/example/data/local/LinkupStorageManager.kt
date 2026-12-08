@@ -78,13 +78,43 @@ object LinkupStorageManager {
         LinkupFolderCategory.OTHER
     )
 
+    @Volatile
+    private var cachedStatus: LinkupStorageStatus? = null
+    @Volatile
+    private var cachedPermMode: StorageAccessMode? = null
+    @Volatile
+    private var cachedAppDirKey: String? = null
+    @Volatile
+    private var cachedStatusAtMs: Long = 0L
+
+    fun invalidateCache() {
+        cachedStatus = null
+        cachedPermMode = null
+        cachedAppDirKey = null
+        cachedStatusAtMs = 0L
+    }
+
     fun isLegacyDownloadLinkupPath(path: String?): Boolean {
         if (path.isNullOrBlank()) return false
         val normalized = path.trim().replace("\\", "/").trimEnd('/').lowercase(Locale.ROOT)
         return normalized.endsWith("/download/linkup") || normalized.endsWith("/downloads/linkup")
     }
 
-    fun ensureLinkupStructure(context: Context): LinkupStorageStatus {
+    fun ensureLinkupStructure(context: Context, forceRefresh: Boolean = false): LinkupStorageStatus {
+        val permStatus = StoragePermissionHelper.getPermissionStatus(context)
+        val appDirKey = context.filesDir.absolutePath
+        val now = System.currentTimeMillis()
+        val cached = cachedStatus
+        if (!forceRefresh &&
+            cached != null &&
+            cachedPermMode == permStatus.mode &&
+            cachedAppDirKey == appDirKey &&
+            cached.rootDir.exists() &&
+            (now - cachedStatusAtMs) < 30_000L
+        ) {
+            return cached
+        }
+
         val resolution = resolveWritableLinkupRoot(context)
         val rootDir = resolution.rootDir
         var allReady = rootDir.exists() || rootDir.mkdirs()
@@ -96,7 +126,6 @@ object LinkupStorageManager {
             }
         }
 
-        val permStatus = StoragePermissionHelper.getPermissionStatus(context)
         val needsPermission = when {
             !resolution.isPrimaryRootLocation && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !permStatus.hasAllFilesAccess -> true
             resolution.isAppSandboxFallback -> true
@@ -116,7 +145,7 @@ object LinkupStorageManager {
 
         val displayPath = buildDisplayPath(resolution.rootDir, resolution.isPrimaryRootLocation, resolution.isAppSandboxFallback)
 
-        return LinkupStorageStatus(
+        val status = LinkupStorageStatus(
             rootDir = rootDir,
             displayPath = displayPath,
             isPrimaryRootLocation = resolution.isPrimaryRootLocation,
@@ -125,6 +154,11 @@ object LinkupStorageManager {
             needsStoragePermission = needsPermission,
             permissionMessage = permissionMessage
         )
+        cachedStatus = status
+        cachedPermMode = permStatus.mode
+        cachedAppDirKey = appDirKey
+        cachedStatusAtMs = now
+        return status
     }
 
     fun getLinkupRootDirectory(context: Context): File {

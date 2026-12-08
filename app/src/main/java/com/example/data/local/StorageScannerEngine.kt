@@ -8,6 +8,7 @@ import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
 import android.os.storage.StorageVolume
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import com.example.data.model.FileCategory
@@ -205,7 +206,8 @@ class StorageScannerEngine(private val context: Context) {
         includeMediaStore: Boolean = true,
         favoritesLookup: (String) -> Boolean = { false },
         excludedPathsNormalized: Set<String> = emptySet(),
-        onProgress: (StorageScanState) -> Unit = {}
+        onProgress: (StorageScanState) -> Unit = {},
+        onBatchDiscovered: (List<FileItem>) -> Unit = {}
     ): ScannedStorageResult {
         val permStatus = StoragePermissionHelper.getPermissionStatus(context)
         val devices = if (customRoots == null) discoverStorageDevices() else emptyList()
@@ -215,19 +217,51 @@ class StorageScannerEngine(private val context: Context) {
             if (list.isEmpty()) {
                 list.add(getPrimaryStorageRoot() to StorageSource.LOCAL)
             }
+            // Ensure standard well-known shared directories are explicitly queued even if primary root listing is restricted
+            val primaryRoot = getPrimaryStorageRoot()
+            val wellKnownSubdirs = listOf(
+                Environment.DIRECTORY_DCIM,
+                Environment.DIRECTORY_PICTURES,
+                Environment.DIRECTORY_MOVIES,
+                Environment.DIRECTORY_MUSIC,
+                Environment.DIRECTORY_DOCUMENTS,
+                Environment.DIRECTORY_DOWNLOADS,
+                "Downloads",
+                "Podcasts",
+                "Audiobooks",
+                "Bluetooth",
+                "Recordings",
+                "WhatsApp/Media",
+                "Android/media/com.whatsapp/WhatsApp/Media",
+                "Telegram"
+            )
+            for (rel in wellKnownSubdirs) {
+                val candidate = File(primaryRoot, rel)
+                if (candidate.exists() && candidate.isDirectory && candidate.canRead()) {
+                    list.add(candidate to StorageSource.LOCAL)
+                }
+            }
             list
         }
 
         val itemsByNormalizedPath = LinkedHashMap<String, FileItem>(1024)
         val visitedCanonicalDirs = HashSet<String>()
+        val batchBuffer = ArrayList<FileItem>(200)
         var scannedDirs = 0
         var discoveredFiles = 0
         var discoveredFolders = 0
         var lastProgressEmit = 0L
 
+        fun flushBatch(force: Boolean = false) {
+            if (batchBuffer.size >= 200 || (force && batchBuffer.isNotEmpty())) {
+                onBatchDiscovered(batchBuffer.toList())
+                batchBuffer.clear()
+            }
+        }
+
         fun emitProgress(currentDir: String, finished: Boolean = false) {
             val now = System.currentTimeMillis()
-            if (finished || scannedDirs == 1 || (now - lastProgressEmit >= 80L)) {
+            if (finished || scannedDirs <= 1 || (now - lastProgressEmit >= 80L)) {
                 lastProgressEmit = now
                 onProgress(
                     StorageScanState(
@@ -248,11 +282,32 @@ class StorageScannerEngine(private val context: Context) {
             }
         }
 
-        // 1. Complete iterative BFS traversal of all accessible filesystem roots (no maxDepth limit)
+        // 1. MediaStore FIRST for immediate availability on Android 10–14+ Scoped Storage & All Files
+        if (includeMediaStore && (permStatus.canQueryMediaStore || permStatus.canBrowseFilesystem)) {
+            emitProgress("Media Library")
+            val mediaItems = queryAllMediaStoreEntries(favoritesLookup, excludedPathsNormalized)
+            for (media in mediaItems) {
+                val mediaFile = File(media.path)
+                val canonicalKey = normalizePathKey(
+                    if (media.path.startsWith("/") && mediaFile.exists()) safeCanonicalPath(mediaFile) else media.path
+                )
+                if (isPathExcluded(canonicalKey, excludedPathsNormalized)) continue
+                if (!itemsByNormalizedPath.containsKey(canonicalKey)) {
+                    itemsByNormalizedPath[canonicalKey] = media
+                    if (media.isDirectory) discoveredFolders++ else discoveredFiles++
+                    batchBuffer.add(media)
+                    flushBatch()
+                }
+            }
+            flushBatch(force = true)
+            emitProgress("Media Library")
+        }
+
+        // 2. Complete iterative BFS traversal of all accessible filesystem roots (no depth or count caps)
         if (customRoots != null || permStatus.canBrowseFilesystem || permStatus.hasAnyAccess) {
             val queue = ArrayDeque<Triple<File, StorageSource, Boolean>>()
             for ((rootDir, source) in rootsToScan) {
-                if (rootDir.exists() && rootDir.canRead()) {
+                if (rootDir.exists() && rootDir.isDirectory && rootDir.canRead()) {
                     queue.add(Triple(rootDir, source, rootDir.name.startsWith(".")))
                 }
             }
@@ -286,7 +341,7 @@ class StorageScannerEngine(private val context: Context) {
 
                         if (child.isDirectory) {
                             if (!itemsByNormalizedPath.containsKey(dedupKey)) {
-                                itemsByNormalizedPath[dedupKey] = FileItem(
+                                val folderItem = FileItem(
                                     id = childPath,
                                     name = child.name,
                                     path = childPath,
@@ -301,37 +356,47 @@ class StorageScannerEngine(private val context: Context) {
                                     parentDirectory = child.parent ?: "",
                                     isHidden = isHidden
                                 )
+                                itemsByNormalizedPath[dedupKey] = folderItem
                                 discoveredFolders++
+                                batchBuffer.add(folderItem)
+                                flushBatch()
                             }
                             if (child.canRead() && !visitedCanonicalDirs.contains(childCanonical)) {
                                 queue.add(Triple(child, source, isHidden))
                             }
                         } else {
-                            if (!itemsByNormalizedPath.containsKey(dedupKey)) {
-                                val ext = extractExtension(child.name)
-                                val mime = detectMimeType(child.name, ext, null)
-                                val category = determineCategory(ext, mime, childPath, isDirectory = false)
-                                val size = try {
-                                    child.length()
-                                } catch (_: Exception) {
-                                    0L
-                                }
-                                itemsByNormalizedPath[dedupKey] = FileItem(
-                                    id = childPath,
-                                    name = child.name,
-                                    path = childPath,
-                                    sizeBytes = size,
-                                    modifiedTime = child.lastModified(),
-                                    isDirectory = false,
-                                    extension = ext,
-                                    category = category,
-                                    source = source,
-                                    isFavorite = favoritesLookup(childPath),
-                                    mimeType = mime,
-                                    parentDirectory = child.parent ?: "",
-                                    isHidden = isHidden
-                                )
+                            val existing = itemsByNormalizedPath[dedupKey]
+                            val ext = extractExtension(child.name)
+                            val mime = detectMimeType(child.name, ext, existing?.mimeType)
+                            val category = determineCategory(ext, mime, childPath, isDirectory = false)
+                            val size = try {
+                                child.length()
+                            } catch (_: Exception) {
+                                existing?.sizeBytes ?: 0L
+                            }
+                            val fileItem = FileItem(
+                                id = childPath,
+                                name = child.name,
+                                path = childPath,
+                                sizeBytes = if (size > 0L) size else (existing?.sizeBytes ?: 0L),
+                                modifiedTime = child.lastModified().takeIf { it > 0L } ?: (existing?.modifiedTime ?: 0L),
+                                isDirectory = false,
+                                extension = ext,
+                                category = category,
+                                source = source,
+                                isFavorite = favoritesLookup(childPath) || (existing?.isFavorite == true),
+                                mimeType = mime,
+                                contentUriString = existing?.contentUriString,
+                                parentDirectory = child.parent ?: "",
+                                isHidden = isHidden
+                            )
+                            if (existing == null) {
                                 discoveredFiles++
+                                itemsByNormalizedPath[dedupKey] = fileItem
+                                batchBuffer.add(fileItem)
+                                flushBatch()
+                            } else if (existing.source != source || existing.sizeBytes != fileItem.sizeBytes) {
+                                itemsByNormalizedPath[dedupKey] = fileItem
                             }
                         }
                     } catch (_: SecurityException) {
@@ -341,32 +406,24 @@ class StorageScannerEngine(private val context: Context) {
                     }
                 }
             }
+            flushBatch(force = true)
         }
 
-        // 2. Scoped Storage & MediaStore Merge (no LIMIT caps; handles Android 11+ scoped storage too)
-        if (includeMediaStore && permStatus.canQueryMediaStore) {
-            val mediaItems = queryAllMediaStoreEntries(favoritesLookup, excludedPathsNormalized)
-            for (media in mediaItems) {
-                val mediaFile = File(media.path)
-                val canonicalKey = normalizePathKey(
-                    if (mediaFile.exists()) safeCanonicalPath(mediaFile) else media.path
-                )
-                if (isPathExcluded(canonicalKey, excludedPathsNormalized)) continue
-                val existing = itemsByNormalizedPath[canonicalKey]
-                if (existing != null) {
-                    // Enrich existing file entry with its MediaStore contentUri and mime if needed
-                    if (existing.contentUriString == null && media.contentUriString != null) {
-                        itemsByNormalizedPath[canonicalKey] = existing.copy(
-                            contentUriString = media.contentUriString,
-                            mimeType = if (existing.mimeType == "application/octet-stream") media.mimeType else existing.mimeType
-                        )
-                    }
-                } else {
-                    // File only accessible via MediaStore (e.g. under Scoped Storage without MANAGE_EXTERNAL_STORAGE)
-                    itemsByNormalizedPath[canonicalKey] = media
-                    if (media.isDirectory) discoveredFolders++ else discoveredFiles++
+        // 3. SAF Persisted Document Trees (user-granted SD cards / folders via OpenDocumentTree)
+        if (customRoots == null && permStatus.hasPersistedSafFolders) {
+            val safItems = scanPersistedSafTrees(favoritesLookup, excludedPathsNormalized)
+            for (safItem in safItems) {
+                val dedupKey = normalizePathKey(safItem.path)
+                if (isPathExcluded(dedupKey, excludedPathsNormalized)) continue
+                val existing = itemsByNormalizedPath[dedupKey]
+                if (existing == null) {
+                    itemsByNormalizedPath[dedupKey] = safItem
+                    if (safItem.isDirectory) discoveredFolders++ else discoveredFiles++
+                    batchBuffer.add(safItem)
+                    flushBatch()
                 }
             }
+            flushBatch(force = true)
         }
 
         val allItems = itemsByNormalizedPath.values.toList()
@@ -418,6 +475,7 @@ class StorageScannerEngine(private val context: Context) {
         } catch (_: Exception) {}
 
         val hasRelPath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val hasPending = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
         val projection = buildList {
             add(MediaStore.MediaColumns._ID)
             add(MediaStore.MediaColumns.DISPLAY_NAME)
@@ -425,8 +483,10 @@ class StorageScannerEngine(private val context: Context) {
             add(MediaStore.MediaColumns.DATA)
             add(MediaStore.MediaColumns.SIZE)
             add(MediaStore.MediaColumns.DATE_MODIFIED)
+            add(MediaStore.MediaColumns.DATE_ADDED)
             add(MediaStore.MediaColumns.MIME_TYPE)
             if (hasRelPath) add(MediaStore.MediaColumns.RELATIVE_PATH)
+            if (hasPending) add(MediaStore.MediaColumns.IS_PENDING)
         }.toTypedArray()
 
         for (collectionUri in collections) {
@@ -444,10 +504,15 @@ class StorageScannerEngine(private val context: Context) {
                     val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
                     val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
                     val dateCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+                    val dateAddedCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
                     val mimeCol = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
                     val relCol = if (hasRelPath) cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH) else -1
+                    val pendingCol = if (hasPending) cursor.getColumnIndex(MediaStore.MediaColumns.IS_PENDING) else -1
 
                     while (cursor.moveToNext()) {
+                        val isPending = if (pendingCol >= 0) cursor.getInt(pendingCol) == 1 else false
+                        if (isPending) continue
+
                         val id = if (idCol >= 0) cursor.getLong(idCol) else continue
                         val data = if (dataCol >= 0) cursor.getString(dataCol) ?: "" else ""
                         val rel = if (relCol >= 0) cursor.getString(relCol) ?: "" else ""
@@ -456,7 +521,13 @@ class StorageScannerEngine(private val context: Context) {
                             ?: data.substringAfterLast('/', "").ifBlank { "file_$id" }
                         val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
                         val rawDate = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
-                        val modifiedMs = if (rawDate > 0L) rawDate * 1000L else System.currentTimeMillis()
+                        val rawAdded = if (dateAddedCol >= 0) cursor.getLong(dateAddedCol) else 0L
+                        val bestEpoch = if (rawDate > 0L) rawDate else rawAdded
+                        val modifiedMs = when {
+                            bestEpoch > 10_000_000_000L -> bestEpoch
+                            bestEpoch > 0L -> bestEpoch * 1000L
+                            else -> System.currentTimeMillis()
+                        }
                         val rawMime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
 
                         val reconstructedPath = when {
@@ -502,6 +573,112 @@ class StorageScannerEngine(private val context: Context) {
                 // Skip collection if permission denied
             } catch (_: Exception) {
                 // Skip unavailable collection cleanly
+            }
+        }
+        return result
+    }
+
+    private fun scanPersistedSafTrees(
+        favoritesLookup: (String) -> Boolean,
+        excludedPathsNormalized: Set<String>
+    ): List<FileItem> {
+        val result = ArrayList<FileItem>()
+        val persistedUris = try {
+            context.contentResolver.persistedUriPermissions.filter { it.isReadPermission }.map { it.uri }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (persistedUris.isEmpty()) return emptyList()
+
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+        )
+
+        for (treeUri in persistedUris) {
+            try {
+                val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                val queue = ArrayDeque<Pair<String, String>>()
+                queue.add(rootDocId to treeUri.toString())
+                val visitedDocIds = HashSet<String>()
+
+                while (queue.isNotEmpty()) {
+                    val (docId, parentUriStr) = queue.removeFirst()
+                    if (!visitedDocIds.add(docId)) continue
+
+                    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+                    context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                        val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                        val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                        val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                        val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                        val modCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+
+                        while (cursor.moveToNext()) {
+                            val childDocId = if (idCol >= 0) cursor.getString(idCol) ?: continue else continue
+                            val name = if (nameCol >= 0) cursor.getString(nameCol) ?: childDocId else childDocId
+                            if (name == ".linkup_trash" || name == ".linkup_hidden") continue
+                            val rawMime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+                            val isDir = rawMime == DocumentsContract.Document.MIME_TYPE_DIR
+                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocId).toString()
+                            val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                            val mod = if (modCol >= 0) cursor.getLong(modCol).takeIf { it > 0L } ?: System.currentTimeMillis() else System.currentTimeMillis()
+                            val safPath = "saf://$childDocId/$name"
+                            if (isPathExcluded(normalizePathKey(safPath), excludedPathsNormalized)) continue
+
+                            if (isDir) {
+                                queue.add(childDocId to docUri)
+                                result.add(
+                                    FileItem(
+                                        id = docUri,
+                                        name = name,
+                                        path = docUri,
+                                        sizeBytes = 0L,
+                                        modifiedTime = mod,
+                                        isDirectory = true,
+                                        extension = "",
+                                        category = FileCategory.ALL,
+                                        source = StorageSource.SD_CARD,
+                                        isFavorite = favoritesLookup(docUri),
+                                        mimeType = "vnd.android.document/directory",
+                                        contentUriString = docUri,
+                                        parentDirectory = parentUriStr,
+                                        isHidden = name.startsWith(".")
+                                    )
+                                )
+                            } else {
+                                val ext = extractExtension(name)
+                                val mime = detectMimeType(name, ext, rawMime)
+                                val category = determineCategory(ext, mime, safPath, isDirectory = false)
+                                result.add(
+                                    FileItem(
+                                        id = docUri,
+                                        name = name,
+                                        path = docUri,
+                                        sizeBytes = size,
+                                        modifiedTime = mod,
+                                        isDirectory = false,
+                                        extension = ext,
+                                        category = category,
+                                        source = StorageSource.SD_CARD,
+                                        isFavorite = favoritesLookup(docUri),
+                                        mimeType = mime,
+                                        contentUriString = docUri,
+                                        parentDirectory = parentUriStr,
+                                        isHidden = name.startsWith(".")
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            } catch (_: SecurityException) {
+                // Skip revoked tree grant
+            } catch (_: Exception) {
+                // Skip malformed SAF provider response
             }
         }
         return result

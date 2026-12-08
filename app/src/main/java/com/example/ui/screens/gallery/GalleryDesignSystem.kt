@@ -2,6 +2,7 @@ package com.example.ui.screens.gallery
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -70,6 +71,7 @@ import coil.request.ImageRequest
 import com.example.data.gallery.GalleryAlbum
 import com.example.data.gallery.GalleryImage
 import com.example.data.gallery.GalleryImageInfo
+import com.example.util.LocalDevicePerformanceProfile
 
 /**
  * Theme-adaptive visual tokens for LinkUp's Gallery UI.
@@ -124,14 +126,15 @@ fun GalleryImageThumbnail(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val perfProfile = LocalDevicePerformanceProfile.current
     val thumbScale by animateFloatAsState(
         targetValue = if (isSelected) 0.90f else 1f,
-        animationSpec = tween(160),
+        animationSpec = if (perfProfile.enableComplexAnimations) tween(160) else snap(),
         label = "thumb_scale"
     )
     val borderColor by animateColorAsState(
         targetValue = if (isSelected) GalleryPalette.RedAccent else Color.Transparent,
-        animationSpec = tween(160),
+        animationSpec = if (perfProfile.enableComplexAnimations) tween(160) else snap(),
         label = "thumb_border"
     )
 
@@ -154,8 +157,9 @@ fun GalleryImageThumbnail(
         SubcomposeAsyncImage(
             model = ImageRequest.Builder(context)
                 .data(image.effectiveModelData)
-                .crossfade(true)
-                .size(360)
+                .crossfade(perfProfile.enableCrossfade)
+                .size(perfProfile.thumbnailTargetPx)
+                .allowRgb565(perfProfile.preferRgb565)
                 .build(),
             contentDescription = image.name,
             contentScale = ContentScale.Crop,

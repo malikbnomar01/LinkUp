@@ -115,10 +115,16 @@ object CloudHttpHelper {
     val OCTET_MEDIA = "application/octet-stream".toMediaType()
 
     val defaultClient: OkHttpClient by lazy {
+        val dispatcher = okhttp3.Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 8
+        }
         OkHttpClient.Builder()
-            .connectTimeout(25, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(60, TimeUnit.SECONDS)
+            .dispatcher(dispatcher)
+            .connectionPool(okhttp3.ConnectionPool(6, 5, TimeUnit.MINUTES))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -339,19 +345,25 @@ object CloudHttpHelper {
         }
     }
 
+    private val datePatterns = listOf(
+        "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        "yyyy-MM-dd'T'HH:mm:ssXXX",
+        "EEE, dd MMM yyyy HH:mm:ss zzz"
+    )
+
+    private val threadLocalFormatters = ThreadLocal.withInitial {
+        val utc = TimeZone.getTimeZone("UTC")
+        datePatterns.map { pattern ->
+            SimpleDateFormat(pattern, Locale.US).apply { timeZone = utc }
+        }
+    }
+
     fun parseIsoOrHttpDate(raw: String?): Long {
         if (raw.isNullOrBlank()) return System.currentTimeMillis()
-        val formats = listOf(
-            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
-            "yyyy-MM-dd'T'HH:mm:ss'Z'",
-            "yyyy-MM-dd'T'HH:mm:ssXXX",
-            "EEE, dd MMM yyyy HH:mm:ss zzz"
-        )
-        for (pattern in formats) {
+        val formatters = threadLocalFormatters.get() ?: return System.currentTimeMillis()
+        for (sdf in formatters) {
             try {
-                val sdf = SimpleDateFormat(pattern, Locale.US).apply {
-                    timeZone = TimeZone.getTimeZone("UTC")
-                }
                 val parsed = sdf.parse(raw)
                 if (parsed != null) return parsed.time
             } catch (_: Exception) {}

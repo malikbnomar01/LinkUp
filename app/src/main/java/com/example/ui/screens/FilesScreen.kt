@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,10 +71,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -104,6 +109,10 @@ import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.viewmodel.FileSortBy
 import com.example.ui.viewmodel.ViewMode
 import com.example.util.LocalAppPreferences
+import com.example.util.LocalDevicePerformanceProfile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 
 @Composable
 fun FilesScreen(
@@ -179,6 +188,7 @@ fun FilesScreen(
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val visualPrefs = LocalAppPreferences.current
+    val perfProfile = LocalDevicePerformanceProfile.current
     val primaryAccent = visualPrefs.accentColor
 
     var isCloudTabSelected by remember { mutableStateOf(currentSource == StorageSource.GOOGLE_DRIVE) }
@@ -251,26 +261,47 @@ fun FilesScreen(
     }
 
     val isSearchFiltering = externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL
-    val filteredFiles = remember(baseList, sortBy, sortAscending, folderFirstSorting, externalSearchQuery, externalTypeFilter) {
-        val searchFiltered = if (isSearchFiltering) {
-            baseList.filter { UnifiedSearchMatcher.matchesFileItem(it, externalSearchQuery, externalTypeFilter) }
+    val syncFilteredFiles = remember(baseList, sortBy, sortAscending, folderFirstSorting, externalSearchQuery, externalTypeFilter) {
+        if (baseList.size <= 250) {
+            filterAndSortFileItems(
+                baseList = baseList,
+                isSearchFiltering = isSearchFiltering,
+                externalSearchQuery = externalSearchQuery,
+                externalTypeFilter = externalTypeFilter,
+                sortBy = sortBy,
+                sortAscending = sortAscending,
+                folderFirstSorting = folderFirstSorting
+            )
         } else {
-            baseList
+            null
         }
-        val itemComparator = Comparator<FileItem> { a, b ->
-            if (folderFirstSorting && a.isDirectory != b.isDirectory) {
-                return@Comparator if (a.isDirectory) -1 else 1
-            }
-            val cmp = when (sortBy) {
-                FileSortBy.NAME -> a.name.compareTo(b.name, ignoreCase = true)
-                FileSortBy.DATE -> a.modifiedTime.compareTo(b.modifiedTime)
-                FileSortBy.SIZE -> a.sizeBytes.compareTo(b.sizeBytes)
-                FileSortBy.TYPE -> a.extension.compareTo(b.extension, ignoreCase = true)
-            }
-            if (sortAscending) cmp else -cmp
-        }
-        searchFiltered.sortedWith(itemComparator)
     }
+    val asyncFilteredFiles by produceState<List<FileItem>>(
+        initialValue = emptyList(),
+        keys = arrayOf(
+            baseList,
+            sortBy,
+            sortAscending,
+            folderFirstSorting,
+            externalSearchQuery,
+            externalTypeFilter
+        )
+    ) {
+        if (baseList.size > 250) {
+            value = withContext(Dispatchers.Default) {
+                filterAndSortFileItems(
+                    baseList = baseList,
+                    isSearchFiltering = isSearchFiltering,
+                    externalSearchQuery = externalSearchQuery,
+                    externalTypeFilter = externalTypeFilter,
+                    sortBy = sortBy,
+                    sortAscending = sortAscending,
+                    folderFirstSorting = folderFirstSorting
+                )
+            }
+        }
+    }
+    val filteredFiles = syncFilteredFiles ?: asyncFilteredFiles
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -590,12 +621,51 @@ fun FilesScreen(
                     }
                 }
             } else if (viewMode == ViewMode.LIST) {
+                val listState = rememberLazyListState()
+                val chunkSize = perfProfile.folderProgressiveChunkSize
+                var visibleLimit by remember(
+                    currentPath,
+                    selectedCategory,
+                    sortBy,
+                    sortAscending,
+                    externalSearchQuery,
+                    chunkSize
+                ) {
+                    mutableIntStateOf(chunkSize)
+                }
+                val visibleFiles by remember(filteredFiles, visibleLimit) {
+                    derivedStateOf {
+                        if (filteredFiles.size <= visibleLimit) filteredFiles
+                        else filteredFiles.take(visibleLimit)
+                    }
+                }
+
+                LaunchedEffect(listState, filteredFiles.size, chunkSize) {
+                    if (filteredFiles.size <= chunkSize) return@LaunchedEffect
+                    snapshotFlow {
+                        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                        val totalVisible = visibleLimit
+                        lastVisible >= (totalVisible - 24).coerceAtLeast(0) && totalVisible < filteredFiles.size
+                    }
+                        .distinctUntilChanged()
+                        .collect { shouldLoadMore ->
+                            if (shouldLoadMore) {
+                                visibleLimit = (visibleLimit + chunkSize).coerceAtMost(filteredFiles.size)
+                            }
+                        }
+                }
+
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(filteredFiles, key = { it.id }) { file ->
+                    items(
+                        items = visibleFiles,
+                        key = { it.id },
+                        contentType = { if (it.isDirectory) "dir" else "file" }
+                    ) { file ->
                         FileItemRow(
                             item = file,
                             isMultiSelectMode = isMultiSelectMode,
@@ -1198,3 +1268,33 @@ private fun MultiSelectActionBar(
         }
     }
 }
+
+private fun filterAndSortFileItems(
+    baseList: List<FileItem>,
+    isSearchFiltering: Boolean,
+    externalSearchQuery: String,
+    externalTypeFilter: UnifiedSearchTypeFilter,
+    sortBy: FileSortBy,
+    sortAscending: Boolean,
+    folderFirstSorting: Boolean
+): List<FileItem> {
+    val searchFiltered = if (isSearchFiltering) {
+        baseList.filter { UnifiedSearchMatcher.matchesFileItem(it, externalSearchQuery, externalTypeFilter) }
+    } else {
+        baseList
+    }
+    val itemComparator = Comparator<FileItem> { a, b ->
+        if (folderFirstSorting && a.isDirectory != b.isDirectory) {
+            return@Comparator if (a.isDirectory) -1 else 1
+        }
+        val cmp = when (sortBy) {
+            FileSortBy.NAME -> a.name.compareTo(b.name, ignoreCase = true)
+            FileSortBy.DATE -> a.modifiedTime.compareTo(b.modifiedTime)
+            FileSortBy.SIZE -> a.sizeBytes.compareTo(b.sizeBytes)
+            FileSortBy.TYPE -> a.extension.compareTo(b.extension, ignoreCase = true)
+        }
+        if (sortAscending) cmp else -cmp
+    }
+    return searchFiltered.sortedWith(itemComparator)
+}
+

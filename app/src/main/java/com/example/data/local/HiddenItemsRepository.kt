@@ -99,7 +99,8 @@ sealed class UnhideActionOutcome {
 class HiddenItemsRepository(
     private val context: Context,
     private val indexedFileDao: IndexedFileDao?,
-    private val fileRepository: FileManagerRepository
+    private val fileRepository: FileManagerRepository,
+    deferInitialDiskLoad: Boolean = false
 ) {
     private val mutex = Mutex()
     private val registryFile: File by lazy {
@@ -116,7 +117,9 @@ class HiddenItemsRepository(
     val hiddenItems: Flow<List<HiddenItemRecord>> = _hiddenItems.asStateFlow()
 
     init {
-        loadFromDiskSync()
+        if (!deferInitialDiskLoad) {
+            loadFromDiskSync()
+        }
     }
 
     fun getHiddenSnapshot(): List<HiddenItemRecord> = _hiddenItems.value
