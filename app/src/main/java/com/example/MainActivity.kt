@@ -152,6 +152,10 @@ class MainActivity : FragmentActivity() {
     private val incomingImageCounter = mutableStateOf(0)
     private val pendingIncomingImageUri = mutableStateOf<Uri?>(null)
     private val pendingIncomingImageMime = mutableStateOf<String?>(null)
+    private val openTasksCounter = mutableStateOf(0)
+    private val pendingOpenTasksTaskId = mutableStateOf<Long?>(null)
+    private val pendingOpenTasksCategory = mutableStateOf<com.example.data.model.TaskCategoryTab?>(null)
+    private val openSubscriptionCounter = mutableStateOf(0)
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -189,6 +193,12 @@ class MainActivity : FragmentActivity() {
                             pendingIncomingImageUri.value = null
                             pendingIncomingImageMime.value = null
                         },
+                        openTasksCounter = openTasksCounter.value,
+                        pendingOpenTasksTaskId = pendingOpenTasksTaskId.value,
+                        onConsumeOpenTasksTaskId = { pendingOpenTasksTaskId.value = null },
+                        pendingOpenTasksCategory = pendingOpenTasksCategory.value,
+                        onConsumeOpenTasksCategory = { pendingOpenTasksCategory.value = null },
+                        openSubscriptionCounter = openSubscriptionCounter.value,
                         onEnterVideoPipMode = { enterVideoPipMode() }
                     )
                 }
@@ -254,6 +264,46 @@ class MainActivity : FragmentActivity() {
             widgetOpenHomeCounter.value++
             launchIntent.removeExtra(com.example.widget.LinkUpHomeWidgetUpdater.EXTRA_OPEN_HOME_SCREEN)
             if (launchIntent.action == com.example.widget.LinkUpHomeWidgetUpdater.ACTION_OPEN_HOME_FROM_WIDGET) {
+                launchIntent.action = null
+            }
+            return
+        }
+        if (launchIntent?.action == com.example.widget.TasksWidgetUpdater.ACTION_OPEN_SUBSCRIPTION_FROM_WIDGET ||
+            launchIntent?.getBooleanExtra(com.example.widget.TasksWidgetUpdater.EXTRA_OPEN_SUBSCRIPTION_PAGE, false) == true
+        ) {
+            openSubscriptionCounter.value++
+            launchIntent.removeExtra(com.example.widget.TasksWidgetUpdater.EXTRA_OPEN_SUBSCRIPTION_PAGE)
+            if (launchIntent.action == com.example.widget.TasksWidgetUpdater.ACTION_OPEN_SUBSCRIPTION_FROM_WIDGET) {
+                launchIntent.action = null
+            }
+            return
+        }
+        val isTasksLaunch = launchIntent?.action == com.example.widget.TasksWidgetUpdater.ACTION_OPEN_TASKS_FROM_WIDGET ||
+            launchIntent?.action == com.example.tasks.TaskNotificationHelper.ACTION_OPEN_TASK_FROM_NOTIFICATION ||
+            launchIntent?.getBooleanExtra(com.example.widget.TasksWidgetUpdater.EXTRA_OPEN_TASKS_PAGE, false) == true ||
+            launchIntent?.getBooleanExtra(com.example.tasks.TaskNotificationHelper.EXTRA_OPEN_TASKS_PAGE, false) == true
+        if (isTasksLaunch) {
+            val widgetTaskId = launchIntent?.getLongExtra(com.example.widget.TasksWidgetUpdater.EXTRA_TASK_ID, -1L) ?: -1L
+            val notifTaskId = launchIntent?.getLongExtra(com.example.tasks.TaskNotificationHelper.EXTRA_TASK_ID, -1L) ?: -1L
+            val targetId = when {
+                notifTaskId > 0L -> notifTaskId
+                widgetTaskId > 0L -> widgetTaskId
+                else -> null
+            }
+            val rawCategory = launchIntent?.getStringExtra(com.example.widget.TasksWidgetUpdater.EXTRA_TASK_CATEGORY)
+            pendingOpenTasksCategory.value = rawCategory?.let { name ->
+                com.example.data.model.TaskCategoryTab.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
+            }
+            pendingOpenTasksTaskId.value = targetId
+            openTasksCounter.value++
+            launchIntent?.removeExtra(com.example.widget.TasksWidgetUpdater.EXTRA_OPEN_TASKS_PAGE)
+            launchIntent?.removeExtra(com.example.tasks.TaskNotificationHelper.EXTRA_OPEN_TASKS_PAGE)
+            launchIntent?.removeExtra(com.example.widget.TasksWidgetUpdater.EXTRA_TASK_ID)
+            launchIntent?.removeExtra(com.example.tasks.TaskNotificationHelper.EXTRA_TASK_ID)
+            launchIntent?.removeExtra(com.example.widget.TasksWidgetUpdater.EXTRA_TASK_CATEGORY)
+            if (launchIntent?.action == com.example.widget.TasksWidgetUpdater.ACTION_OPEN_TASKS_FROM_WIDGET ||
+                launchIntent?.action == com.example.tasks.TaskNotificationHelper.ACTION_OPEN_TASK_FROM_NOTIFICATION
+            ) {
                 launchIntent.action = null
             }
             return
@@ -337,6 +387,12 @@ fun MainAppContent(
     pendingIncomingImageUri: Uri? = null,
     pendingIncomingImageMime: String? = null,
     onConsumeIncomingImage: () -> Unit = {},
+    openTasksCounter: Int = 0,
+    pendingOpenTasksTaskId: Long? = null,
+    onConsumeOpenTasksTaskId: () -> Unit = {},
+    pendingOpenTasksCategory: com.example.data.model.TaskCategoryTab? = null,
+    onConsumeOpenTasksCategory: () -> Unit = {},
+    openSubscriptionCounter: Int = 0,
     onEnterVideoPipMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -356,6 +412,7 @@ fun MainAppContent(
     val selectedFiles by viewModel.selectedFiles.collectAsState()
     val recentFiles by viewModel.recentFiles.collectAsState()
     val allNotes by viewModel.allNotes.collectAsState()
+    val allTasks by viewModel.allTasks.collectAsState()
     val notifications by viewModel.notifications.collectAsState()
     val externalAccounts by viewModel.externalAccounts.collectAsState()
     val isPlayingAudio by viewModel.isPlayingAudio.collectAsState()
@@ -436,6 +493,10 @@ fun MainAppContent(
     var handledWidgetMusicCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var handledWidgetVideoCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var handledIncomingImageCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var handledOpenTasksCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var handledOpenSubscriptionCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var focusedTaskIdForScreen by remember { mutableStateOf<Long?>(null) }
+    var initialTasksCategoryForScreen by remember { mutableStateOf<com.example.data.model.TaskCategoryTab?>(null) }
     var directImageViewerSession by remember { mutableStateOf<DirectImageViewerSession?>(null) }
     var pendingOpenWithRequest by remember { mutableStateOf<OpenWithImageRequest?>(null) }
 
@@ -588,6 +649,44 @@ fun MainAppContent(
             standaloneVideoPlayerLaunched = true
             viewModel.videoController.reopenPlayerFromBackground()
             activeToolId = "video_player"
+        }
+    }
+
+    LaunchedEffect(openTasksCounter, authState) {
+        if (authState.canAccessApp && openTasksCounter > handledOpenTasksCounter) {
+            handledOpenTasksCounter = openTasksCounter
+            viewModel.closeProfile()
+            viewModel.closeNotificationCenter()
+            viewModel.closeSearch()
+            viewModel.closePremium()
+            viewModel.closeVaultDialog()
+            viewModel.closeStorageAnalyzer()
+            sheetFileItem = null
+            standaloneVideoPlayerLaunched = false
+            activeGalleryInitialPath = null
+            isLauncherShortcutSession = false
+            focusedTaskIdForScreen = pendingOpenTasksTaskId
+            onConsumeOpenTasksTaskId()
+            initialTasksCategoryForScreen = pendingOpenTasksCategory
+            onConsumeOpenTasksCategory()
+            activeToolId = "tasks_tool"
+        }
+    }
+
+    LaunchedEffect(openSubscriptionCounter, authState) {
+        if (authState.canAccessApp && openSubscriptionCounter > handledOpenSubscriptionCounter) {
+            handledOpenSubscriptionCounter = openSubscriptionCounter
+            viewModel.closeProfile()
+            viewModel.closeNotificationCenter()
+            viewModel.closeSearch()
+            viewModel.closePremium()
+            viewModel.closeVaultDialog()
+            viewModel.closeStorageAnalyzer()
+            sheetFileItem = null
+            standaloneVideoPlayerLaunched = false
+            activeGalleryInitialPath = null
+            isLauncherShortcutSession = false
+            activeToolId = "subscription_page"
         }
     }
 
@@ -1033,6 +1132,7 @@ fun MainAppContent(
                 viewModel.refreshStorage()
                 viewModel.musicController.refreshAudioConnectionStatus()
                 com.example.widget.LinkUpWidgetScreenMonitor.ensureMonitoring(context)
+                com.example.widget.TasksWidgetUpdater.refreshAllWidgetsAsync(context)
                 if (latestSettings.appLockEnabled &&
                     viewModel.vaultManager.shouldAutoLock(isColdLaunch = false)
                 ) {
@@ -1197,6 +1297,7 @@ fun MainAppContent(
                 } else {
                     UnifiedSearchContext("", showTypeFilters = false, isSearchAvailable = false)
                 }
+                "tasks_tool", "tasks" -> UnifiedSearchContext("Search tasks", showTypeFilters = false)
                 else -> UnifiedSearchContext("", showTypeFilters = false, isSearchAvailable = false)
             }
         } else {
@@ -1643,149 +1744,26 @@ fun MainAppContent(
                             }
                         )
                     }
-                    "large_files", "discovery_large_files" -> {
-                        LargeFilesDiscoveryPage(
-                            onLoadLargeFiles = { minBytes -> viewModel.loadLargeFilesOp(minBytes) },
+                    "large_files", "discovery_large_files",
+                    "clean_duplicates", "discovery_duplicates",
+                    "discovery_empty_folders",
+                    "discovery_old_downloads",
+                    "discovery_recently_modified" -> {
+                        DiscoveryToolRoute(
+                            toolId = activeToolId!!,
+                            viewModel = viewModel,
+                            context = context,
                             hasStoragePermission = permissionStatus.hasAnyAccess,
-                            onRequestStoragePermission = requestStorageAccess,
-                            onOpenFile = openFileItem,
-                            onShareFiles = { files ->
-                                when (val res = ShareHelper.shareFiles(context, files)) {
-                                    is ShareActionResult.Launched -> viewModel.showSnackbar(res.message)
-                                    is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
-                                }
-                            },
-                            onMoveFiles = { files, destDir ->
-                                when (val res = viewModel.batchCopyOrMoveOp(files, destDir.absolutePath, move = true)) {
-                                    is ToolResult.Success -> {
-                                        viewModel.showSnackbar("Moved ${files.size} file(s) to ${destDir.name}")
-                                        true
-                                    }
-                                    is ToolResult.Error -> {
-                                        viewModel.showSnackbar(res.message)
-                                        false
-                                    }
-                                }
-                            },
-                            onDeleteFiles = { filesToDelete ->
-                                viewModel.moveFilesToTrash(filesToDelete)
-                            },
-                            quickFolders = viewModel.getLabeledQuickDestinationFolders(),
-                            listSubdirectories = { path -> viewModel.listSubdirectories(path) },
-                            onCreateFolder = { parent, name -> viewModel.createFolderAndReturnSuccess(parent, name) },
-                            onBack = { activeToolId = null },
-                            externalSearchQuery = searchQuery,
-                            externalTypeFilter = searchTypeFilter,
-                            onClearExternalSearch = { viewModel.clearSearchQuery() }
-                        )
-                    }
-                    "clean_duplicates", "discovery_duplicates" -> {
-                        DuplicateFilesDiscoveryPage(
-                            onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
-                            hasStoragePermission = permissionStatus.hasAnyAccess,
-                            onRequestStoragePermission = requestStorageAccess,
-                            onOpenFile = openFileItem,
-                            onShareFiles = { files ->
-                                when (val res = ShareHelper.shareFiles(context, files)) {
-                                    is ShareActionResult.Launched -> viewModel.showSnackbar(res.message)
-                                    is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
-                                }
-                            },
-                            onDeleteFiles = { filesToDelete ->
-                                viewModel.moveFilesToTrash(filesToDelete)
-                            },
-                            onBack = { activeToolId = null },
-                            externalSearchQuery = searchQuery,
-                            externalTypeFilter = searchTypeFilter,
-                            onClearExternalSearch = { viewModel.clearSearchQuery() }
-                        )
-                    }
-                    "discovery_empty_folders" -> {
-                        EmptyFoldersDiscoveryPage(
-                            onLoadEmptyFolders = { viewModel.loadEmptyFoldersOp() },
-                            onDeleteFolders = { folders -> viewModel.deleteEmptyFoldersOp(folders) },
-                            onOpenFolder = { folder ->
-                                viewModel.loadDirectory(folder.path)
+                            requestStorageAccess = requestStorageAccess,
+                            openFileItem = openFileItem,
+                            searchQuery = searchQuery,
+                            searchTypeFilter = searchTypeFilter,
+                            onNavigateToFolder = { path ->
+                                viewModel.loadDirectory(path)
                                 activeToolId = null
                                 viewModel.selectTab(1)
                             },
-                            hasStoragePermission = permissionStatus.hasAnyAccess,
-                            onRequestStoragePermission = requestStorageAccess,
-                            onBack = { activeToolId = null },
-                            externalSearchQuery = searchQuery,
-                            onClearExternalSearch = { viewModel.clearSearchQuery() }
-                        )
-                    }
-                    "discovery_old_downloads" -> {
-                        OldDownloadsDiscoveryPage(
-                            onLoadOldDownloads = { viewModel.loadOldDownloadsOp() },
-                            hasStoragePermission = permissionStatus.hasAnyAccess,
-                            onRequestStoragePermission = requestStorageAccess,
-                            onOpenFile = openFileItem,
-                            onShareFiles = { files ->
-                                when (val res = ShareHelper.shareFiles(context, files)) {
-                                    is ShareActionResult.Launched -> viewModel.showSnackbar(res.message)
-                                    is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
-                                }
-                            },
-                            onMoveFiles = { files, destDir ->
-                                when (val res = viewModel.batchCopyOrMoveOp(files, destDir.absolutePath, move = true)) {
-                                    is ToolResult.Success -> {
-                                        viewModel.showSnackbar("Moved ${files.size} file(s) to ${destDir.name}")
-                                        true
-                                    }
-                                    is ToolResult.Error -> {
-                                        viewModel.showSnackbar(res.message)
-                                        false
-                                    }
-                                }
-                            },
-                            onDeleteFiles = { filesToDelete ->
-                                viewModel.moveFilesToTrash(filesToDelete)
-                            },
-                            quickFolders = viewModel.getLabeledQuickDestinationFolders(),
-                            listSubdirectories = { path -> viewModel.listSubdirectories(path) },
-                            onCreateFolder = { parent, name -> viewModel.createFolderAndReturnSuccess(parent, name) },
-                            onBack = { activeToolId = null },
-                            externalSearchQuery = searchQuery,
-                            externalTypeFilter = searchTypeFilter,
-                            onClearExternalSearch = { viewModel.clearSearchQuery() }
-                        )
-                    }
-                    "discovery_recently_modified" -> {
-                        RecentlyModifiedDiscoveryPage(
-                            onLoadRecentlyModified = { viewModel.loadRecentlyModifiedOp() },
-                            hasStoragePermission = permissionStatus.hasAnyAccess,
-                            onRequestStoragePermission = requestStorageAccess,
-                            onOpenFile = openFileItem,
-                            onShareFiles = { files ->
-                                when (val res = ShareHelper.shareFiles(context, files)) {
-                                    is ShareActionResult.Launched -> viewModel.showSnackbar(res.message)
-                                    is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
-                                }
-                            },
-                            onMoveFiles = { files, destDir ->
-                                when (val res = viewModel.batchCopyOrMoveOp(files, destDir.absolutePath, move = true)) {
-                                    is ToolResult.Success -> {
-                                        viewModel.showSnackbar("Moved ${files.size} file(s) to ${destDir.name}")
-                                        true
-                                    }
-                                    is ToolResult.Error -> {
-                                        viewModel.showSnackbar(res.message)
-                                        false
-                                    }
-                                }
-                            },
-                            onDeleteFiles = { filesToDelete ->
-                                viewModel.moveFilesToTrash(filesToDelete)
-                            },
-                            quickFolders = viewModel.getLabeledQuickDestinationFolders(),
-                            listSubdirectories = { path -> viewModel.listSubdirectories(path) },
-                            onCreateFolder = { parent, name -> viewModel.createFolderAndReturnSuccess(parent, name) },
-                            onBack = { activeToolId = null },
-                            externalSearchQuery = searchQuery,
-                            externalTypeFilter = searchTypeFilter,
-                            onClearExternalSearch = { viewModel.clearSearchQuery() }
+                            onBack = { activeToolId = null }
                         )
                     }
                     "storage_cleaner" -> {
@@ -2104,6 +2082,23 @@ fun MainAppContent(
                             externalSearchQuery = searchQuery,
                             onClearExternalSearch = { viewModel.clearSearchQuery() },
                             onScreenChanged = { blockNoteScreen = it }
+                        )
+                    }
+                    // 14. Complete Tasks Tool
+                    "tasks_tool", "tasks" -> {
+                        TasksToolRoute(
+                            viewModel = viewModel,
+                            tasks = allTasks,
+                            focusedTaskId = focusedTaskIdForScreen,
+                            onConsumeFocusedTask = { focusedTaskIdForScreen = null },
+                            initialCategory = initialTasksCategoryForScreen,
+                            onConsumeInitialCategory = { initialTasksCategoryForScreen = null },
+                            searchQuery = searchQuery,
+                            onBack = {
+                                focusedTaskIdForScreen = null
+                                initialTasksCategoryForScreen = null
+                                activeToolId = null
+                            }
                         )
                     }
                     // Account & Profile Page
@@ -2616,7 +2611,39 @@ fun MainAppContent(
                             storageInsights = storageInsights,
                             onRefreshStorageInsights = { viewModel.refreshExploreStorageInsights() },
                             onAddTask = { title, details ->
-                                viewModel.addNote(title, details, category = "TASKS")
+                                viewModel.createTask(
+                                    title = title,
+                                    description = details,
+                                    dueAtMillis = com.example.data.model.TaskDateTimeHelper.defaultDueAtMillisForToday()
+                                )
+                            },
+                            tasks = allTasks,
+                            onOpenTasksPage = {
+                                initialTasksCategoryForScreen = null
+                                activeToolId = "tasks_tool"
+                            },
+                            onOpenUpcomingTasks = {
+                                initialTasksCategoryForScreen = com.example.data.model.TaskCategoryTab.UPCOMING
+                                activeToolId = "tasks_tool"
+                            },
+                            onOpenTaskDetails = { task ->
+                                focusedTaskIdForScreen = task.id
+                                activeToolId = "tasks_tool"
+                            },
+                            onToggleTaskComplete = { task ->
+                                viewModel.toggleTaskCompletion(task)
+                            },
+                            onCreateTask = { title, desc, dueAt, hasTime, priority, reminder, reminderAt, repeat ->
+                                viewModel.createTask(
+                                    title = title,
+                                    description = desc,
+                                    dueAtMillis = dueAt,
+                                    hasDueTime = hasTime,
+                                    priority = priority,
+                                    reminderEnabled = reminder,
+                                    reminderAtMillis = reminderAt,
+                                    repeatRule = repeat
+                                )
                             },
                             onOpenLargeFiles = { activeToolId = "discovery_large_files" },
                             onOpenDuplicateFiles = { activeToolId = "discovery_duplicates" },
@@ -3771,6 +3798,202 @@ internal fun AppLockGateOverlay(
                     Text("Retry Biometric Check", fontWeight = FontWeight.Bold)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TasksToolRoute(
+    viewModel: LinkUpViewModel,
+    tasks: List<com.example.data.model.TaskItem>,
+    focusedTaskId: Long?,
+    onConsumeFocusedTask: () -> Unit,
+    initialCategory: com.example.data.model.TaskCategoryTab?,
+    onConsumeInitialCategory: () -> Unit,
+    searchQuery: String,
+    onBack: () -> Unit
+) {
+    com.example.ui.screens.tasks.TasksScreen(
+        tasks = tasks,
+        onCreateTask = { title, desc, dueAt, hasTime, priority, reminder, reminderAt, repeat ->
+            viewModel.createTask(
+                title = title,
+                description = desc,
+                dueAtMillis = dueAt,
+                hasDueTime = hasTime,
+                priority = priority,
+                reminderEnabled = reminder,
+                reminderAtMillis = reminderAt,
+                repeatRule = repeat
+            )
+        },
+        onUpdateTask = { updated -> viewModel.updateTask(updated) },
+        onToggleComplete = { task -> viewModel.toggleTaskCompletion(task) },
+        onDeleteTask = { task -> viewModel.deleteTask(task) },
+        onBack = onBack,
+        focusedTaskId = focusedTaskId,
+        onConsumeFocusedTask = onConsumeFocusedTask,
+        initialCategory = initialCategory,
+        onConsumeInitialCategory = onConsumeInitialCategory,
+        externalSearchQuery = searchQuery,
+        onClearExternalSearch = { viewModel.clearSearchQuery() }
+    )
+}
+
+@Composable
+private fun DiscoveryToolRoute(
+    toolId: String,
+    viewModel: LinkUpViewModel,
+    context: android.content.Context,
+    hasStoragePermission: Boolean,
+    requestStorageAccess: () -> Unit,
+    openFileItem: (FileItem) -> Unit,
+    searchQuery: String,
+    searchTypeFilter: com.example.ui.search.UnifiedSearchTypeFilter,
+    onNavigateToFolder: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    when (toolId) {
+        "large_files", "discovery_large_files" -> {
+            LargeFilesDiscoveryPage(
+                onLoadLargeFiles = { minBytes -> viewModel.loadLargeFilesOp(minBytes) },
+                hasStoragePermission = hasStoragePermission,
+                onRequestStoragePermission = requestStorageAccess,
+                onOpenFile = openFileItem,
+                onShareFiles = { files ->
+                    when (val res = ShareHelper.shareFiles(context, files)) {
+                        is ShareActionResult.Launched -> viewModel.showSnackbar(res.message)
+                        is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                    }
+                },
+                onMoveFiles = { files, destDir ->
+                    when (val res = viewModel.batchCopyOrMoveOp(files, destDir.absolutePath, move = true)) {
+                        is ToolResult.Success -> {
+                            viewModel.showSnackbar("Moved ${files.size} file(s) to ${destDir.name}")
+                            true
+                        }
+                        is ToolResult.Error -> {
+                            viewModel.showSnackbar(res.message)
+                            false
+                        }
+                    }
+                },
+                onDeleteFiles = { filesToDelete ->
+                    viewModel.moveFilesToTrash(filesToDelete)
+                },
+                quickFolders = viewModel.getLabeledQuickDestinationFolders(),
+                listSubdirectories = { path -> viewModel.listSubdirectories(path) },
+                onCreateFolder = { parent, name -> viewModel.createFolderAndReturnSuccess(parent, name) },
+                onBack = onBack,
+                externalSearchQuery = searchQuery,
+                externalTypeFilter = searchTypeFilter,
+                onClearExternalSearch = { viewModel.clearSearchQuery() }
+            )
+        }
+        "clean_duplicates", "discovery_duplicates" -> {
+            DuplicateFilesDiscoveryPage(
+                onScanDuplicates = { viewModel.findDuplicateGroupsOp() },
+                hasStoragePermission = hasStoragePermission,
+                onRequestStoragePermission = requestStorageAccess,
+                onOpenFile = openFileItem,
+                onShareFiles = { files ->
+                    when (val res = ShareHelper.shareFiles(context, files)) {
+                        is ShareActionResult.Launched -> viewModel.showSnackbar(res.message)
+                        is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                    }
+                },
+                onDeleteFiles = { filesToDelete ->
+                    viewModel.moveFilesToTrash(filesToDelete)
+                },
+                onBack = onBack,
+                externalSearchQuery = searchQuery,
+                externalTypeFilter = searchTypeFilter,
+                onClearExternalSearch = { viewModel.clearSearchQuery() }
+            )
+        }
+        "discovery_empty_folders" -> {
+            EmptyFoldersDiscoveryPage(
+                onLoadEmptyFolders = { viewModel.loadEmptyFoldersOp() },
+                onDeleteFolders = { folders -> viewModel.deleteEmptyFoldersOp(folders) },
+                onOpenFolder = { folder -> onNavigateToFolder(folder.path) },
+                hasStoragePermission = hasStoragePermission,
+                onRequestStoragePermission = requestStorageAccess,
+                onBack = onBack,
+                externalSearchQuery = searchQuery,
+                onClearExternalSearch = { viewModel.clearSearchQuery() }
+            )
+        }
+        "discovery_old_downloads" -> {
+            OldDownloadsDiscoveryPage(
+                onLoadOldDownloads = { viewModel.loadOldDownloadsOp() },
+                hasStoragePermission = hasStoragePermission,
+                onRequestStoragePermission = requestStorageAccess,
+                onOpenFile = openFileItem,
+                onShareFiles = { files ->
+                    when (val res = ShareHelper.shareFiles(context, files)) {
+                        is ShareActionResult.Launched -> viewModel.showSnackbar(res.message)
+                        is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                    }
+                },
+                onMoveFiles = { files, destDir ->
+                    when (val res = viewModel.batchCopyOrMoveOp(files, destDir.absolutePath, move = true)) {
+                        is ToolResult.Success -> {
+                            viewModel.showSnackbar("Moved ${files.size} file(s) to ${destDir.name}")
+                            true
+                        }
+                        is ToolResult.Error -> {
+                            viewModel.showSnackbar(res.message)
+                            false
+                        }
+                    }
+                },
+                onDeleteFiles = { filesToDelete ->
+                    viewModel.moveFilesToTrash(filesToDelete)
+                },
+                quickFolders = viewModel.getLabeledQuickDestinationFolders(),
+                listSubdirectories = { path -> viewModel.listSubdirectories(path) },
+                onCreateFolder = { parent, name -> viewModel.createFolderAndReturnSuccess(parent, name) },
+                onBack = onBack,
+                externalSearchQuery = searchQuery,
+                externalTypeFilter = searchTypeFilter,
+                onClearExternalSearch = { viewModel.clearSearchQuery() }
+            )
+        }
+        "discovery_recently_modified" -> {
+            RecentlyModifiedDiscoveryPage(
+                onLoadRecentlyModified = { viewModel.loadRecentlyModifiedOp() },
+                hasStoragePermission = hasStoragePermission,
+                onRequestStoragePermission = requestStorageAccess,
+                onOpenFile = openFileItem,
+                onShareFiles = { files ->
+                    when (val res = ShareHelper.shareFiles(context, files)) {
+                        is ShareActionResult.Launched -> viewModel.showSnackbar(res.message)
+                        is ShareActionResult.Failure -> viewModel.showSnackbar(res.error)
+                    }
+                },
+                onMoveFiles = { files, destDir ->
+                    when (val res = viewModel.batchCopyOrMoveOp(files, destDir.absolutePath, move = true)) {
+                        is ToolResult.Success -> {
+                            viewModel.showSnackbar("Moved ${files.size} file(s) to ${destDir.name}")
+                            true
+                        }
+                        is ToolResult.Error -> {
+                            viewModel.showSnackbar(res.message)
+                            false
+                        }
+                    }
+                },
+                onDeleteFiles = { filesToDelete ->
+                    viewModel.moveFilesToTrash(filesToDelete)
+                },
+                quickFolders = viewModel.getLabeledQuickDestinationFolders(),
+                listSubdirectories = { path -> viewModel.listSubdirectories(path) },
+                onCreateFolder = { parent, name -> viewModel.createFolderAndReturnSuccess(parent, name) },
+                onBack = onBack,
+                externalSearchQuery = searchQuery,
+                externalTypeFilter = searchTypeFilter,
+                onClearExternalSearch = { viewModel.clearSearchQuery() }
+            )
         }
     }
 }

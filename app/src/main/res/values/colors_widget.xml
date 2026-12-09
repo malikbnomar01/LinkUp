@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="tasks_widget_bg_start">#FFFFFFFF</color>
+    <color name="tasks_widget_bg_end">#FFF1F5F9</color>
+    <color name="tasks_widget_border">#CBD5E1</color>
+    <color name="tasks_widget_row_bg">#FFFFFFFF</color>
+    <color name="tasks_widget_row_border">#E2E8F0</color>
+    <color name="tasks_widget_text_primary">#0F172A</color>
+    <color name="tasks_widget_text_secondary">#64748B</color>
+    <color name="tasks_widget_text_completed">#94A3B8</color>
+    <color name="tasks_widget_badge_bg">#E0F2FE</color>
+    <color name="tasks_widget_badge_text">#0369A1</color>
+    <color name="tasks_widget_accent">#0284C7</color>
+    <color name="tasks_widget_divider">#E2E8F0</color>
+    <color name="tasks_widget_progress_track">#E2E8F0</color>
+    <color name="tasks_widget_progress_fill">#10B981</color>
+    <color name="tasks_widget_locked_bg">#FEF3C7</color>
+    <color name="tasks_widget_locked_border">#F59E0B</color>
+    <color name="tasks_widget_locked_text">#92400E</color>
+</resources>

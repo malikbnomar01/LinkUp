@@ -21,9 +21,10 @@ import com.example.data.model.SecureVaultItem
         IndexedFileEntity::class,
         TrashItemEntity::class,
         FavoriteEntity::class,
-        VideoMetadataEntity::class
+        VideoMetadataEntity::class,
+        TaskEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -34,6 +35,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun trashDao(): TrashDao
     abstract fun favoriteDao(): FavoriteDao
     abstract fun videoMetadataDao(): VideoMetadataDao
+    abstract fun taskDao(): TaskDao
 
     companion object {
         @Volatile
@@ -46,6 +48,31 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE video_metadata ADD COLUMN isManualCategoryOverride INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE video_metadata ADD COLUMN fileModifiedTime INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE video_metadata ADD COLUMN fileSizeBytes INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS tasks (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        title TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        dueAtMillis INTEGER NOT NULL,
+                        hasDueTime INTEGER NOT NULL DEFAULT 1,
+                        priority TEXT NOT NULL DEFAULT 'MEDIUM',
+                        isCompleted INTEGER NOT NULL DEFAULT 0,
+                        completedAtMillis INTEGER,
+                        reminderEnabled INTEGER NOT NULL DEFAULT 0,
+                        reminderAtMillis INTEGER,
+                        lastNotifiedTriggerMillis INTEGER,
+                        repeatRule TEXT NOT NULL DEFAULT 'NONE',
+                        createdAtMillis INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
             }
         }
 
@@ -69,7 +96,7 @@ abstract class AppDatabase : RoomDatabase() {
                     "linkup_database"
                 )
                     .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-                    .addMigrations(MIGRATION_10_11)
+                    .addMigrations(MIGRATION_10_11, MIGRATION_11_12)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

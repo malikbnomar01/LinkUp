@@ -225,4 +225,22 @@
     <string name="linkup_home_widget_sparkle_desc">Wisdom quote sparkle</string>
     <string name="linkup_home_widget_default_date">Wednesday, November 25, 2026</string>
     <string name="linkup_home_widget_default_wisdom">Every new day is a new opportunity.</string>
+
+    <!-- LinkUp Tasks & Android Home-Screen Widget -->
+    <string name="tasks_title">Tasks</string>
+    <string name="tasks_add_task">Add Task</string>
+    <string name="tasks_edit_task">Edit Task</string>
+    <string name="tasks_toggle_completion_desc">Toggle task completion</string>
+    <string name="tasks_widget_name">LinkUp Tasks</string>
+    <string name="tasks_widget_description">View today\'s tasks, complete items directly, and add new tasks from your home screen.</string>
+    <string name="tasks_widget_default_date">Today</string>
+    <string name="tasks_widget_zero_pending">0 pending</string>
+    <string name="tasks_widget_empty_title">No tasks scheduled</string>
+    <string name="tasks_widget_empty_subtitle">Tap + to add your first task</string>
+    <string name="tasks_widget_open_tasks_hint">Open LinkUp Tasks</string>
+    <string name="tasks_widget_locked_banner">LinkUp Pro expired • Tap to renew</string>
+    <string name="tasks_widget_config_title">Tasks Widget Settings</string>
+    <string name="tasks_notif_channel_name">Task Reminders</string>
+    <string name="tasks_notif_channel_desc">Scheduled notifications for upcoming and repeating tasks</string>
+    <string name="tasks_notif_action_done">Mark Done</string>
 </resources>

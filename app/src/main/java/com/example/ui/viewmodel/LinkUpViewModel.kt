@@ -54,6 +54,9 @@ import com.example.data.model.StorageDashboardStats
 import com.example.data.model.StorageDevice
 import com.example.data.model.StorageScanState
 import com.example.data.model.StorageSource
+import com.example.data.model.TaskItem
+import com.example.data.model.TaskPriority
+import com.example.data.model.TaskRepeatRule
 import com.example.data.model.TrashItem
 import com.example.data.model.TrashMoveResult
 import com.example.data.model.TrashOpResult
@@ -121,6 +124,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
 
     private val noteDao = database.noteDao()
     val noteRepository = NoteRepository(noteDao)
+    val taskRepository = com.example.data.local.TaskRepository.getInstance(application)
     val secureVaultRepository = SecureVaultRepository(database.secureVaultDao())
     val musicController: MusicPlayerController = MusicPlaybackHolder.getController(application)
     val musicState: StateFlow<MusicUiState> = musicController.state
@@ -457,6 +461,10 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     // Room Notes
     val allNotes: StateFlow<List<NoteItem>> = noteDao.getAllNotes()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Unified Room Tasks (shared with Home-Screen Widget & Notification Scheduler)
+    val allTasks: StateFlow<List<TaskItem>> = taskRepository.allTasks
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     // Encrypted Room Database Secured Vault Items
     val securedVaultItems: StateFlow<List<SecureVaultItem>> = secureVaultRepository.allSecuredItems
@@ -1861,6 +1869,52 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleNotePin(note: Note) {
         viewModelScope.launch {
             noteRepository.togglePin(note)
+        }
+    }
+
+    // Unified Tasks CRUD operations
+    fun createTask(
+        title: String,
+        description: String = "",
+        dueAtMillis: Long,
+        hasDueTime: Boolean = true,
+        priority: TaskPriority = TaskPriority.MEDIUM,
+        reminderEnabled: Boolean = false,
+        reminderAtMillis: Long? = null,
+        repeatRule: TaskRepeatRule = TaskRepeatRule.NONE
+    ) {
+        viewModelScope.launch {
+            taskRepository.createTask(
+                title = title,
+                description = description,
+                dueAtMillis = dueAtMillis,
+                hasDueTime = hasDueTime,
+                priority = priority,
+                reminderEnabled = reminderEnabled,
+                reminderAtMillis = reminderAtMillis,
+                repeatRule = repeatRule
+            )
+            showSnackbar("Task saved")
+        }
+    }
+
+    fun updateTask(task: TaskItem) {
+        viewModelScope.launch {
+            taskRepository.updateTask(task)
+            showSnackbar("Task updated")
+        }
+    }
+
+    fun toggleTaskCompletion(task: TaskItem) {
+        viewModelScope.launch {
+            taskRepository.toggleTaskCompletion(task.id)
+        }
+    }
+
+    fun deleteTask(task: TaskItem) {
+        viewModelScope.launch {
+            taskRepository.deleteTask(task.id)
+            showSnackbar("Task deleted")
         }
     }
 

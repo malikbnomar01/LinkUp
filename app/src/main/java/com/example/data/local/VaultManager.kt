@@ -3,6 +3,10 @@ package com.example.data.local
 import android.content.Context
 import android.content.SharedPreferences
 import com.example.data.model.FileItem
+import com.example.widget.TasksWidgetUpdater
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -74,6 +78,7 @@ class VaultManager(private val context: Context) {
 
     fun setSubscriptionStatus(status: String) {
         prefs.edit().putString(KEY_SUB_STATUS, status).apply()
+        notifyEntitlementChanged()
     }
 
     fun isPremiumActive(): Boolean {
@@ -105,6 +110,7 @@ class VaultManager(private val context: Context) {
         val expiry = getOfferExpiryTime()
         if (now >= expiry) {
             prefs.edit().putString(KEY_SUB_STATUS, "EXPIRED").apply()
+            _entitlementVersion.value = _entitlementVersion.value + 1L
             return false
         }
         return true
@@ -170,6 +176,7 @@ class VaultManager(private val context: Context) {
             .putString(KEY_SUB_STATUS, "PREMIUM")
             .apply()
         logAudit("Offer Activated", "SETTINGS", "Plan $planId activated for $durationDays days until $expiry")
+        notifyEntitlementChanged()
     }
 
     fun expireCurrentOfferForTesting() {
@@ -178,6 +185,7 @@ class VaultManager(private val context: Context) {
             .putString(KEY_SUB_STATUS, "EXPIRED")
             .apply()
         logAudit("Offer Expired (Test)", "SETTINGS", "Current offer expired manually to reopen other offers")
+        notifyEntitlementChanged()
     }
 
     fun resetDefaultSevenDayTrial() {
@@ -191,6 +199,12 @@ class VaultManager(private val context: Context) {
             .putString(KEY_SUB_STATUS, "PREMIUM")
             .apply()
         logAudit("Trial Reset", "SETTINGS", "Reset to default 7-day free trial")
+        notifyEntitlementChanged()
+    }
+
+    private fun notifyEntitlementChanged() {
+        _entitlementVersion.value = _entitlementVersion.value + 1L
+        TasksWidgetUpdater.refreshAllWidgetsAsync(context)
     }
 
     fun getSelectedPlanId(): String {
@@ -605,6 +619,9 @@ class VaultManager(private val context: Context) {
     }
 
     companion object {
+        private val _entitlementVersion = MutableStateFlow(0L)
+        val entitlementVersion: StateFlow<Long> = _entitlementVersion.asStateFlow()
+
         private const val PBKDF2_ITERATIONS = 100_000
         private const val KEY_PIN = "vault_pin_hash"
         private const val KEY_AUTH_METHOD = "vault_auth_method"
