@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,25 +20,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -45,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,12 +55,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.local.VaultManager
 import com.example.ui.search.UnifiedSearchEmptyState
 import com.example.ui.search.UnifiedSearchMatcher
 import com.example.ui.theme.DarkPrimaryBackground
@@ -88,11 +89,23 @@ fun ToolsScreen(
     showHiddenSpace: Boolean = false,
     externalSearchQuery: String = "",
     onClearExternalSearch: () -> Unit = {},
+    vaultManager: VaultManager? = null,
+    selectedCategoryTab: ToolCategoryTab? = null,
+    onCategoryTabChange: ((ToolCategoryTab) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
     val accentColor = LocalAppPreferences.current.accentColor
-    var selectedTab by remember { mutableStateOf(ToolCategoryTab.NORMAL) }
+    var localSelectedTab by remember { mutableStateOf(ToolCategoryTab.NORMAL) }
+    val selectedTab = selectedCategoryTab ?: localSelectedTab
+    val setSelectedTab: (ToolCategoryTab) -> Unit = { newTab ->
+        localSelectedTab = newTab
+        onCategoryTabChange?.invoke(newTab)
+    }
+    val entitlementVersion by VaultManager.entitlementVersion.collectAsState()
+    val effectivePremiumActive = remember(isPremiumActive, vaultManager, entitlementVersion) {
+        vaultManager?.isPremiumActive() ?: isPremiumActive
+    }
 
     val freeTools = remember {
         listOf(
@@ -102,23 +115,20 @@ fun ToolsScreen(
             ToolDefinitionItem("video_player", "Video Player", Icons.Default.PlayArrow, Color(0xFF8B5CF6)),
             ToolDefinitionItem("gallery", "Photo Gallery", Icons.Default.Image, Color(0xFF10B981)),
             ToolDefinitionItem("app_lock", "App Lock", Icons.Default.Security, Color(0xFF1E40AF)),
-            ToolDefinitionItem("hidden_files", "Hidden Items", Icons.Default.VisibilityOff, Color(0xFF64748B)),
             ToolDefinitionItem("linkup_share", "LinkUp Share", Icons.Default.Share, Color(0xFF2563EB)),
             ToolDefinitionItem("documents_reader", "Documents Reader", Icons.AutoMirrored.Filled.MenuBook, Color(0xFF0284C7)),
             ToolDefinitionItem("compress_zip", "ZIP & Archive", Icons.Default.FolderZip, Color(0xFF7C3AED))
         )
     }
 
-    val premiumTools = remember(isPrivateVaultEnabled) {
-        listOfNotNull(
+    val premiumTools = remember {
+        listOf(
+            ToolDefinitionItem("tasks_tool", "Tasks", Icons.Default.TaskAlt, Color(0xFF0284C7)),
+            ToolDefinitionItem("hidden_files", "Hidden Items", Icons.Default.VisibilityOff, Color(0xFF64748B)),
             ToolDefinitionItem("premium_converter", "Files Converter", Icons.Default.Sync, Color(0xFFF59E0B)),
             ToolDefinitionItem("remote_sharing", "Remote Share", Icons.Default.Public, Color(0xFF3B82F6)),
-            if (isPrivateVaultEnabled) ToolDefinitionItem("private_vault", "Vault", Icons.Default.Lock, Color(0xFF2563EB)) else null,
             ToolDefinitionItem("block_note", "Block Note", Icons.Default.EditNote, Color(0xFF10B981)),
-            ToolDefinitionItem("scan_convert", "Scan & Convert", Icons.Default.DocumentScanner, Color(0xFF0284C7)),
-            ToolDefinitionItem("audio_video_studio", "Audio/Videos Studio", Icons.Default.VideoLibrary, Color(0xFF8B5CF6)),
-            ToolDefinitionItem("image_studio", "Image Studio", Icons.Default.PhotoLibrary, Color(0xFFEC4899)),
-            ToolDefinitionItem("advanced_storage_analyzer", "Storage Map", Icons.Default.Storage, Color(0xFF0D9488))
+            ToolDefinitionItem("scan_convert", "Scan & Convert", Icons.Default.DocumentScanner, Color(0xFF0EA5E9))
         )
     }
 
@@ -171,12 +181,12 @@ fun ToolsScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(42.dp)
+                        .height(48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(
                             if (selectedTab == ToolCategoryTab.NORMAL) accentColor else Color.Transparent
                         )
-                        .clickable { selectedTab = ToolCategoryTab.NORMAL }
+                        .clickable { setSelectedTab(ToolCategoryTab.NORMAL) }
                         .testTag("tool_tab_normal"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -204,7 +214,7 @@ fun ToolsScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(42.dp)
+                        .height(48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .then(
                             if (selectedTab == ToolCategoryTab.PREMIUM) {
@@ -217,7 +227,7 @@ fun ToolsScreen(
                                 Modifier.background(Color.Transparent)
                             }
                         )
-                        .clickable { selectedTab = ToolCategoryTab.PREMIUM }
+                        .clickable { setSelectedTab(ToolCategoryTab.PREMIUM) }
                         .testTag("tool_tab_premium"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -226,9 +236,9 @@ fun ToolsScreen(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Diamond,
+                            painter = painterResource(id = R.drawable.ic_crown),
                             contentDescription = "Premium",
-                            tint = if (selectedTab == ToolCategoryTab.PREMIUM) Color.White else Color(0xFF3B82F6),
+                            tint = if (selectedTab == ToolCategoryTab.PREMIUM) Color(0xFFFBBF24) else Color(0xFFF59E0B),
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
@@ -238,23 +248,6 @@ fun ToolsScreen(
                             fontWeight = if (selectedTab == ToolCategoryTab.PREMIUM) FontWeight.Bold else FontWeight.SemiBold,
                             color = if (selectedTab == ToolCategoryTab.PREMIUM) Color.White else MaterialTheme.colorScheme.onSurface
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    if (selectedTab == ToolCategoryTab.PREMIUM) Color(0xFFF59E0B)
-                                    else Color(0xFFF59E0B).copy(alpha = 0.2f)
-                                )
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "PRO",
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (selectedTab == ToolCategoryTab.PREMIUM) Color.Black else Color(0xFFD97706)
-                            )
-                        }
                     }
                 }
             }
@@ -288,8 +281,15 @@ fun ToolsScreen(
                         ToolCardItem(
                             tool = tool,
                             isPremium = isPremiumTab,
-                            isPremiumActive = isPremiumActive,
-                            onClick = { onToolClick(tool.id) },
+                            isPremiumActive = effectivePremiumActive,
+                            onClick = {
+                                val unlocked = !isPremiumTab || (vaultManager?.isPremiumActive() ?: effectivePremiumActive)
+                                if (!unlocked) {
+                                    onOpenPremiumPaywall()
+                                } else {
+                                    onToolClick(tool.id)
+                                }
+                            },
                             onOpenPremiumPaywall = onOpenPremiumPaywall,
                             isDark = isDark,
                             modifier = Modifier.weight(1f)
@@ -315,6 +315,8 @@ private fun ToolCardItem(
     modifier: Modifier = Modifier
 ) {
     val isLocked = isPremium && !isPremiumActive
+    val premiumAmber = Color(0xFFF59E0B)
+    val premiumAmberDark = Color(0xFFD97706)
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -323,13 +325,16 @@ private fun ToolCardItem(
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         modifier = modifier
+            .heightIn(min = 68.dp)
             .border(
                 1.dp,
                 if (isDark) {
-                    if (isLocked) Color(0xFFD97706).copy(alpha = 0.35f)
-                    else if (isPremium) tool.iconBg.copy(alpha = 0.40f)
+                    if (isLocked) premiumAmberDark.copy(alpha = 0.45f)
+                    else if (isPremium) tool.iconBg.copy(alpha = 0.45f)
                     else Color(0xFF1E3A8A).copy(alpha = 0.45f)
-                } else Color(0xFFE2E8F0),
+                } else {
+                    if (isLocked) premiumAmber.copy(alpha = 0.45f) else Color(0xFFE2E8F0)
+                },
                 RoundedCornerShape(16.dp)
             )
             .clickable {
@@ -339,12 +344,12 @@ private fun ToolCardItem(
                     onClick()
                 }
             }
-            .testTag(if (isPremium) "premium_tool_card_${tool.title}" else "tool_card_${tool.id}")
+            .testTag(if (isPremium) "premium_tool_card_${tool.id}" else "tool_card_${tool.id}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 13.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -352,65 +357,75 @@ private fun ToolCardItem(
                     .size(40.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(
-                        if (isLocked) Color(0xFFF59E0B).copy(alpha = 0.15f)
+                        if (isLocked) premiumAmber.copy(alpha = 0.14f)
                         else tool.iconBg.copy(alpha = if (isDark) 0.25f else 0.15f)
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (isLocked) Icons.Default.Lock else tool.icon,
+                    imageVector = tool.icon,
                     contentDescription = tool.title,
-                    tint = if (isLocked) Color(0xFFF59E0B) else tool.iconBg,
+                    tint = if (isLocked) premiumAmberDark else tool.iconBg,
                     modifier = Modifier.size(22.dp)
                 )
             }
 
             Spacer(modifier = Modifier.width(10.dp))
 
-            Text(
-                text = tool.title,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = tool.title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
 
-            if (isPremium) {
-                if (isLocked) {
-                    Box(
+                if (isPremium) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFFF59E0B).copy(alpha = 0.2f))
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Lock, contentDescription = "Locked", tint = Color(0xFFD97706), modifier = Modifier.size(10.dp))
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Text(
-                                text = "LOCKED",
-                                fontSize = 7.sp,
-                                fontWeight = FontWeight.Black,
-                                color = Color(0xFFD97706)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (isLocked) premiumAmber.copy(alpha = 0.16f)
+                                else premiumAmber.copy(alpha = 0.22f)
                             )
-                        }
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFFF59E0B))
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
                     ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_crown),
+                            contentDescription = "Premium Crown",
+                            tint = if (isDark) Color(0xFFFBBF24) else premiumAmberDark,
+                            modifier = Modifier
+                                .size(11.dp)
+                                .testTag("tool_premium_crown_${tool.id}")
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = "PRO",
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color.Black
+                            text = "Premium",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isDark) Color(0xFFFBBF24) else premiumAmberDark,
+                            modifier = Modifier.testTag("tool_premium_label_${tool.id}")
                         )
                     }
                 }
+            }
+
+            if (isLocked) {
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = "Locked",
+                    tint = premiumAmberDark,
+                    modifier = Modifier
+                        .size(15.dp)
+                        .testTag("tool_locked_icon_${tool.id}")
+                )
             }
         }
     }

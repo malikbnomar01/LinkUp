@@ -290,10 +290,11 @@ fun LinkUpSubscriptionPage(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        FeatureRow("Tasks & Home Widgets", "Smart task scheduling, reminders & interactive widgets")
+                        FeatureRow("Hidden Items", "Scan, view, reveal & manage hidden files and folders")
                         FeatureRow("Scan & Convert", "Camera photo OCR to searchable PDF & DOCX")
-                        FeatureRow("Private Vault Plus", "AES-256 military-grade file encryption & lock")
                         FeatureRow("Remote Sharing", "Direct browser & WiFi file transfer")
-                        FeatureRow("Audio, Video & Image Studio", "High quality converter & editor suite")
+                        FeatureRow("Files Converter", "Multi-format audio, video & document converter")
                     }
                 }
             }
@@ -546,7 +547,8 @@ fun LinkUpSubscriptionPage(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp),
+                        .height(50.dp)
+                        .testTag("subscription_activate_button"),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isTimeOfferActive) Color(0xFF10B981) else primaryAccent
@@ -580,7 +582,9 @@ fun LinkUpSubscriptionPage(
                             refreshState()
                             onShowMessage("Offer expired. Other plans are now reopened!")
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("subscription_expire_button"),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(vertical = 6.dp)
                     ) {
@@ -595,7 +599,9 @@ fun LinkUpSubscriptionPage(
                             refreshState()
                             onShowMessage("Reset to 7-Day Free Trial!")
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("subscription_reset_trial_button"),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(vertical = 6.dp)
                     ) {

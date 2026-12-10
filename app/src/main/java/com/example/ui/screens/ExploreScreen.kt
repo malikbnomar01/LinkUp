@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Update
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -202,6 +203,9 @@ fun ExploreScreen(
         actualVaultManager.isPremiumActive()
     }
     val isSubscriptionExpired = !isPremiumActive
+    val isFreeSubscription = remember(actualVaultManager, entitlementVersion) {
+        actualVaultManager.getSubscriptionStatus() == "FREE"
+    }
 
     val exploreRepo = remember { ExploreRepository(context) }
     var currentShortcuts by remember { mutableStateOf(exploreRepo.getSavedShortcuts()) }
@@ -219,6 +223,11 @@ fun ExploreScreen(
 
     var showShortcutsSheet by remember { mutableStateOf(false) }
     var showCreateTaskDialog by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(isPremiumActive) {
+        if (!isPremiumActive) {
+            showCreateTaskDialog = false
+        }
+    }
 
     // Effective Storage Insights (use live Summary if provided, or derive Internal only if null)
     val resolvedInsights = remember(storageInsights, storageDevice, recentFiles) {
@@ -402,7 +411,7 @@ fun ExploreScreen(
                         .clip(RoundedCornerShape(20.dp))
                         .clickable {
                             ShareSoundManager.playClick()
-                            if (isSubscriptionExpired && onOpenPremium != null) {
+                            if (!actualVaultManager.isPremiumActive() && onOpenPremium != null) {
                                 onOpenPremium()
                             } else {
                                 onOpenTasksPage()
@@ -489,7 +498,7 @@ fun ExploreScreen(
                                 enabled = isPremiumActive,
                                 onClick = {
                                     ShareSoundManager.playClick()
-                                    if (!isPremiumActive) {
+                                    if (!actualVaultManager.isPremiumActive()) {
                                         onOpenPremium?.invoke()
                                     } else if (onCreateTask != null || onAddTask != null) {
                                         showCreateTaskDialog = true
@@ -584,14 +593,18 @@ fun ExploreScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "LinkUp Pro expired • Renew to manage tasks",
+                                        text = if (isFreeSubscription) {
+                                            "LinkUp Pro required • Upgrade to manage tasks"
+                                        } else {
+                                            "LinkUp Pro expired • Renew to manage tasks"
+                                        },
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = sectionHeaderColor
                                     )
                                 }
                                 Text(
-                                    text = "Renew",
+                                    text = if (isFreeSubscription) "Upgrade" else "Renew",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = warnAmber
@@ -652,7 +665,7 @@ fun ExploreScreen(
                                             )
                                             .clickable {
                                                 ShareSoundManager.playClick()
-                                                if (isSubscriptionExpired) {
+                                                if (!actualVaultManager.isPremiumActive()) {
                                                     onOpenPremium?.invoke()
                                                 } else {
                                                     onOpenTaskDetails(task)
@@ -667,7 +680,11 @@ fun ExploreScreen(
                                             enabled = isPremiumActive,
                                             onClick = {
                                                 ShareSoundManager.playClick()
-                                                onToggleTaskComplete?.invoke(task)
+                                                if (!actualVaultManager.isPremiumActive()) {
+                                                    onOpenPremium?.invoke()
+                                                } else {
+                                                    onToggleTaskComplete?.invoke(task)
+                                                }
                                             },
                                             modifier = Modifier
                                                 .size(48.dp)
@@ -750,7 +767,7 @@ fun ExploreScreen(
                                 .border(0.8.dp, innerBorder, RoundedCornerShape(12.dp))
                                 .clickable {
                                     ShareSoundManager.playClick()
-                                    if (isSubscriptionExpired && onOpenPremium != null) {
+                                    if (!actualVaultManager.isPremiumActive() && onOpenPremium != null) {
                                         onOpenPremium()
                                     } else {
                                         onOpenUpcomingTasks()
@@ -922,13 +939,15 @@ fun ExploreScreen(
                                         .border(0.8.dp, innerBorder, RoundedCornerShape(14.dp))
                                         .clickable {
                                             ShareSoundManager.playClick()
-                                            if (isLocked) {
+                                            val lockedNow = shortcut.isPremium && !actualVaultManager.isPremiumActive()
+                                            if (lockedNow) {
                                                 onOpenPremium?.invoke()
                                             } else {
                                                 onOpenTool?.invoke(shortcut.toolId)
                                             }
                                         }
-                                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                                        .padding(vertical = 10.dp, horizontal = 4.dp)
+                                        .testTag("explore_shortcut_${shortcut.id}"),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Box(
@@ -2026,6 +2045,8 @@ private fun getIconForShortcut(iconName: String): ImageVector {
         "NOTE" -> Icons.Default.EventNote
         "IMAGE" -> Icons.Default.Image
         "AI" -> Icons.Default.AutoFixHigh
+        "TASKS" -> Icons.Default.TaskAlt
+        "HIDDEN" -> Icons.Default.VisibilityOff
         else -> Icons.Default.Shield
     }
 }
