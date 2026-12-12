@@ -439,7 +439,6 @@ fun MainAppContent(
     val videoPlaybackState by viewModel.videoPlaybackState.collectAsState()
     val videoCastState by viewModel.videoCastState.collectAsState()
     val hiddenItems by viewModel.hiddenItems.collectAsState()
-    val isScanningHiddenItems by viewModel.isScanningHiddenItems.collectAsState()
     val zipFiles by viewModel.zipFiles.collectAsState()
     val archiveProgress by viewModel.archiveProgress.collectAsState()
 
@@ -473,7 +472,6 @@ fun MainAppContent(
     val isStorageAnalyzerOpen by viewModel.isStorageAnalyzerOpen.collectAsState()
     var isNearbyDevicesOpen by remember { mutableStateOf(false) }
     var activeToolId by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedToolCategoryTab by rememberSaveable { mutableStateOf(com.example.ui.screens.ToolCategoryTab.NORMAL) }
     var isLauncherShortcutSession by rememberSaveable { mutableStateOf(false) }
     var activeGalleryInitialPath by remember { mutableStateOf<String?>(null) }
     var standaloneVideoPlayerLaunched by remember { mutableStateOf(false) }
@@ -491,10 +489,6 @@ fun MainAppContent(
 
     val authState by viewModel.authManager.authState.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
-    val entitlementVersion by com.example.data.local.VaultManager.entitlementVersion.collectAsState()
-    val isPremiumActive = remember(viewModel.vaultManager, entitlementVersion) {
-        viewModel.vaultManager.isPremiumActive()
-    }
     var handledWidgetHomeCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var handledWidgetMusicCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var handledWidgetVideoCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -675,13 +669,7 @@ fun MainAppContent(
             onConsumeOpenTasksTaskId()
             initialTasksCategoryForScreen = pendingOpenTasksCategory
             onConsumeOpenTasksCategory()
-            activeToolId = if (viewModel.vaultManager.isPremiumActive()) {
-                "tasks_tool"
-            } else {
-                focusedTaskIdForScreen = null
-                initialTasksCategoryForScreen = null
-                "subscription_page"
-            }
+            activeToolId = "tasks_tool"
         }
     }
 
@@ -1145,7 +1133,6 @@ fun MainAppContent(
                 viewModel.musicController.refreshAudioConnectionStatus()
                 com.example.widget.LinkUpWidgetScreenMonitor.ensureMonitoring(context)
                 com.example.widget.TasksWidgetUpdater.refreshAllWidgetsAsync(context)
-                viewModel.vaultManager.isPremiumActive()
                 if (latestSettings.appLockEnabled &&
                     viewModel.vaultManager.shouldAutoLock(isColdLaunch = false)
                 ) {
@@ -1866,38 +1853,12 @@ fun MainAppContent(
                             quickFolders = viewModel.getLabeledQuickDestinationFolders(),
                             listSubdirectories = { path -> viewModel.listSubdirectories(path) },
                             onCreateFolder = { parent, name -> viewModel.createFolderAndReturnSuccess(parent, name) },
-                            onOpenRecord = { rec ->
-                                if (!viewModel.vaultManager.isPremiumActive()) {
-                                    activeToolId = "subscription_page"
-                                } else {
-                                    openFileItem(rec.toFileItem())
-                                }
-                            },
-                            onUnhideRecord = { rec ->
-                                if (!viewModel.vaultManager.isPremiumActive()) {
-                                    activeToolId = "subscription_page"
-                                } else {
-                                    viewModel.unhideItem(rec)
-                                }
-                            },
-                            onRenameRecord = { rec, newName ->
-                                if (!viewModel.vaultManager.isPremiumActive()) {
-                                    activeToolId = "subscription_page"
-                                } else {
-                                    viewModel.renameHiddenItem(rec, newName)
-                                }
-                            },
-                            onMoveRecord = { rec, targetDir, keepHidden ->
-                                if (!viewModel.vaultManager.isPremiumActive()) {
-                                    activeToolId = "subscription_page"
-                                } else {
-                                    viewModel.moveHiddenItem(rec, targetDir, keepHidden)
-                                }
-                            },
+                            onOpenRecord = { rec -> openFileItem(rec.toFileItem()) },
+                            onUnhideRecord = { rec -> viewModel.unhideItem(rec) },
+                            onRenameRecord = { rec, newName -> viewModel.renameHiddenItem(rec, newName) },
+                            onMoveRecord = { rec, targetDir, keepHidden -> viewModel.moveHiddenItem(rec, targetDir, keepHidden) },
                             onShareRecord = { rec ->
-                                if (!viewModel.vaultManager.isPremiumActive()) {
-                                    activeToolId = "subscription_page"
-                                } else if (rec.isDirectory) {
+                                if (rec.isDirectory) {
                                     viewModel.showSnackbar("Folders cannot be shared directly. ZIP or unhide first.")
                                 } else {
                                     when (val res = ShareHelper.shareFiles(context, listOf(rec.toFileItem()))) {
@@ -1906,24 +1867,12 @@ fun MainAppContent(
                                     }
                                 }
                             },
-                            onDeleteRecord = { rec ->
-                                if (!viewModel.vaultManager.isPremiumActive()) {
-                                    activeToolId = "subscription_page"
-                                } else {
-                                    viewModel.deleteHiddenItemPermanently(rec)
-                                }
-                            },
+                            onDeleteRecord = { rec -> viewModel.deleteHiddenItemPermanently(rec) },
                             listFolderChildren = { rec -> viewModel.listHiddenFolderChildren(rec) },
                             onBack = { activeToolId = null },
                             externalSearchQuery = searchQuery,
                             externalTypeFilter = searchTypeFilter,
-                            onClearExternalSearch = { viewModel.clearSearchQuery() },
-                            hasStoragePermission = permissionStatus.hasAnyAccess || viewModel.hasStoragePermission(),
-                            onRequestStoragePermission = requestStorageAccess,
-                            isScanning = isScanningHiddenItems,
-                            onScanHiddenItems = { viewModel.scanHiddenItems() },
-                            isPremiumActive = isPremiumActive,
-                            onOpenPremiumPaywall = { activeToolId = "subscription_page" }
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
                     }
                     "advanced_transfer" -> {
@@ -2135,7 +2084,7 @@ fun MainAppContent(
                             onScreenChanged = { blockNoteScreen = it }
                         )
                     }
-                    // 14. Complete Tasks Tool (Premium)
+                    // 14. Complete Tasks Tool
                     "tasks_tool", "tasks" -> {
                         TasksToolRoute(
                             viewModel = viewModel,
@@ -2145,8 +2094,6 @@ fun MainAppContent(
                             initialCategory = initialTasksCategoryForScreen,
                             onConsumeInitialCategory = { initialTasksCategoryForScreen = null },
                             searchQuery = searchQuery,
-                            isPremiumActive = isPremiumActive,
-                            onOpenPremiumPaywall = { activeToolId = "subscription_page" },
                             onBack = {
                                 focusedTaskIdForScreen = null
                                 initialTasksCategoryForScreen = null
@@ -2655,13 +2602,7 @@ fun MainAppContent(
                             onToggleNoteDone = { note -> viewModel.toggleNoteDone(note) },
                             onFileClick = { file -> openFileItem(file) },
                             onOpenStorageDashboard = { activeToolId = "storage_analyzer" },
-                            onOpenTool = { toolId ->
-                                if ((toolId == "tasks_tool" || toolId == "hidden_files") && !viewModel.vaultManager.isPremiumActive()) {
-                                    activeToolId = "subscription_page"
-                                } else {
-                                    activeToolId = toolId
-                                }
-                            },
+                            onOpenTool = { toolId -> activeToolId = toolId },
                             onOpenPremium = { activeToolId = "subscription_page" },
                             vaultManager = viewModel.vaultManager,
                             musicUiState = musicState,
@@ -2670,63 +2611,39 @@ fun MainAppContent(
                             storageInsights = storageInsights,
                             onRefreshStorageInsights = { viewModel.refreshExploreStorageInsights() },
                             onAddTask = { title, details ->
-                                if (!viewModel.vaultManager.isPremiumActive()) {
-                                    activeToolId = "subscription_page"
-                                } else {
-                                    viewModel.createTask(
-                                        title = title,
-                                        description = details,
-                                        dueAtMillis = com.example.data.model.TaskDateTimeHelper.defaultDueAtMillisForToday()
-                                    )
-                                }
+                                viewModel.createTask(
+                                    title = title,
+                                    description = details,
+                                    dueAtMillis = com.example.data.model.TaskDateTimeHelper.defaultDueAtMillisForToday()
+                                )
                             },
                             tasks = allTasks,
                             onOpenTasksPage = {
-                                if (!viewModel.vaultManager.isPremiumActive()) {
-                                    activeToolId = "subscription_page"
-                                } else {
-                                    initialTasksCategoryForScreen = null
-                                    activeToolId = "tasks_tool"
-                                }
+                                initialTasksCategoryForScreen = null
+                                activeToolId = "tasks_tool"
                             },
                             onOpenUpcomingTasks = {
-                                if (!viewModel.vaultManager.isPremiumActive()) {
-                                    activeToolId = "subscription_page"
-                                } else {
-                                    initialTasksCategoryForScreen = com.example.data.model.TaskCategoryTab.UPCOMING
-                                    activeToolId = "tasks_tool"
-                                }
+                                initialTasksCategoryForScreen = com.example.data.model.TaskCategoryTab.UPCOMING
+                                activeToolId = "tasks_tool"
                             },
                             onOpenTaskDetails = { task ->
-                                if (!viewModel.vaultManager.isPremiumActive()) {
-                                    activeToolId = "subscription_page"
-                                } else {
-                                    focusedTaskIdForScreen = task.id
-                                    activeToolId = "tasks_tool"
-                                }
+                                focusedTaskIdForScreen = task.id
+                                activeToolId = "tasks_tool"
                             },
                             onToggleTaskComplete = { task ->
-                                if (viewModel.vaultManager.isPremiumActive()) {
-                                    viewModel.toggleTaskCompletion(task)
-                                } else {
-                                    activeToolId = "subscription_page"
-                                }
+                                viewModel.toggleTaskCompletion(task)
                             },
                             onCreateTask = { title, desc, dueAt, hasTime, priority, reminder, reminderAt, repeat ->
-                                if (!viewModel.vaultManager.isPremiumActive()) {
-                                    activeToolId = "subscription_page"
-                                } else {
-                                    viewModel.createTask(
-                                        title = title,
-                                        description = desc,
-                                        dueAtMillis = dueAt,
-                                        hasDueTime = hasTime,
-                                        priority = priority,
-                                        reminderEnabled = reminder,
-                                        reminderAtMillis = reminderAt,
-                                        repeatRule = repeat
-                                    )
-                                }
+                                viewModel.createTask(
+                                    title = title,
+                                    description = desc,
+                                    dueAtMillis = dueAt,
+                                    hasDueTime = hasTime,
+                                    priority = priority,
+                                    reminderEnabled = reminder,
+                                    reminderAtMillis = reminderAt,
+                                    repeatRule = repeat
+                                )
                             },
                             onOpenLargeFiles = { activeToolId = "discovery_large_files" },
                             onOpenDuplicateFiles = { activeToolId = "discovery_duplicates" },
@@ -2898,21 +2815,14 @@ fun MainAppContent(
 
                         3 -> ToolsScreen(
                             onToolClick = { toolId ->
-                                if ((toolId == "tasks_tool" || toolId == "hidden_files") && !viewModel.vaultManager.isPremiumActive()) {
-                                    activeToolId = "subscription_page"
-                                } else {
-                                    activeToolId = toolId
-                                }
+                                activeToolId = toolId
                             },
-                            isPremiumActive = isPremiumActive,
+                            isPremiumActive = viewModel.vaultManager.isPremiumActive(),
                             onOpenPremiumPaywall = { activeToolId = "subscription_page" },
                             isPrivateVaultEnabled = appSettings.privateVaultEnabled,
                             showHiddenSpace = appSettings.showHiddenFiles,
                             externalSearchQuery = searchQuery,
-                            onClearExternalSearch = { viewModel.clearSearchQuery() },
-                            vaultManager = viewModel.vaultManager,
-                            selectedCategoryTab = selectedToolCategoryTab,
-                            onCategoryTabChange = { selectedToolCategoryTab = it }
+                            onClearExternalSearch = { viewModel.clearSearchQuery() }
                         )
 
                         4 -> SettingsScreen(
@@ -3901,8 +3811,6 @@ private fun TasksToolRoute(
     initialCategory: com.example.data.model.TaskCategoryTab?,
     onConsumeInitialCategory: () -> Unit,
     searchQuery: String,
-    isPremiumActive: Boolean,
-    onOpenPremiumPaywall: () -> Unit,
     onBack: () -> Unit
 ) {
     com.example.ui.screens.tasks.TasksScreen(
@@ -3928,9 +3836,7 @@ private fun TasksToolRoute(
         initialCategory = initialCategory,
         onConsumeInitialCategory = onConsumeInitialCategory,
         externalSearchQuery = searchQuery,
-        onClearExternalSearch = { viewModel.clearSearchQuery() },
-        isPremiumActive = isPremiumActive,
-        onOpenPremiumPaywall = onOpenPremiumPaywall
+        onClearExternalSearch = { viewModel.clearSearchQuery() }
     )
 }
 

@@ -12,7 +12,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -32,8 +31,7 @@ data class HiddenItemRecord(
     val mimeType: String,
     val categoryName: String,
     val hiddenAtMs: Long,
-    val childCount: Int = 0,
-    val isDeviceDotHidden: Boolean = false
+    val childCount: Int = 0
 ) {
     val itemTypeLabel: String
         get() = if (isDirectory) {
@@ -118,17 +116,6 @@ class HiddenItemsRepository(
     private val _hiddenItems = MutableStateFlow<List<HiddenItemRecord>>(emptyList())
     val hiddenItems: Flow<List<HiddenItemRecord>> = _hiddenItems.asStateFlow()
 
-    private val _scannedHiddenItems = MutableStateFlow<List<HiddenItemRecord>>(emptyList())
-    val allHiddenItems: Flow<List<HiddenItemRecord>> = combine(_hiddenItems, _scannedHiddenItems) { managed, scanned ->
-        val managedOrigKeys = managed.map { StorageScannerEngine.normalizePathKey(it.originalPath) }.toSet()
-        val managedHiddenKeys = managed.map { StorageScannerEngine.normalizePathKey(it.hiddenPath) }.toSet()
-        val filteredScanned = scanned.filter { s ->
-            val key = StorageScannerEngine.normalizePathKey(s.hiddenPath)
-            key !in managedOrigKeys && key !in managedHiddenKeys
-        }
-        (managed + filteredScanned).distinctBy { StorageScannerEngine.normalizePathKey(it.hiddenPath) }
-    }
-
     init {
         if (!deferInitialDiskLoad) {
             loadFromDiskSync()
@@ -147,98 +134,6 @@ class HiddenItemsRepository(
             val origNorm = StorageScannerEngine.normalizePathKey(record.originalPath)
             norm == origNorm || (record.isDirectory && norm.startsWith("$origNorm/"))
         }
-    }
-
-    suspend fun scanDeviceHiddenItems(customRoots: List<File>? = null): List<HiddenItemRecord> = withContext(Dispatchers.IO) {
-        if (customRoots == null && !com.example.util.StoragePermissionHelper.hasStoragePermission(context)) {
-            _scannedHiddenItems.value = emptyList()
-            return@withContext emptyList()
-        }
-
-        val roots = (customRoots ?: runCatching {
-            StorageScannerEngine(context).discoverStorageDevices().mapNotNull { device ->
-                device.mountPath.takeIf { it.isNotBlank() }?.let(::File)
-            }
-        }.getOrDefault(emptyList()).ifEmpty { listOf(fileRepository.realStorageRoot) })
-            .filter { it.exists() && it.isDirectory && it.canRead() }
-
-        val discovered = mutableListOf<HiddenItemRecord>()
-        val visitedDirs = HashSet<String>()
-        val queue = ArrayDeque<File>()
-        roots.forEach { queue.add(it) }
-
-        val excludedDirNames = setOf(".linkup_hidden", ".linkup_trash", "lost+found")
-        val maxEntriesToInspect = 30_000
-        var inspectedCount = 0
-
-        while (queue.isNotEmpty() && inspectedCount < maxEntriesToInspect) {
-            val dir = queue.removeFirst()
-            val canonical = StorageScannerEngine.safeCanonicalPath(dir)
-            if (!visitedDirs.add(canonical)) continue
-
-            val children = try {
-                dir.listFiles()
-            } catch (_: SecurityException) {
-                null
-            } catch (_: Exception) {
-                null
-            } ?: continue
-
-            for (child in children) {
-                inspectedCount++
-                if (inspectedCount > maxEntriesToInspect) break
-                val name = child.name
-                if (name == "." || name == ".." || excludedDirNames.contains(name)) continue
-                val childCanonical = StorageScannerEngine.safeCanonicalPath(child)
-                val normPath = childCanonical.replace('\\', '/')
-                if (normPath.contains("/Android/data") || normPath.contains("/Android/obb")) continue
-
-                val isHiddenEntry = name.startsWith(".")
-                if (isHiddenEntry) {
-                    val isDir = child.isDirectory
-                    val (sizeBytes, childCount) = if (isDir) {
-                        calculateBoundedFolderStats(child)
-                    } else {
-                        (try { child.length() } catch (_: Exception) { 0L }) to 0
-                    }
-                    val ext = if (isDir) "" else StorageScannerEngine.extractExtension(name)
-                    val mime = if (isDir) {
-                        "vnd.android.document/directory"
-                    } else {
-                        StorageScannerEngine.detectMimeType(name, ext, null)
-                    }
-                    val cat = StorageScannerEngine.determineCategory(ext, mime, child.absolutePath, isDir)
-                    discovered.add(
-                        HiddenItemRecord(
-                            id = "fs:$childCanonical",
-                            displayName = name,
-                            originalPath = child.absolutePath,
-                            originalParentPath = child.parentFile?.absolutePath ?: "",
-                            hiddenPath = child.absolutePath,
-                            isDirectory = isDir,
-                            sizeBytes = sizeBytes,
-                            mimeType = mime,
-                            categoryName = cat.name,
-                            hiddenAtMs = child.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis(),
-                            childCount = childCount,
-                            isDeviceDotHidden = true
-                        )
-                    )
-                }
-
-                if (child.isDirectory && child.canRead() && !visitedDirs.contains(childCanonical)) {
-                    queue.add(child)
-                }
-            }
-        }
-
-        val sorted = discovered.sortedWith(compareBy({ !it.isDirectory }, { it.displayName.lowercase() }))
-        _scannedHiddenItems.value = sorted
-        sorted
-    }
-
-    fun clearScannedHiddenItems() {
-        _scannedHiddenItems.value = emptyList()
     }
 
     suspend fun reloadAndReconcile() = withContext(Dispatchers.IO) {
@@ -432,44 +327,8 @@ class HiddenItemsRepository(
         mutex.withLock {
             val hiddenFile = File(record.hiddenPath)
             if (!hiddenFile.exists()) {
-                if (record.isDeviceDotHidden) {
-                    _scannedHiddenItems.value = _scannedHiddenItems.value.filterNot { it.id == record.id }
-                } else {
-                    saveToDiskSync(_hiddenItems.value.filterNot { it.id == record.id })
-                }
+                saveToDiskSync(_hiddenItems.value.filterNot { it.id == record.id })
                 return@withLock UnhideActionOutcome.Error("Hidden source no longer exists on disk.")
-            }
-
-            if (record.isDeviceDotHidden) {
-                val visibleName = hiddenFile.name.trimStart('.')
-                if (visibleName.isEmpty()) {
-                    return@withLock UnhideActionOutcome.Error("Cannot reveal '${record.displayName}' because stripping leading dots produces an empty name.")
-                }
-                val destParent = overrideTargetParent ?: hiddenFile.parentFile ?: File(record.originalParentPath)
-                if (!destParent.exists() && !destParent.mkdirs()) {
-                    return@withLock UnhideActionOutcome.Error(
-                        "Cannot access destination directory '${destParent.absolutePath}'."
-                    )
-                }
-                if (!destParent.canWrite()) {
-                    return@withLock UnhideActionOutcome.Error(
-                        "Destination directory '${destParent.name}' is read-only under Android storage permissions."
-                    )
-                }
-                val rawTarget = File(destParent, visibleName)
-                val hadCollision = rawTarget.exists()
-                val finalTarget = if (hadCollision) resolveUniqueTarget(destParent, visibleName) else rawTarget
-                val restored = moveFileOrDir(hiddenFile, finalTarget)
-                if (!restored || !finalTarget.exists()) {
-                    return@withLock UnhideActionOutcome.Error("Failed to reveal '${record.displayName}'.")
-                }
-                val oldPrefix = "${StorageScannerEngine.safeCanonicalPath(hiddenFile).trimEnd('/')}/"
-                _scannedHiddenItems.value = _scannedHiddenItems.value.filterNot {
-                    it.id == record.id || (record.isDirectory && StorageScannerEngine.safeCanonicalPath(File(it.hiddenPath)).startsWith(oldPrefix))
-                }
-                fileRepository.registerOutputFile(finalTarget)
-                notifyMediaScanner(finalTarget.absolutePath)
-                return@withLock UnhideActionOutcome.Restored(finalTarget, hadCollision)
             }
 
             val destParent = overrideTargetParent ?: File(record.originalParentPath)
@@ -538,25 +397,6 @@ class HiddenItemsRepository(
                 val mime = if (record.isDirectory) record.mimeType else StorageScannerEngine.detectMimeType(trimmed, ext, null)
                 val cat = StorageScannerEngine.determineCategory(ext, mime, newOriginalPath, record.isDirectory)
 
-                if (record.isDeviceDotHidden) {
-                    val newCanonical = StorageScannerEngine.safeCanonicalPath(newHiddenFile)
-                    val updatedRecord = record.copy(
-                        id = "fs:$newCanonical",
-                        displayName = trimmed,
-                        hiddenPath = newHiddenFile.absolutePath,
-                        originalPath = newHiddenFile.absolutePath,
-                        mimeType = mime,
-                        categoryName = cat.name
-                    )
-                    _scannedHiddenItems.value = if (trimmed.startsWith(".")) {
-                        _scannedHiddenItems.value.map { if (it.id == record.id) updatedRecord else it }
-                    } else {
-                        _scannedHiddenItems.value.filterNot { it.id == record.id }
-                    }
-                    notifyMediaScanner(newHiddenFile.absolutePath)
-                    return@withLock ToolResultCompat.Success(updatedRecord, "Renamed to $trimmed")
-                }
-
                 val updatedRecord = record.copy(
                     displayName = trimmed,
                     hiddenPath = newHiddenFile.absolutePath,
@@ -574,44 +414,6 @@ class HiddenItemsRepository(
         targetFolder: File,
         keepHidden: Boolean
     ): ToolResultCompat<String> {
-        if (record.isDeviceDotHidden) {
-            return if (keepHidden) {
-                withContext(Dispatchers.IO) {
-                    mutex.withLock {
-                        val hiddenFile = File(record.hiddenPath)
-                        if (!hiddenFile.exists()) {
-                            return@withLock ToolResultCompat.Error("Hidden item not found on disk.")
-                        }
-                        if (!targetFolder.exists() && !targetFolder.mkdirs()) {
-                            return@withLock ToolResultCompat.Error("Invalid target folder.")
-                        }
-                        val targetName = if (record.displayName.startsWith(".")) record.displayName else ".${record.displayName}"
-                        val dest = resolveUniqueTarget(targetFolder, targetName)
-                        if (!moveFileOrDir(hiddenFile, dest)) {
-                            return@withLock ToolResultCompat.Error("Could not move '${record.displayName}'.")
-                        }
-                        val newCanonical = StorageScannerEngine.safeCanonicalPath(dest)
-                        val updated = record.copy(
-                            id = "fs:$newCanonical",
-                            displayName = dest.name,
-                            originalParentPath = targetFolder.absolutePath,
-                            originalPath = dest.absolutePath,
-                            hiddenPath = dest.absolutePath
-                        )
-                        _scannedHiddenItems.value = _scannedHiddenItems.value.map { if (it.id == record.id) updated else it }
-                        ToolResultCompat.Success(dest.absolutePath, "Moved '${dest.name}' to ${targetFolder.name}")
-                    }
-                }
-            } else {
-                when (val res = unhideItem(record, overrideTargetParent = targetFolder)) {
-                    is UnhideActionOutcome.Restored -> ToolResultCompat.Success(
-                        res.restoredFile.absolutePath,
-                        "Moved '${res.restoredFile.name}' to ${targetFolder.name}"
-                    )
-                    is UnhideActionOutcome.Error -> ToolResultCompat.Error(res.message)
-                }
-            }
-        }
         return if (keepHidden) {
             withContext(Dispatchers.IO) {
                 mutex.withLock {
@@ -651,14 +453,6 @@ class HiddenItemsRepository(
                 }
                 if (!deleted) {
                     return@withLock ToolResultCompat.Error("Could not delete '${record.displayName}'.")
-                }
-                if (record.isDeviceDotHidden) {
-                    val prefix = "${StorageScannerEngine.safeCanonicalPath(hiddenFile).trimEnd('/')}/"
-                    _scannedHiddenItems.value = _scannedHiddenItems.value.filterNot {
-                        it.id == record.id || (record.isDirectory && StorageScannerEngine.safeCanonicalPath(File(it.hiddenPath)).startsWith(prefix))
-                    }
-                    notifyMediaScanner(hiddenFile.absolutePath)
-                    return@withLock ToolResultCompat.Success(Unit, "Permanently deleted ${record.displayName}")
                 }
                 val container = hiddenFile.parentFile
                 if (container != null && container.name == record.id && container.listFiles().isNullOrEmpty()) {
@@ -740,28 +534,6 @@ class HiddenItemsRepository(
             counter++
         }
         return candidate
-    }
-
-    private fun calculateBoundedFolderStats(dir: File, maxEntries: Int = 500): Pair<Long, Int> {
-        if (!dir.exists() || !dir.isDirectory) return 0L to 0
-        var total = 0L
-        var count = 0
-        val stack = ArrayDeque<File>()
-        stack.add(dir)
-        while (stack.isNotEmpty() && count < maxEntries) {
-            val current = stack.removeLast()
-            val children = try { current.listFiles() } catch (_: Exception) { null } ?: continue
-            for (entry in children) {
-                count++
-                if (entry.isDirectory) {
-                    stack.add(entry)
-                } else {
-                    total += try { entry.length() } catch (_: Exception) { 0L }
-                }
-                if (count >= maxEntries) break
-            }
-        }
-        return total to count
     }
 
     private fun calculateStats(file: File): Pair<Long, Int> {

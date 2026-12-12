@@ -73,8 +73,6 @@ class VaultManager(private val context: Context) {
 
     // Subscription Status: "PREMIUM", "FREE", "EXPIRED"
     fun getSubscriptionStatus(): String {
-        val stored = prefs.getString(KEY_SUB_STATUS, "PREMIUM")
-        if (stored == "FREE") return "FREE"
         return if (isTimeOfferActive()) "PREMIUM" else "EXPIRED"
     }
 
@@ -107,12 +105,12 @@ class VaultManager(private val context: Context) {
 
     fun isTimeOfferActive(): Boolean {
         val status = prefs.getString(KEY_SUB_STATUS, "PREMIUM")
-        if (status == "EXPIRED" || status == "FREE") return false
+        if (status == "EXPIRED") return false
         val now = System.currentTimeMillis()
         val expiry = getOfferExpiryTime()
         if (now >= expiry) {
             prefs.edit().putString(KEY_SUB_STATUS, "EXPIRED").apply()
-            notifyEntitlementChanged()
+            _entitlementVersion.value = _entitlementVersion.value + 1L
             return false
         }
         return true

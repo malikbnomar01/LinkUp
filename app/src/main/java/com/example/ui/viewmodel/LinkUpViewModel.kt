@@ -162,11 +162,8 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         repository.hiddenPathsProvider = { hiddenRepo.getHiddenOriginalPathsNormalized() }
     }
 
-    val hiddenItems: StateFlow<List<HiddenItemRecord>> = hiddenRepository.allHiddenItems
+    val hiddenItems: StateFlow<List<HiddenItemRecord>> = hiddenRepository.hiddenItems
         .stateIn(viewModelScope, SharingStarted.Eagerly, hiddenRepository.getHiddenSnapshot())
-
-    private val _isScanningHiddenItems = MutableStateFlow(false)
-    val isScanningHiddenItems: StateFlow<Boolean> = _isScanningHiddenItems.asStateFlow()
 
     private val _archiveProgress = MutableStateFlow<ArchiveProgress?>(null)
     val archiveProgress: StateFlow<ArchiveProgress?> = _archiveProgress.asStateFlow()
@@ -2755,33 +2752,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun scanHiddenItems(customRoots: List<File>? = null) {
-        if (!vaultManager.isPremiumActive()) {
-            hiddenRepository.clearScannedHiddenItems()
-            showSnackbar("LinkUp Pro subscription required to scan Hidden Items.")
-            return
-        }
-        if (customRoots == null && !hasStoragePermission()) {
-            hiddenRepository.clearScannedHiddenItems()
-            showSnackbar("Storage permission required to scan hidden files and folders.")
-            return
-        }
-        if (_isScanningHiddenItems.value) return
-        viewModelScope.launch {
-            _isScanningHiddenItems.value = true
-            try {
-                hiddenRepository.scanDeviceHiddenItems(customRoots)
-            } finally {
-                _isScanningHiddenItems.value = false
-            }
-        }
-    }
-
     fun unhideItem(record: HiddenItemRecord) {
-        if (!vaultManager.isPremiumActive()) {
-            showSnackbar("LinkUp Pro subscription required to reveal hidden items.")
-            return
-        }
         viewModelScope.launch {
             when (val res = hiddenRepository.unhideItem(record)) {
                 is UnhideActionOutcome.Restored -> {
@@ -2804,33 +2775,19 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun renameHiddenItem(record: HiddenItemRecord, newName: String) {
-        if (!vaultManager.isPremiumActive()) {
-            showSnackbar("LinkUp Pro subscription required to rename hidden items.")
-            return
-        }
         viewModelScope.launch {
             when (val res = hiddenRepository.renameHiddenItem(record, newName)) {
-                is HiddenItemsRepository.ToolResultCompat.Success -> {
-                    if (record.isDeviceDotHidden) {
-                        loadDirectory(_currentPath.value)
-                        refreshRecentFiles()
-                    }
-                    showSnackbar(res.message)
-                }
+                is HiddenItemsRepository.ToolResultCompat.Success -> showSnackbar(res.message)
                 is HiddenItemsRepository.ToolResultCompat.Error -> showSnackbar(res.message)
             }
         }
     }
 
     fun moveHiddenItem(record: HiddenItemRecord, targetFolder: File, keepHidden: Boolean) {
-        if (!vaultManager.isPremiumActive()) {
-            showSnackbar("LinkUp Pro subscription required to move hidden items.")
-            return
-        }
         viewModelScope.launch {
             when (val res = hiddenRepository.moveHiddenItem(record, targetFolder, keepHidden)) {
                 is HiddenItemsRepository.ToolResultCompat.Success -> {
-                    if (!keepHidden || record.isDeviceDotHidden) {
+                    if (!keepHidden) {
                         loadDirectory(_currentPath.value)
                         refreshDownloadsDirectory()
                         refreshRecentFiles()
@@ -2846,19 +2803,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun deleteHiddenItemPermanently(record: HiddenItemRecord) {
-        if (!vaultManager.isPremiumActive()) {
-            showSnackbar("LinkUp Pro subscription required to delete hidden items.")
-            return
-        }
         viewModelScope.launch {
             when (val res = hiddenRepository.deleteHiddenItemPermanently(record)) {
-                is HiddenItemsRepository.ToolResultCompat.Success -> {
-                    if (record.isDeviceDotHidden) {
-                        loadDirectory(_currentPath.value)
-                        refreshRecentFiles()
-                    }
-                    showSnackbar(res.message)
-                }
+                is HiddenItemsRepository.ToolResultCompat.Success -> showSnackbar(res.message)
                 is HiddenItemsRepository.ToolResultCompat.Error -> showSnackbar(res.message)
             }
         }

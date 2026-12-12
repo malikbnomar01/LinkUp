@@ -15,24 +15,22 @@ class ExploreRepository(private val context: Context) {
     val allAvailableShortcuts: List<ExploreShortcutConfig> = listOf(
         ExploreShortcutConfig("storage_analyzer", "Storage\nAnalyzer", "storage_analyzer", false, "PIE", 0xFF10B981),
         ExploreShortcutConfig("compress_zip", "ZIP\nArchive", "compress_zip", false, "ARCHIVE", 0xFFF59E0B),
-        ExploreShortcutConfig("secure_sharing", "LinkUp\nShare", "linkup_share", false, "SHARE", 0xFF06B6D4),
-        ExploreShortcutConfig("tasks_tool", "Tasks", "tasks_tool", true, "TASKS", 0xFF0284C7),
-        ExploreShortcutConfig("hidden_files", "Hidden\nItems", "hidden_files", true, "HIDDEN", 0xFF64748B),
-        ExploreShortcutConfig("pdf_converter", "Files\nConverter", "premium_converter", true, "DOC", 0xFFF43F5E),
+        ExploreShortcutConfig("private_vault", "Private\nVault", "private_vault", true, "LOCK", 0xFF0284C7),
+        ExploreShortcutConfig("pdf_converter", "PDF\nConverter", "premium_converter", true, "DOC", 0xFFF43F5E),
         ExploreShortcutConfig("batch_rename", "Batch\nRename", "batch_file_studio", false, "EDIT", 0xFF8B5CF6),
+        ExploreShortcutConfig("secure_sharing", "Secure\nSharing", "linkup_share", false, "SHARE", 0xFF06B6D4),
         ExploreShortcutConfig("block_note", "Block\nNote", "block_note", true, "NOTE", 0xFF3B82F6),
+        ExploreShortcutConfig("image_studio", "Image\nStudio", "image_studio", false, "IMAGE", 0xFFEC4899),
         ExploreShortcutConfig("ai_file_assistant", "AI File\nAssistant", "ai_file_assistant", true, "AI", 0xFF6366F1)
     )
 
-    private fun defaultShortcuts(): List<ExploreShortcutConfig> = listOf(
-        allAvailableShortcuts.first { it.id == "storage_analyzer" },
-        allAvailableShortcuts.first { it.id == "compress_zip" },
-        allAvailableShortcuts.first { it.id == "secure_sharing" }
-    )
-
-    // Get current shortcuts (default: Storage Analyzer, ZIP Archive, LinkUp Share)
+    // Get current shortcuts (default: Analyzer, ZIP, Vault)
     fun getSavedShortcuts(): List<ExploreShortcutConfig> {
-        val raw = prefs.getString(KEY_SHORTCUTS, null) ?: return defaultShortcuts()
+        val raw = prefs.getString(KEY_SHORTCUTS, null) ?: return listOf(
+            allAvailableShortcuts.first { it.id == "storage_analyzer" },
+            allAvailableShortcuts.first { it.id == "compress_zip" },
+            allAvailableShortcuts.first { it.id == "private_vault" }
+        )
         return try {
             val jsonArr = JSONArray(raw)
             val ids = mutableListOf<String>()
@@ -41,10 +39,18 @@ class ExploreRepository(private val context: Context) {
             }
             val mapped = ids.mapNotNull { id -> allAvailableShortcuts.find { it.id == id } }
             if (mapped.isEmpty()) {
-                defaultShortcuts()
+                listOf(
+                    allAvailableShortcuts.first { it.id == "storage_analyzer" },
+                    allAvailableShortcuts.first { it.id == "compress_zip" },
+                    allAvailableShortcuts.first { it.id == "private_vault" }
+                )
             } else mapped
         } catch (e: Exception) {
-            defaultShortcuts()
+            listOf(
+                allAvailableShortcuts.first { it.id == "storage_analyzer" },
+                allAvailableShortcuts.first { it.id == "compress_zip" },
+                allAvailableShortcuts.first { it.id == "private_vault" }
+            )
         }
     }
 

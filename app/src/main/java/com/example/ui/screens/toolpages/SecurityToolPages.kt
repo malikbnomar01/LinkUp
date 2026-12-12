@@ -106,7 +106,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -116,7 +115,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.example.R
 import com.example.data.local.VaultManager
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
@@ -1431,12 +1429,6 @@ fun HiddenFilesPage(
     externalSearchQuery: String = "",
     externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
     onClearExternalSearch: () -> Unit = {},
-    hasStoragePermission: Boolean = true,
-    onRequestStoragePermission: () -> Unit = {},
-    isScanning: Boolean = false,
-    onScanHiddenItems: () -> Unit = {},
-    isPremiumActive: Boolean = true,
-    onOpenPremiumPaywall: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == DarkPrimaryBackground
@@ -1451,22 +1443,6 @@ fun HiddenFilesPage(
     var keepHiddenAfterMove by remember { mutableStateOf(false) }
     var showMovePicker by remember { mutableStateOf(false) }
     var deleteRecord by remember { mutableStateOf<com.example.data.local.HiddenItemRecord?>(null) }
-
-    LaunchedEffect(isPremiumActive) {
-        if (!isPremiumActive) {
-            folderInspectRecord = null
-            renameRecord = null
-            moveRecord = null
-            showMovePicker = false
-            deleteRecord = null
-        }
-    }
-
-    LaunchedEffect(isPremiumActive, hasStoragePermission) {
-        if (isPremiumActive && hasStoragePermission) {
-            onScanHiddenItems()
-        }
-    }
 
     val filteredRecords = remember(hiddenRecords, externalSearchQuery, externalTypeFilter, activeFilter) {
         hiddenRecords.filter { rec ->
@@ -1702,43 +1678,10 @@ fun HiddenFilesPage(
 
     ToolPageLayout(
         title = "Hidden Items",
-        subtitle = if (!isPremiumActive) "LinkUp Pro required"
-        else if (isScanning) "Scanning hidden files & folders..."
-        else "${hiddenRecords.size} hidden item${if (hiddenRecords.size == 1) "" else "s"}",
+        subtitle = "${hiddenRecords.size} hidden item${if (hiddenRecords.size == 1) "" else "s"}",
         icon = Icons.Default.VisibilityOff,
         iconBg = Color(0xFF64748B),
         onBack = onBack,
-        actions = {
-            IconButton(
-                enabled = isPremiumActive && !isScanning,
-                onClick = {
-                    if (!isPremiumActive) {
-                        onOpenPremiumPaywall()
-                    } else if (!hasStoragePermission) {
-                        onRequestStoragePermission()
-                    } else {
-                        onScanHiddenItems()
-                    }
-                },
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("hidden_files_scan_button")
-            ) {
-                if (isScanning) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = primaryAccent
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Scan Hidden Items",
-                        tint = if (isPremiumActive) primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        },
         modifier = modifier
     ) {
         Column(
@@ -1747,105 +1690,6 @@ fun HiddenFilesPage(
                 .testTag("hidden_files_page"),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (!isPremiumActive) {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF59E0B).copy(alpha = 0.14f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("hidden_files_premium_locked_card")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_crown),
-                            contentDescription = "Premium",
-                            tint = Color(0xFFD97706),
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "LinkUp Pro Required",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Subscription inactive. Upgrade or renew to scan and manage hidden files and folders.",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Button(
-                            onClick = onOpenPremiumPaywall,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("hidden_files_upgrade_button")
-                        ) {
-                            Text("Upgrade")
-                        }
-                    }
-                }
-            }
-
-            if (isPremiumActive && !hasStoragePermission) {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = primaryAccent.copy(alpha = 0.12f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("hidden_files_permission_card")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = "Storage Permission Required",
-                            tint = primaryAccent,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Storage Permission Required",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Grant Android storage access to scan hidden files and folders on your device.",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Button(
-                            onClick = onRequestStoragePermission,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("hidden_files_grant_permission_button")
-                        ) {
-                            Text("Grant")
-                        }
-                    }
-                }
-            }
-
-            if (isScanning) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape)
-                )
-            }
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1877,7 +1721,7 @@ fun HiddenFilesPage(
                     } else {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.VisibilityOff,
@@ -1890,18 +1734,6 @@ fun HiddenFilesPage(
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            if (hiddenRecords.isEmpty() && isPremiumActive && hasStoragePermission && !isScanning) {
-                                OutlinedButton(
-                                    onClick = onScanHiddenItems,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("hidden_files_empty_scan_button")
-                                ) {
-                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Scan Device Storage")
-                                }
-                            }
                         }
                     }
                 }
@@ -1920,13 +1752,8 @@ fun HiddenFilesPage(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    if (!isPremiumActive) {
-                                        onOpenPremiumPaywall()
-                                    } else if (rec.isDirectory) {
-                                        folderInspectRecord = rec
-                                    } else {
-                                        onOpenRecord(rec)
-                                    }
+                                    if (rec.isDirectory) folderInspectRecord = rec
+                                    else onOpenRecord(rec)
                                 }
                                 .testTag("hidden_item_card_${rec.displayName}")
                         ) {
@@ -1977,11 +1804,7 @@ fun HiddenFilesPage(
                                 }
 
                                 IconButton(
-                                    enabled = isPremiumActive,
-                                    onClick = {
-                                        if (!isPremiumActive) onOpenPremiumPaywall()
-                                        else onUnhideRecord(rec)
-                                    },
+                                    onClick = { onUnhideRecord(rec) },
                                     modifier = Modifier
                                         .size(48.dp)
                                         .testTag("unhide_item_button_${rec.displayName}")
@@ -1989,17 +1812,13 @@ fun HiddenFilesPage(
                                     Icon(
                                         imageVector = Icons.Default.Visibility,
                                         contentDescription = "Unhide ${rec.displayName}",
-                                        tint = if (isPremiumActive) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant
+                                        tint = Color(0xFF10B981)
                                     )
                                 }
 
                                 Box {
                                     IconButton(
-                                        enabled = isPremiumActive,
-                                        onClick = {
-                                            if (!isPremiumActive) onOpenPremiumPaywall()
-                                            else menuExpanded = true
-                                        },
+                                        onClick = { menuExpanded = true },
                                         modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(Icons.Default.MoreVert, contentDescription = "More actions")
@@ -2013,18 +1832,16 @@ fun HiddenFilesPage(
                                             leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
                                             onClick = {
                                                 menuExpanded = false
-                                                if (!isPremiumActive) onOpenPremiumPaywall()
-                                                else if (rec.isDirectory) folderInspectRecord = rec
+                                                if (rec.isDirectory) folderInspectRecord = rec
                                                 else onOpenRecord(rec)
                                             }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Reveal / Unhide") },
+                                            text = { Text("Unhide") },
                                             leadingIcon = { Icon(Icons.Default.Visibility, contentDescription = null) },
                                             onClick = {
                                                 menuExpanded = false
-                                                if (!isPremiumActive) onOpenPremiumPaywall()
-                                                else onUnhideRecord(rec)
+                                                onUnhideRecord(rec)
                                             }
                                         )
                                         DropdownMenuItem(
