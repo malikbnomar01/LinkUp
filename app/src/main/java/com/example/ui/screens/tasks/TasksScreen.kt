@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Repeat
@@ -70,10 +71,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.R
 import com.example.data.model.TaskCategoryTab
 import com.example.data.model.TaskDateTimeHelper
 import com.example.data.model.TaskItem
@@ -125,6 +129,8 @@ fun TasksScreen(
     onConsumeOpenAdd: () -> Unit = {},
     externalSearchQuery: String = "",
     onClearExternalSearch: () -> Unit = {},
+    isPremiumActive: Boolean = true,
+    onOpenPremiumPaywall: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -166,7 +172,8 @@ fun TasksScreen(
         }
     }
 
-    LaunchedEffect(focusedTaskId, tasks) {
+    LaunchedEffect(focusedTaskId, tasks, isPremiumActive) {
+        if (!isPremiumActive) return@LaunchedEffect
         val targetId = focusedTaskId ?: return@LaunchedEffect
         val match = tasks.firstOrNull { it.id == targetId }
         if (match != null) {
@@ -177,11 +184,20 @@ fun TasksScreen(
         }
     }
 
-    LaunchedEffect(openAddImmediately) {
+    LaunchedEffect(openAddImmediately, isPremiumActive) {
+        if (!isPremiumActive) return@LaunchedEffect
         if (openAddImmediately) {
             editingTask = null
             showEditorDialog = true
             onConsumeOpenAdd()
+        }
+    }
+
+    LaunchedEffect(isPremiumActive) {
+        if (!isPremiumActive) {
+            showEditorDialog = false
+            showWidgetSettingsDialog = false
+            editingTask = null
         }
     }
 
@@ -221,12 +237,14 @@ fun TasksScreen(
         modifier = modifier.testTag("tasks_screen"),
         actions = {
             IconButton(
+                enabled = isPremiumActive,
                 onClick = {
                     ShareSoundManager.playClick()
-                    showWidgetSettingsDialog = true
+                    if (isPremiumActive) showWidgetSettingsDialog = true else onOpenPremiumPaywall()
                 },
                 modifier = Modifier
                     .size(48.dp)
+                    .alpha(if (isPremiumActive) 1f else 0.45f)
                     .testTag("tasks_widget_settings_button")
             ) {
                 Icon(
@@ -237,25 +255,31 @@ fun TasksScreen(
                 )
             }
             IconButton(
+                enabled = isPremiumActive,
                 onClick = {
                     ShareSoundManager.playClick()
-                    editingTask = null
-                    showEditorDialog = true
+                    if (isPremiumActive) {
+                        editingTask = null
+                        showEditorDialog = true
+                    } else {
+                        onOpenPremiumPaywall()
+                    }
                 },
                 modifier = Modifier
                     .size(48.dp)
+                    .alpha(if (isPremiumActive) 1f else 0.45f)
                     .testTag("tasks_add_button")
             ) {
                 Box(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(CircleShape)
-                        .background(brandBlue),
+                        .background(if (isPremiumActive) brandBlue else amber),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "Add Task",
+                        imageVector = if (isPremiumActive) Icons.Default.Add else Icons.Default.Lock,
+                        contentDescription = if (isPremiumActive) "Add Task" else "Premium Locked",
                         tint = Color.White,
                         modifier = Modifier.size(19.dp)
                     )
@@ -270,6 +294,74 @@ fun TasksScreen(
                 .align(Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (!isPremiumActive) {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isDark) Color(0xFF2E1A0A) else Color(0xFFFFF7ED)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, amber.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                        .testTag("tasks_premium_locked_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(amber),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_crown),
+                                    contentDescription = "Premium Crown",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Tasks is a Premium Tool",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = titleColor
+                                )
+                                Text(
+                                    text = "Upgrade or renew LinkUp Pro to manage tasks. Saved tasks remain safe.",
+                                    fontSize = 11.sp,
+                                    color = subtextColor
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = onOpenPremiumPaywall,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = amber),
+                            modifier = Modifier.testTag("tasks_upgrade_button")
+                        ) {
+                            Text(
+                                text = "Upgrade",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.Black
+                            )
+                        }
+                    }
+                }
+            }
             // Summary Header Card (Today's Date + Pending/Completed Counts + Progress)
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -479,12 +571,19 @@ fun TasksScreen(
                                 color = subtextColor
                             )
                             Button(
+                                enabled = isPremiumActive,
                                 onClick = {
-                                    editingTask = null
-                                    showEditorDialog = true
+                                    if (isPremiumActive) {
+                                        editingTask = null
+                                        showEditorDialog = true
+                                    } else {
+                                        onOpenPremiumPaywall()
+                                    }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = brandBlue),
-                                modifier = Modifier.padding(top = 4.dp)
+                                modifier = Modifier
+                                    .padding(top = 4.dp)
+                                    .testTag("tasks_empty_add_button")
                             ) {
                                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -508,6 +607,7 @@ fun TasksScreen(
                             task = task,
                             isOverdue = isOverdue,
                             isHighlighted = isHighlighted,
+                            isInteractive = isPremiumActive,
                             nowMillis = nowMillis,
                             tileBg = tileBg,
                             cardBorder = cardBorder,
@@ -519,16 +619,20 @@ fun TasksScreen(
                             dangerRed = dangerRed,
                             onToggleComplete = {
                                 ShareSoundManager.playClick()
-                                onToggleComplete(task)
+                                if (isPremiumActive) onToggleComplete(task) else onOpenPremiumPaywall()
                             },
                             onClick = {
                                 ShareSoundManager.playClick()
-                                editingTask = task
-                                showEditorDialog = true
+                                if (isPremiumActive) {
+                                    editingTask = task
+                                    showEditorDialog = true
+                                } else {
+                                    onOpenPremiumPaywall()
+                                }
                             },
                             onDelete = {
                                 ShareSoundManager.playClick()
-                                onDeleteTask(task)
+                                if (isPremiumActive) onDeleteTask(task) else onOpenPremiumPaywall()
                             }
                         )
                     }
@@ -678,6 +782,7 @@ private fun TaskCardRow(
     task: TaskItem,
     isOverdue: Boolean,
     isHighlighted: Boolean,
+    isInteractive: Boolean,
     nowMillis: Long,
     tileBg: Color,
     cardBorder: Color,
@@ -712,11 +817,13 @@ private fun TaskCardRow(
             .background(tileBg)
             .border(1.dp, borderColor, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
+            .alpha(if (isInteractive) 1f else 0.65f)
             .padding(horizontal = 8.dp, vertical = 8.dp)
             .testTag("task_item_card_${task.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(
+            enabled = isInteractive,
             onClick = onToggleComplete,
             modifier = Modifier
                 .size(48.dp)
@@ -840,6 +947,7 @@ private fun TaskCardRow(
         }
 
         IconButton(
+            enabled = isInteractive,
             onClick = onDelete,
             modifier = Modifier
                 .size(48.dp)

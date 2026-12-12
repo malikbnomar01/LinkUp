@@ -223,21 +223,78 @@ class HiddenItemsTest {
     }
 
     @Test
-    fun `tools screen always shows Hidden Items card by default and opens hidden_files`() {
+    fun `tools screen shows Hidden Items in Premium tab with crown and opens hidden_files when active`() {
         var clickedToolId: String? = null
         composeRule.setContent {
             LinkUpTheme {
                 com.example.ui.screens.ToolsScreen(
                     onToolClick = { clickedToolId = it },
+                    isPremiumActive = true,
                     showHiddenSpace = false
                 )
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tool_card_hidden_files").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Hidden Items").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("tool_tab_premium").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("premium_tool_card_hidden_files").assertIsDisplayed()
         composeRule.onNodeWithText("Hidden Items").assertIsDisplayed()
-        composeRule.onNodeWithTag("tool_card_hidden_files").performClick()
+        composeRule.onNodeWithTag("tool_premium_crown_hidden_files", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("tool_premium_label_hidden_files", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("premium_tool_card_hidden_files").performClick()
         composeRule.waitForIdle()
         assertEquals("hidden_files", clickedToolId)
+    }
+
+    @Test
+    fun `scanDeviceHiddenItems discovers dot-hidden files and folders without modifying them and reveals only on explicit unhide`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sandbox = Files.createTempDirectory("linkup_dot_hidden_scan").toFile()
+        try {
+            File(context.filesDir, ".linkup_hidden_registry.json").delete()
+            File(context.filesDir, ".linkup_hidden").deleteRecursively()
+
+            val fileRepo = FileManagerRepository(context, indexedFileDao = null)
+            val hiddenRepo = HiddenItemsRepository(context, indexedFileDao = null, fileRepository = fileRepo)
+
+            val dotFile = File(sandbox, ".secret_notes.txt").apply { writeText("Top secret notes") }
+            val dotFolder = File(sandbox, ".private_vault_dir").apply { mkdirs() }
+            val nestedVisible = File(dotFolder, "receipt.pdf").apply { writeText("PDF_BYTES") }
+            val normalFile = File(sandbox, "visible.txt").apply { writeText("Normal file") }
+
+            val discovered = hiddenRepo.scanDeviceHiddenItems(customRoots = listOf(sandbox))
+            assertTrue(discovered.any { it.displayName == ".secret_notes.txt" && !it.isDirectory && it.isDeviceDotHidden })
+            assertTrue(discovered.any { it.displayName == ".private_vault_dir" && it.isDirectory && it.isDeviceDotHidden })
+            assertFalse(discovered.any { it.displayName == "visible.txt" })
+
+            // Verify scanning never modified, deleted, or revealed any file
+            assertTrue(dotFile.exists())
+            assertTrue(dotFolder.exists())
+            assertTrue(nestedVisible.exists())
+            assertTrue(normalFile.exists())
+
+            val fileRec = discovered.first { it.displayName == ".secret_notes.txt" }
+            assertEquals(dotFile.absolutePath, fileRec.originalPath)
+            assertTrue(fileRec.sizeBytes > 0L)
+            assertEquals("Document", fileRec.itemTypeLabel)
+
+            // Folder children listing works cleanly
+            val folderRec = discovered.first { it.displayName == ".private_vault_dir" }
+            val children = hiddenRepo.listHiddenFolderChildren(folderRec)
+            assertEquals(listOf("receipt.pdf"), children.map { it.name })
+
+            // Explicit unhide/reveal strips leading dot safely
+            val revealRes = hiddenRepo.unhideItem(fileRec)
+            assertTrue(revealRes is UnhideActionOutcome.Restored)
+            val restored = (revealRes as UnhideActionOutcome.Restored).restoredFile
+            assertEquals("secret_notes.txt", restored.name)
+            assertEquals("Top secret notes", restored.readText())
+            assertFalse(dotFile.exists())
+        } finally {
+            File(context.filesDir, ".linkup_hidden_registry.json").delete()
+            File(context.filesDir, ".linkup_hidden").deleteRecursively()
+            sandbox.deleteRecursively()
+        }
     }
 }
