@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Radar
@@ -102,6 +103,7 @@ fun ShareHomeScreen(
     val isWifiEnabled by shareManager.isWifiEnabled.collectAsState()
     val activeHotspot by shareManager.activeHotspot.collectAsState()
     val resumable by shareManager.resumableTransfer.collectAsState()
+    val activeRemoteSessions by shareManager.activeRemoteSessions.collectAsState(initial = emptyList())
     val isLocalConnected = remember(localIp, activeHotspot) { shareManager.nearbyEngine.isLocalNetworkConnected() }
     var storageStatus by remember { mutableStateOf(LinkupStorageManager.ensureLinkupStructure(context)) }
 
@@ -382,6 +384,144 @@ fun ShareHomeScreen(
                     modifier = Modifier.weight(1f),
                     testTag = "action_receive_nearby"
                 )
+            }
+        }
+
+        // 4b. Remote Share (Over the Internet)
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.8f else 0.94f),
+                tonalElevation = 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        if (isGolden) GoldenDivider else Color(0xFF7C3AED).copy(alpha = if (isDark) 0.55f else 0.3f),
+                        RoundedCornerShape(16.dp)
+                    )
+                    .testTag("remote_share_home_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    (if (isGolden) GoldenPrimary else Color(0xFF7C3AED)).copy(alpha = 0.16f)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Public,
+                                contentDescription = null,
+                                tint = if (isGolden) GoldenPrimary else Color(0xFF7C3AED),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Remote Share",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (activeRemoteSessions.isNotEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFF10B981).copy(alpha = 0.18f)
+                                    ) {
+                                        Text(
+                                            text = "${activeRemoteSessions.size} Active",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF10B981),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "Send or receive over the internet • Auto-deletes in up to 8h",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = { shareManager.startRemoteShareFlow() },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isGolden) GoldenPrimary else Color(0xFF7C3AED),
+                                contentColor = if (isGolden) Color(0xFF111111) else Color.White
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("remote_share_send_btn")
+                        ) {
+                            Icon(Icons.Default.ArrowUpward, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Send", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = { shareManager.startRemoteReceiveFlow() },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("remote_share_receive_btn")
+                        ) {
+                            Icon(
+                                Icons.Default.ArrowDownward,
+                                contentDescription = null,
+                                tint = if (isGolden) GoldenPrimary else Color(0xFF7C3AED),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "Receive",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isGolden) GoldenPrimary else Color(0xFF7C3AED)
+                            )
+                        }
+                    }
+
+                    if (activeRemoteSessions.isNotEmpty()) {
+                        TextButton(
+                            onClick = { shareManager.openRemoteShareHub() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("remote_share_manage_btn")
+                        ) {
+                            Text(
+                                text = "Manage ${activeRemoteSessions.size} Active Share${if (activeRemoteSessions.size > 1) "s" else ""}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isGolden) GoldenPrimary else Color(0xFF7C3AED)
+                            )
+                        }
+                    }
+                }
             }
         }
 

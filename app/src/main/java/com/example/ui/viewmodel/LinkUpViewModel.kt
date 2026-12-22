@@ -2315,9 +2315,14 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         if (result is com.example.data.processing.ToolResult.Success) {
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
+            galleryController.refresh(showIndicator = false)
+            videoController.refreshLibrary(showLoading = false)
+            musicController.refreshLibrary(showLoading = false)
         }
         return result
     }
+
+    fun toFileItem(file: File): FileItem = repository.mapToFileItem(file)
 
     suspend fun saveTextDocumentOp(
         existingFile: FileItem?,

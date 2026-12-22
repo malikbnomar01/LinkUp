@@ -1,93 +1,121 @@
-name: Build and Publish Release & Debug APKs
+name: Build and Publish Release APK
 
 on:
   push:
-    branches: [ "main", "master", "build" ]
-    tags:
-      - 'v*'
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
-    name: Build & Publish APKs
+    name: Build Release APK (ARMv8 / arm64-v8a)
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Accept Android SDK Licenses
+        run: |
+          if [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -x "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          fi
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Generate Keystores (Release & Debug)
+      - name: Restore google-services.json from Secret (if configured)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > my-upload-key.jks
-          else
-            echo "Generating default keystore for release build..."
-            rm -f my-upload-key.jks
-            keytool -genkey -v -keystore my-upload-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload -storepass android -keypass android -dname "CN=Android, OU=Android, O=Android, L=Mountain View, ST=California, C=US"
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "Restoring app/google-services.json from repository secret..."
+            mkdir -p app
+            case "$GOOGLE_SERVICES_JSON" in
+              \{*) printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json ;;
+              *) printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ' | base64 --decode > app/google-services.json ;;
+            esac
           fi
 
-          echo "Generating debug keystore..."
-          mkdir -p ~/.android
-          rm -f ~/.android/debug.keystore
-          keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug, O=Android, C=US"
-
-      - name: Build Debug and Release APKs
-        env:
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD != '' && secrets.STORE_PASSWORD || 'android' }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD != '' && secrets.KEY_PASSWORD || 'android' }}
-          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-        run: ./gradlew assembleDebug assembleRelease --stacktrace
-
-      - name: Prepare APK Artifacts
+      - name: Prepare Debug Keystore
         run: |
-          mkdir -p artifacts
-          cp app/build/outputs/apk/debug/app-debug.apk artifacts/LinkUp-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk artifacts/LinkUp-release.apk
+          if [ ! -f "${GITHUB_WORKSPACE}/debug.keystore" ]; then
+            if [ -f "${GITHUB_WORKSPACE}/debug.keystore.base64" ]; then
+              echo "Restoring debug.keystore from debug.keystore.base64..."
+              tr -d '\r\n ' < "${GITHUB_WORKSPACE}/debug.keystore.base64" | base64 --decode > "${GITHUB_WORKSPACE}/debug.keystore"
+            else
+              echo "Generating temporary debug.keystore..."
+              keytool -genkeypair -v \
+                -keystore "${GITHUB_WORKSPACE}/debug.keystore" \
+                -storepass android -keypass android \
+                -alias androiddebugkey \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
 
-      - name: Upload Debug APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: LinkUp-Debug-APK
-          path: artifacts/LinkUp-debug.apk
+      - name: Prepare Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KEYSTORE_FILE="${GITHUB_WORKSPACE}/my-upload-key.jks"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "Decoding release keystore from repository secret..."
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_FILE"
+            echo "STORE_PASSWORD=${SECRET_STORE_PASSWORD:-android}" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=${SECRET_KEY_PASSWORD:-android}" >> "$GITHUB_ENV"
+          elif [ -f "$KEYSTORE_FILE" ] && keytool -list -keystore "$KEYSTORE_FILE" -alias upload -storepass "${SECRET_STORE_PASSWORD:-android}" >/dev/null 2>&1; then
+            echo "Existing valid release keystore found with alias 'upload'; reusing it..."
+            echo "STORE_PASSWORD=${SECRET_STORE_PASSWORD:-android}" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=${SECRET_KEY_PASSWORD:-android}" >> "$GITHUB_ENV"
+          else
+            echo "Generating release keystore for CI build..."
+            rm -f "$KEYSTORE_FILE"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_FILE" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias upload \
+              -storepass android -keypass android \
+              -dname "CN=Android, OU=Android, O=Android, L=Mountain View, ST=California, C=US"
+            echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+          fi
+          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+
+      - name: Build Release APK (arm64-v8a)
+        run: ./gradlew assembleRelease --stacktrace
 
       - name: Upload Release APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
-          name: LinkUp-Release-APK
-          path: artifacts/LinkUp-release.apk
+          name: LinkUp-Release-ARMv8
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Get Short Commit SHA
         id: commit
-        run: echo "sha=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+        run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Publish GitHub Release automatically on push
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('release-{0}', steps.commit.outputs.sha) }}
-          name: ${{ github.ref_type == 'tag' && github.ref_name || format('LinkUp Build ({0})', steps.commit.outputs.sha) }}
-          body: |
-            Automated Android APK build from commit `${{ github.sha }}`.
-            
-            ### Downloads
-            - 🤖 **Debug APK:** `LinkUp-debug.apk`
-            - 🚀 **Release APK:** `LinkUp-release.apk`
-          files: |
-            artifacts/LinkUp-debug.apk
-            artifacts/LinkUp-release.apk
+          tag_name: release-${{ steps.commit.outputs.sha }}
+          name: "LinkUp Release (${{ steps.commit.outputs.sha }})"
+          body: "Automated ARMv8 (arm64-v8a) Release APK built from commit ${{ github.sha }} on ${{ github.ref_name }}."
+          files: app/build/outputs/apk/release/app-release.apk
           generate_release_notes: true
-          fail_on_unreleased: false
-          allow_updates: true

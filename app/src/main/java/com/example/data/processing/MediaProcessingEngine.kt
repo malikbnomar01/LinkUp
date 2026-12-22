@@ -19,7 +19,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.roundToInt
 
 enum class ImageOutputFormat(val ext: String, val label: String) {
@@ -405,6 +407,195 @@ class MediaProcessingEngine {
             try {
                 extractor.release()
             } catch (_: Exception) {}
+        }
+    }
+
+    suspend fun convertAudioToWav(
+        audioFile: File,
+        outputWavFile: File
+    ): ToolResult<File> = withContext(Dispatchers.IO) {
+        if (!audioFile.exists() || !audioFile.isFile || audioFile.length() == 0L) {
+            return@withContext ToolResult.Error("Audio file not found or empty.")
+        }
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        var fos: FileOutputStream? = null
+        try {
+            extractor.setDataSource(audioFile.absolutePath)
+            var audioTrackIndex = -1
+            var inputFormat: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) {
+                    audioTrackIndex = i
+                    inputFormat = fmt
+                    break
+                }
+            }
+            if (audioTrackIndex < 0 || inputFormat == null) {
+                return@withContext ToolResult.Error("No decodable audio track found in ${audioFile.name}.")
+            }
+
+            val mime = inputFormat.getString(MediaFormat.KEY_MIME).orEmpty()
+            var sampleRate = if (inputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            } else 44100
+            var channelCount = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            } else 2
+            var bitsPerSample = 16
+
+            extractor.selectTrack(audioTrackIndex)
+            outputWavFile.parentFile?.mkdirs()
+            fos = FileOutputStream(outputWavFile)
+            // Reserve 44-byte RIFF/WAVE header, updated after decoding finishes
+            fos.write(ByteArray(44))
+
+            var pcmBytesWritten = 0L
+            if (mime.equals(MediaFormat.MIMETYPE_AUDIO_RAW, ignoreCase = true)) {
+                val rawBuf = ByteBuffer.allocate(256 * 1024)
+                val rawBytes = ByteArray(256 * 1024)
+                while (true) {
+                    val read = extractor.readSampleData(rawBuf, 0)
+                    if (read < 0) break
+                    rawBuf.position(0)
+                    rawBuf.get(rawBytes, 0, read)
+                    fos.write(rawBytes, 0, read)
+                    pcmBytesWritten += read
+                    extractor.advance()
+                }
+            } else {
+                codec = MediaCodec.createDecoderByType(mime)
+                codec.configure(inputFormat, null, null, 0)
+                codec.start()
+
+                val bufferInfo = MediaCodec.BufferInfo()
+                var sawInputEos = false
+                var sawOutputEos = false
+                var chunk = ByteArray(16 * 1024)
+
+                while (!sawOutputEos) {
+                    if (!sawInputEos) {
+                        val inIdx = codec.dequeueInputBuffer(10_000L)
+                        if (inIdx >= 0) {
+                            val inBuf = codec.getInputBuffer(inIdx)
+                            if (inBuf != null) {
+                                inBuf.clear()
+                                val sampleSize = extractor.readSampleData(inBuf, 0)
+                                if (sampleSize < 0) {
+                                    codec.queueInputBuffer(
+                                        inIdx,
+                                        0,
+                                        0,
+                                        0L,
+                                        MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                                    )
+                                    sawInputEos = true
+                                } else {
+                                    codec.queueInputBuffer(
+                                        inIdx,
+                                        0,
+                                        sampleSize,
+                                        extractor.sampleTime.coerceAtLeast(0L),
+                                        0
+                                    )
+                                    extractor.advance()
+                                }
+                            }
+                        }
+                    }
+
+                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000L)
+                    when {
+                        outIdx >= 0 -> {
+                            val outBuf = codec.getOutputBuffer(outIdx)
+                            if (outBuf != null && bufferInfo.size > 0) {
+                                outBuf.position(bufferInfo.offset)
+                                outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                                if (chunk.size < bufferInfo.size) {
+                                    chunk = ByteArray(bufferInfo.size)
+                                }
+                                outBuf.get(chunk, 0, bufferInfo.size)
+                                fos.write(chunk, 0, bufferInfo.size)
+                                pcmBytesWritten += bufferInfo.size
+                            }
+                            codec.releaseOutputBuffer(outIdx, false)
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                sawOutputEos = true
+                            }
+                        }
+                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            val outFmt = codec.outputFormat
+                            if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                                sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                            }
+                            if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                                channelCount = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                                outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)
+                            ) {
+                                val enc = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                                bitsPerSample = when (enc) {
+                                    android.media.AudioFormat.ENCODING_PCM_8BIT -> 8
+                                    android.media.AudioFormat.ENCODING_PCM_FLOAT -> 32
+                                    else -> 16
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            fos.flush()
+            fos.close()
+            fos = null
+
+            if (pcmBytesWritten <= 0L) {
+                if (outputWavFile.exists()) outputWavFile.delete()
+                return@withContext ToolResult.Error("No audio samples could be decoded from ${audioFile.name}.")
+            }
+
+            val audioFormatCode = if (bitsPerSample == 32) 3 else 1 // 3 = IEEE float, 1 = PCM
+            val byteRate = sampleRate * channelCount * (bitsPerSample / 8)
+            val blockAlign = channelCount * (bitsPerSample / 8)
+            val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+                put("RIFF".toByteArray(Charsets.US_ASCII))
+                putInt((36L + pcmBytesWritten).coerceAtMost(0xFFFFFFFFL).toInt())
+                put("WAVE".toByteArray(Charsets.US_ASCII))
+                put("fmt ".toByteArray(Charsets.US_ASCII))
+                putInt(16)
+                putShort(audioFormatCode.toShort())
+                putShort(channelCount.toShort())
+                putInt(sampleRate)
+                putInt(byteRate)
+                putShort(blockAlign.toShort())
+                putShort(bitsPerSample.toShort())
+                put("data".toByteArray(Charsets.US_ASCII))
+                putInt(pcmBytesWritten.coerceAtMost(0xFFFFFFFFL).toInt())
+            }.array()
+
+            RandomAccessFile(outputWavFile, "rw").use { raf ->
+                raf.seek(0L)
+                raf.write(header)
+            }
+
+            ToolResult.Success(
+                data = outputWavFile,
+                message = "Converted ${audioFile.name} to ${outputWavFile.name}",
+                outputFile = outputWavFile
+            )
+        } catch (e: Exception) {
+            try { fos?.close() } catch (_: Exception) {}
+            fos = null
+            if (outputWavFile.exists()) outputWavFile.delete()
+            ToolResult.Error("Audio conversion failed: ${e.message ?: "Unsupported codec"}", e)
+        } finally {
+            try { fos?.close() } catch (_: Exception) {}
+            try { codec?.stop() } catch (_: Exception) {}
+            try { codec?.release() } catch (_: Exception) {}
+            try { extractor.release() } catch (_: Exception) {}
         }
     }
 

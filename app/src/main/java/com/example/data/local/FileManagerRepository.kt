@@ -1074,9 +1074,15 @@ class FileManagerRepository(
         if (dstExt.isBlank()) {
             return@withContext com.example.data.processing.ToolResult.Error("Select a valid target format.")
         }
+        if (normalizeFormatExt(srcExt) == normalizeFormatExt(dstExt)) {
+            return@withContext com.example.data.processing.ToolResult.Error(
+                "Choose a different format than .${srcExt.uppercase()}."
+            )
+        }
         val outDir = if (!targetSubdir.isNullOrBlank() &&
             !targetSubdir.equals("Auto (By File Type)", ignoreCase = true) &&
-            !targetSubdir.equals("Linkup/Converted", ignoreCase = true)
+            !targetSubdir.equals("Linkup/Converted", ignoreCase = true) &&
+            !targetSubdir.equals("Linkup/converted", ignoreCase = true)
         ) {
             val cleaned = targetSubdir.trim().trimStart('/')
             val candidate = if (targetSubdir.startsWith("/")) {
@@ -1094,88 +1100,135 @@ class FileManagerRepository(
             "${src.nameWithoutExtension}_converted.$dstExt"
         )
 
-        val imageExts = setOf("png", "jpg", "jpeg", "webp", "bmp")
-        val textExts = setOf("txt", "md", "json", "csv", "log", "xml", "html", "htm")
-
-        val result: com.example.data.processing.ToolResult<File> = when {
-            srcExt in imageExts && dstExt in listOf("png", "jpg", "jpeg", "webp") -> {
-                val fmt = when (dstExt) {
-                    "png" -> com.example.data.processing.ImageOutputFormat.PNG
-                    "webp" -> com.example.data.processing.ImageOutputFormat.WEBP
-                    else -> com.example.data.processing.ImageOutputFormat.JPEG
+        val result: com.example.data.processing.ToolResult<File> = try {
+            when {
+                srcExt in IMAGE_CONVERSION_EXTS && dstExt in listOf("png", "jpg", "jpeg", "webp") -> {
+                    val fmt = when (dstExt) {
+                        "png" -> com.example.data.processing.ImageOutputFormat.PNG
+                        "webp" -> com.example.data.processing.ImageOutputFormat.WEBP
+                        else -> com.example.data.processing.ImageOutputFormat.JPEG
+                    }
+                    when (val imgRes = mediaEngine.processImage(
+                        src,
+                        outFile,
+                        com.example.data.processing.ImageProcessConfig(format = fmt, quality = 92)
+                    )) {
+                        is com.example.data.processing.ToolResult.Success ->
+                            com.example.data.processing.ToolResult.Success(outFile, imgRes.message, outFile)
+                        is com.example.data.processing.ToolResult.Error -> imgRes
+                    }
                 }
-                when (val imgRes = mediaEngine.processImage(
-                    src,
-                    outFile,
-                    com.example.data.processing.ImageProcessConfig(format = fmt, quality = 92)
-                )) {
-                    is com.example.data.processing.ToolResult.Success ->
-                        com.example.data.processing.ToolResult.Success(outFile, imgRes.message, outFile)
-                    is com.example.data.processing.ToolResult.Error -> imgRes
+                srcExt in IMAGE_CONVERSION_EXTS && dstExt == "pdf" -> {
+                    when (val pdfRes = pdfEngine.imagesToPdf(listOf(src), outFile)) {
+                        is com.example.data.processing.ToolResult.Success ->
+                            com.example.data.processing.ToolResult.Success(outFile, pdfRes.message, outFile)
+                        is com.example.data.processing.ToolResult.Error -> pdfRes
+                    }
                 }
-            }
-            srcExt in imageExts && dstExt == "pdf" -> {
-                when (val pdfRes = pdfEngine.imagesToPdf(listOf(src), outFile)) {
-                    is com.example.data.processing.ToolResult.Success ->
-                        com.example.data.processing.ToolResult.Success(outFile, pdfRes.message, outFile)
-                    is com.example.data.processing.ToolResult.Error -> pdfRes
+                srcExt in TEXT_CONVERSION_EXTS && dstExt == "pdf" -> {
+                    val text = src.readText()
+                    when (val pdfRes = pdfEngine.textToPdf(src.nameWithoutExtension, text, outFile)) {
+                        is com.example.data.processing.ToolResult.Success ->
+                            com.example.data.processing.ToolResult.Success(outFile, pdfRes.message, outFile)
+                        is com.example.data.processing.ToolResult.Error -> pdfRes
+                    }
                 }
-            }
-            srcExt in textExts && dstExt == "pdf" -> {
-                val text = src.readText()
-                when (val pdfRes = pdfEngine.textToPdf(src.nameWithoutExtension, text, outFile)) {
-                    is com.example.data.processing.ToolResult.Success ->
-                        com.example.data.processing.ToolResult.Success(outFile, pdfRes.message, outFile)
-                    is com.example.data.processing.ToolResult.Error -> pdfRes
+                srcExt in TEXT_CONVERSION_EXTS && dstExt in listOf("txt", "md", "html") -> {
+                    val text = src.readText()
+                    val converted = if (dstExt == "html") {
+                        val escapedTitle = escapeHtml(src.name)
+                        val escapedBody = escapeHtml(text)
+                        "<!doctype html><html><head><meta charset=\"utf-8\"><title>$escapedTitle</title></head>" +
+                            "<body><pre>$escapedBody</pre></body></html>"
+                    } else text
+                    outFile.writeText(converted)
+                    com.example.data.processing.ToolResult.Success(outFile, "Converted ${src.name} to .$dstExt", outFile)
                 }
-            }
-            srcExt in textExts && dstExt in listOf("txt", "md", "html") -> {
-                val text = src.readText()
-                val converted = if (dstExt == "html") {
-                    "<!doctype html><html><head><meta charset=\"utf-8\"><title>${src.name}</title></head>" +
-                        "<body><pre>${text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")}</pre></body></html>"
-                } else text
-                outFile.writeText(converted)
-                com.example.data.processing.ToolResult.Success(outFile, "Converted ${src.name} to .$dstExt", outFile)
-            }
-            srcExt == "pdf" && dstExt == "txt" -> {
-                when (val info = pdfEngine.inspectPdf(src)) {
-                    is com.example.data.processing.ToolResult.Success -> {
-                        val extracted = buildString {
-                            for (p in 1..info.data.pageCount) {
-                                when (val pageTxt = pdfEngine.extractPageText(src, p)) {
-                                    is com.example.data.processing.ToolResult.Success -> {
-                                        if (pageTxt.data.isNotBlank()) {
-                                            append("--- Page ").append(p).append(" ---\n")
-                                            append(pageTxt.data).append("\n\n")
+                srcExt == "pdf" && dstExt == "txt" -> {
+                    when (val info = pdfEngine.inspectPdf(src)) {
+                        is com.example.data.processing.ToolResult.Success -> {
+                            val extracted = buildString {
+                                for (p in 1..info.data.pageCount) {
+                                    when (val pageTxt = pdfEngine.extractPageText(src, p)) {
+                                        is com.example.data.processing.ToolResult.Success -> {
+                                            if (pageTxt.data.isNotBlank()) {
+                                                append("--- Page ").append(p).append(" ---\n")
+                                                append(pageTxt.data).append("\n\n")
+                                            }
                                         }
+                                        is com.example.data.processing.ToolResult.Error -> {}
                                     }
-                                    is com.example.data.processing.ToolResult.Error -> {}
                                 }
                             }
+                            if (extracted.isBlank()) {
+                                com.example.data.processing.ToolResult.Error("PDF contains no embedded text layer to export as TXT.")
+                            } else {
+                                outFile.writeText(extracted)
+                                com.example.data.processing.ToolResult.Success(outFile, "Extracted ${info.data.pageCount} PDF pages to ${outFile.name}", outFile)
+                            }
                         }
-                        if (extracted.isBlank()) {
-                            com.example.data.processing.ToolResult.Error("PDF contains no embedded text layer to export as TXT.")
-                        } else {
-                            outFile.writeText(extracted)
-                            com.example.data.processing.ToolResult.Success(outFile, "Extracted ${info.data.pageCount} PDF pages to ${outFile.name}", outFile)
-                        }
+                        is com.example.data.processing.ToolResult.Error -> info
                     }
-                    is com.example.data.processing.ToolResult.Error -> info
                 }
-            }
-            srcExt in setOf("mp4", "mkv", "mov", "3gp", "webm") && dstExt == "m4a" -> {
-                mediaEngine.extractAudioFromVideo(src, outFile)
-            }
-            dstExt == "zip" -> {
-                when (val zipRes = archiveEngine.createZip(listOf(src), outFile)) {
-                    is com.example.data.processing.ToolResult.Success ->
-                        com.example.data.processing.ToolResult.Success(outFile, zipRes.message, outFile)
-                    is com.example.data.processing.ToolResult.Error -> zipRes
+                srcExt == "pdf" && dstExt in listOf("png", "jpg", "jpeg") -> {
+                    when (val rendered = pdfEngine.renderPageBitmap(src, pageIndexZeroBased = 0, targetWidthPx = 1440)) {
+                        is com.example.data.processing.ToolResult.Success -> {
+                            val bmp = rendered.data
+                            try {
+                                val compressFmt = if (dstExt == "png") {
+                                    android.graphics.Bitmap.CompressFormat.PNG
+                                } else {
+                                    android.graphics.Bitmap.CompressFormat.JPEG
+                                }
+                                outFile.outputStream().use { os ->
+                                    if (!bmp.compress(compressFmt, 92, os)) {
+                                        throw IllegalStateException("Failed to encode page image.")
+                                    }
+                                }
+                                if (!outFile.exists() || outFile.length() == 0L) {
+                                    if (outFile.exists()) outFile.delete()
+                                    com.example.data.processing.ToolResult.Error("Could not save converted image.")
+                                } else {
+                                    com.example.data.processing.ToolResult.Success(
+                                        outFile,
+                                        "Converted page 1 of ${src.name} to ${outFile.name}",
+                                        outFile
+                                    )
+                                }
+                            } catch (e: Exception) {
+                                if (outFile.exists()) outFile.delete()
+                                com.example.data.processing.ToolResult.Error("PDF image export failed: ${e.message ?: "Unknown error"}", e)
+                            } finally {
+                                if (!bmp.isRecycled) bmp.recycle()
+                            }
+                        }
+                        is com.example.data.processing.ToolResult.Error -> rendered
+                    }
                 }
+                srcExt in VIDEO_CONVERSION_EXTS && dstExt == "m4a" -> {
+                    mediaEngine.extractAudioFromVideo(src, outFile)
+                }
+                srcExt in AUDIO_CONVERSION_EXTS && srcExt != "wav" && dstExt == "wav" -> {
+                    mediaEngine.convertAudioToWav(src, outFile)
+                }
+                dstExt == "zip" && srcExt != "zip" -> {
+                    when (val zipRes = archiveEngine.createZip(listOf(src), outFile)) {
+                        is com.example.data.processing.ToolResult.Success ->
+                            com.example.data.processing.ToolResult.Success(outFile, zipRes.message, outFile)
+                        is com.example.data.processing.ToolResult.Error -> zipRes
+                    }
+                }
+                else -> com.example.data.processing.ToolResult.Error(
+                    "Unsupported conversion: .${srcExt.uppercase()} to .${dstExt.uppercase()}."
+                )
             }
-            else -> com.example.data.processing.ToolResult.Error(
-                "Unsupported conversion: .${srcExt.uppercase()} to .${dstExt.uppercase()}."
+        } catch (e: Exception) {
+            if (outFile.exists() && outFile.absolutePath != src.absolutePath) {
+                outFile.delete()
+            }
+            com.example.data.processing.ToolResult.Error(
+                "Conversion failed: ${e.message ?: "Could not process file"}",
+                e
             )
         }
 
@@ -1184,6 +1237,44 @@ class FileManagerRepository(
             indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(outFile)))
         }
         result
+    }
+
+    private fun escapeHtml(raw: String): String {
+        return raw
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+    }
+
+    companion object {
+        val IMAGE_CONVERSION_EXTS = setOf("png", "jpg", "jpeg", "webp", "bmp")
+        val TEXT_CONVERSION_EXTS = setOf("txt", "md", "json", "csv", "log", "xml", "html", "htm")
+        val VIDEO_CONVERSION_EXTS = setOf("mp4", "mkv", "mov", "3gp", "webm")
+        val AUDIO_CONVERSION_EXTS = setOf("mp3", "m4a", "wav", "aac", "ogg", "flac", "amr", "opus")
+
+        fun normalizeFormatExt(ext: String): String {
+            return when (val clean = ext.trim().lowercase().trimStart('.')) {
+                "jpeg" -> "jpg"
+                "htm" -> "html"
+                else -> clean
+            }
+        }
+
+        fun getCompatibleTargetFormats(file: FileItem): List<String> {
+            val rawExt = file.extension.ifBlank { File(file.path).extension }
+            val ext = rawExt.trim().lowercase().trimStart('.')
+            val normalized = normalizeFormatExt(ext)
+            val candidates = when {
+                ext in IMAGE_CONVERSION_EXTS -> listOf("png", "jpg", "webp", "pdf", "zip")
+                ext in VIDEO_CONVERSION_EXTS -> listOf("m4a", "zip")
+                ext in AUDIO_CONVERSION_EXTS -> if (ext == "wav") listOf("zip") else listOf("wav", "zip")
+                ext == "pdf" -> listOf("txt", "png", "jpg", "zip")
+                ext in TEXT_CONVERSION_EXTS -> listOf("pdf", "html", "md", "txt", "zip")
+                else -> listOf("zip")
+            }
+            return candidates.filter { normalizeFormatExt(it) != normalized }
+        }
     }
 
     suspend fun convertFile(sourcePath: String, targetFormat: String): Boolean {

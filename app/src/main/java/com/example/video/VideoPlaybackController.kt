@@ -45,6 +45,7 @@ import com.example.data.video.VideoUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -160,15 +161,27 @@ class VideoPlaybackController(
 
     private var exoPlayer: ExoPlayer? = null
     private var refreshJob: Job? = null
+    private var enrichJob: Job? = null
     private var mediaObserverDebounceJob: Job? = null
     private var progressPollJob: Job? = null
     private var autoHideJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var lastPersistedPosMs: Long = -1L
     private var videoObserverRegistered = false
+    @Volatile
+    private var pendingRescan = false
+    @Volatile
+    private var pendingRescanShowLoading = false
+    @Volatile
+    private var dirtySinceLastLoad = true
+    @Volatile
+    private var lastPermissionSnapshot: com.example.data.video.VideoLibraryPermissionState? = null
+    @Volatile
+    private var lastIndexedVideoSignature: Int = 0
 
     private val videoMediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
+            dirtySinceLastLoad = true
             scheduleDebouncedVideoRefresh()
         }
     }
@@ -180,21 +193,36 @@ class VideoPlaybackController(
     private fun registerMediaStoreObserver() {
         if (videoObserverRegistered) return
         try {
+            val observeUri = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                runCatching { MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) }
+                    .getOrDefault(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            } else {
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            }
             context.contentResolver.registerContentObserver(
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                observeUri,
                 true,
                 videoMediaObserver
             )
             videoObserverRegistered = true
         } catch (_: Throwable) {
+            try {
+                context.contentResolver.registerContentObserver(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    true,
+                    videoMediaObserver
+                )
+                videoObserverRegistered = true
+            } catch (_: Throwable) {
+            }
         }
     }
 
     private fun scheduleDebouncedVideoRefresh() {
         mediaObserverDebounceJob?.cancel()
         mediaObserverDebounceJob = scope.launch {
-            delay(250L)
-            refreshLibrary(showLoading = false)
+            delay(500L)
+            refreshLibrary(showLoading = false, force = false, isUserPullToRefresh = false)
         }
     }
 
@@ -333,44 +361,240 @@ class VideoPlaybackController(
 
     fun syncIndexedFiles(files: List<FileItem>) {
         latestIndexedFiles = files
-        refreshLibrary(showLoading = _libraryState.value.allVideos.isEmpty() && files.isNotEmpty())
+        val videoSig = files
+            .filter { VideoLibraryStore.isVideoFileItem(it) }
+            .fold(17) { acc, item -> 31 * acc + item.path.hashCode() + item.modifiedTime.hashCode() }
+        val videoListChanged = videoSig != lastIndexedVideoSignature
+        lastIndexedVideoSignature = videoSig
+
+        if (!_libraryState.value.hasLoadedOnce) {
+            refreshLibrary(
+                showLoading = _libraryState.value.allVideos.isEmpty() && files.isNotEmpty(),
+                force = false
+            )
+        } else if (videoListChanged) {
+            dirtySinceLastLoad = true
+            refreshLibrary(showLoading = false, force = false)
+        }
     }
 
-    fun refreshLibrary(showLoading: Boolean = true) {
-        val immediatePerm = store.checkPermissionState()
-        if (showLoading) {
-            _libraryState.value = _libraryState.value.copy(
-                isLoading = true,
-                permissionState = immediatePerm
-            )
-        } else {
-            _libraryState.value = _libraryState.value.copy(permissionState = immediatePerm)
-        }
-        refreshJob?.cancel()
-        refreshJob = scope.launch(Dispatchers.IO) {
-            val (permState, allVideos) = store.loadAllVideos(latestIndexedFiles)
-            val films = allVideos.filter { it.category == VideoCategory.FILMS }
-            val regularVideos = allVideos.filter { it.category == VideoCategory.VIDEOS }
-            val shorts = allVideos.filter { it.category == VideoCategory.SHORTS }
+    fun refreshOnOpenOrResume() {
+        val currentPerm = store.checkPermissionState()
+        val prevPerm = lastPermissionSnapshot
+        val permChanged = prevPerm == null ||
+            prevPerm.hasPermission != currentPerm.hasPermission ||
+            prevPerm.hasPartialAccessOnly != currentPerm.hasPartialAccessOnly
+        val state = _libraryState.value
 
-            val curVideo = _playbackState.value.currentVideo
-            val refreshedCur = curVideo?.let { cur ->
-                allVideos.firstOrNull { it.normalizedPath == cur.normalizedPath } ?: cur
+        if (permChanged) {
+            // If permission was revoked, clear inaccessible list & stop loading immediately.
+            if (!currentPerm.hasPermission &&
+                !com.example.util.StoragePermissionHelper.hasFullFilesystemAccess(context) &&
+                state.allVideos.isNotEmpty()
+            ) {
+                refreshLibrary(showLoading = false, force = true)
+            } else {
+                refreshLibrary(showLoading = state.allVideos.isEmpty() && currentPerm.hasPermission, force = true)
             }
+        } else if (!state.hasLoadedOnce || state.errorMessage != null || dirtySinceLastLoad) {
+            refreshLibrary(showLoading = state.allVideos.isEmpty(), force = false)
+        } else {
+            _libraryState.value = state.copy(permissionState = currentPerm)
+        }
+    }
 
-            withContext(Dispatchers.Main.immediate) {
-                _libraryState.value = VideoUiState(
-                    allVideos = allVideos,
-                    films = films,
-                    regularVideos = regularVideos,
-                    shorts = shorts,
-                    isLoading = false,
-                    permissionState = permState,
-                    statusMessage = _libraryState.value.statusMessage
-                )
-                if (refreshedCur != null && refreshedCur != curVideo) {
-                    _playbackState.value = _playbackState.value.copy(currentVideo = refreshedCur)
+    fun retryLoad() {
+        refreshLibrary(
+            showLoading = _libraryState.value.allVideos.isEmpty(),
+            force = true,
+            isUserPullToRefresh = false
+        )
+    }
+
+    fun onPullToRefresh() {
+        refreshLibrary(
+            showLoading = false,
+            force = true,
+            isUserPullToRefresh = true
+        )
+    }
+
+    fun refreshLibrary(
+        showLoading: Boolean = true,
+        force: Boolean = false,
+        isUserPullToRefresh: Boolean = false
+    ) {
+        val immediatePerm = store.checkPermissionState()
+        val canBrowseFs = com.example.util.StoragePermissionHelper.hasFullFilesystemAccess(context)
+
+        // Coalesce automatic background triggers instead of cancelling an in-flight scan repeatedly.
+        if (!force && !isUserPullToRefresh && refreshJob?.isActive == true) {
+            pendingRescan = true
+            pendingRescanShowLoading = pendingRescanShowLoading || showLoading
+            _libraryState.value = _libraryState.value.copy(permissionState = immediatePerm)
+            return
+        }
+
+        pendingRescan = false
+        pendingRescanShowLoading = false
+
+        val hasAnyIndexedVideo = latestIndexedFiles.any { VideoLibraryStore.isVideoFileItem(it) }
+        if (!immediatePerm.hasPermission && !canBrowseFs && !hasAnyIndexedVideo) {
+            // Avoid showing an endless loading spinner when permission is denied.
+            refreshJob?.cancel()
+            enrichJob?.cancel()
+            lastPermissionSnapshot = immediatePerm
+            dirtySinceLastLoad = false
+            _libraryState.value = VideoUiState(
+                allVideos = emptyList(),
+                films = emptyList(),
+                regularVideos = emptyList(),
+                shorts = emptyList(),
+                isLoading = false,
+                isRefreshing = false,
+                hasLoadedOnce = true,
+                permissionState = immediatePerm,
+                errorMessage = null,
+                statusMessage = _libraryState.value.statusMessage
+            )
+            return
+        }
+
+        val currentState = _libraryState.value
+        _libraryState.value = currentState.copy(
+            isLoading = showLoading && !isUserPullToRefresh,
+            isRefreshing = isUserPullToRefresh,
+            permissionState = immediatePerm,
+            errorMessage = if (showLoading || isUserPullToRefresh || force) null else currentState.errorMessage
+        )
+
+        if (force || isUserPullToRefresh) {
+            refreshJob?.cancel()
+        }
+
+        refreshJob = scope.launch(Dispatchers.IO) {
+            try {
+                val snapshotFiles = latestIndexedFiles
+                val scanResult = store.scanDeviceVideosFast(snapshotFiles)
+                val allVideos = scanResult.videos
+                val films = allVideos.filter { it.category == VideoCategory.FILMS }
+                val regularVideos = allVideos.filter { it.category == VideoCategory.VIDEOS }
+                val shorts = allVideos.filter { it.category == VideoCategory.SHORTS }
+
+                val curVideo = _playbackState.value.currentVideo
+                val refreshedCur = curVideo?.let { cur ->
+                    allVideos.firstOrNull { it.normalizedPath == cur.normalizedPath } ?: cur
                 }
+
+                lastPermissionSnapshot = scanResult.permissionState
+                dirtySinceLastLoad = false
+
+                withContext(Dispatchers.Main.immediate) {
+                    _libraryState.value = VideoUiState(
+                        allVideos = allVideos,
+                        films = films,
+                        regularVideos = regularVideos,
+                        shorts = shorts,
+                        isLoading = false,
+                        isRefreshing = false,
+                        hasLoadedOnce = true,
+                        permissionState = scanResult.permissionState,
+                        errorMessage = scanResult.errorMessage,
+                        statusMessage = _libraryState.value.statusMessage
+                    )
+                    if (refreshedCur != null && refreshedCur != curVideo) {
+                        _playbackState.value = _playbackState.value.copy(currentVideo = refreshedCur)
+                    }
+                }
+
+                // Run non-blocking metadata enrichment & muxed audio-container discovery after UI is already populated.
+                scheduleBackgroundEnrichment(allVideos, snapshotFiles)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val msg = t.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Unable to load device videos. Please try again."
+                withContext(Dispatchers.Main.immediate) {
+                    _libraryState.value = _libraryState.value.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        hasLoadedOnce = true,
+                        permissionState = store.checkPermissionState(),
+                        errorMessage = msg
+                    )
+                }
+            } finally {
+                val shouldFollowUp = pendingRescan && currentCoroutineContext()[Job] === refreshJob &&
+                    currentCoroutineContext()[Job]?.isCancelled != true
+                if (shouldFollowUp) {
+                    val followUpShowLoading = pendingRescanShowLoading
+                    pendingRescan = false
+                    pendingRescanShowLoading = false
+                    refreshJob = null
+                    scope.launch(Dispatchers.Main.immediate) {
+                        refreshLibrary(
+                            showLoading = followUpShowLoading && _libraryState.value.allVideos.isEmpty(),
+                            force = false,
+                            isUserPullToRefresh = false
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun scheduleBackgroundEnrichment(
+        initialVideos: List<VideoItem>,
+        snapshotFiles: List<FileItem>
+    ) {
+        enrichJob?.cancel()
+        enrichJob = scope.launch(Dispatchers.IO) {
+            try {
+                // 1. Probe missing duration/resolution & sidecar subtitles in small chunks without flipping isLoading.
+                val videosNeedingMeta = initialVideos.filter { it.durationMs <= 0L || (it.width == 0 && it.height == 0) }
+                if (videosNeedingMeta.isNotEmpty()) {
+                    val enrichedUpdates = store.enrichVideoMetadataBatch(videosNeedingMeta, maxItems = 25)
+                    if (enrichedUpdates.isNotEmpty()) {
+                        val updateMap = enrichedUpdates.associateBy { it.normalizedPath }
+                        withContext(Dispatchers.Main.immediate) {
+                            val curAll = _libraryState.value.allVideos
+                            val merged = curAll.map { item -> updateMap[item.normalizedPath] ?: item }
+                                .sortedByDescending { it.modifiedTime }
+                            _libraryState.value = _libraryState.value.copy(
+                                allVideos = merged,
+                                films = merged.filter { it.category == VideoCategory.FILMS },
+                                regularVideos = merged.filter { it.category == VideoCategory.VIDEOS },
+                                shorts = merged.filter { it.category == VideoCategory.SHORTS }
+                            )
+                        }
+                    }
+                }
+
+                // 2. Discover any muxed audio-extension containers carrying a video track (bounded so it never stalls).
+                val existingPaths = _libraryState.value.allVideos.map { it.normalizedPath }.toSet()
+                val muxedVideos = store.discoverMuxedVideoCandidates(
+                    indexedOverride = snapshotFiles,
+                    existingNormalizedPaths = existingPaths,
+                    maxProbeCount = 40
+                )
+                if (muxedVideos.isNotEmpty()) {
+                    withContext(Dispatchers.Main.immediate) {
+                        val currentMap = LinkedHashMap<String, VideoItem>()
+                        _libraryState.value.allVideos.forEach { currentMap[it.normalizedPath] = it }
+                        muxedVideos.forEach { currentMap.putIfAbsent(it.normalizedPath, it) }
+                        val merged = currentMap.values.sortedByDescending { it.modifiedTime }
+                        _libraryState.value = _libraryState.value.copy(
+                            allVideos = merged,
+                            films = merged.filter { it.category == VideoCategory.FILMS },
+                            regularVideos = merged.filter { it.category == VideoCategory.VIDEOS },
+                            shorts = merged.filter { it.category == VideoCategory.SHORTS }
+                        )
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Background enrichment failures must never disrupt already-displayed videos.
             }
         }
     }
@@ -1677,6 +1901,7 @@ class VideoPlaybackController(
 
     fun release() {
         refreshJob?.cancel()
+        enrichJob?.cancel()
         mediaObserverDebounceJob?.cancel()
         progressPollJob?.cancel()
         autoHideJob?.cancel()

@@ -26,10 +26,18 @@ data class RemoteShareSessionEntity(
     val downloadCount: Int = 0,
     val status: String = STATUS_ACTIVE,
     val passcodeHash: String? = null,
-    val direction: String = DIRECTION_SEND
+    val direction: String = DIRECTION_SEND,
+    val remoteSessionId: String = "",
+    val shareToken: String = "",
+    val uploadToken: String = "",
+    val serverBaseUrl: String = "",
+    val uploadStatus: String = UPLOAD_STATUS_COMPLETED
 ) {
     val isExpiredNow: Boolean
         get() = expiresAtMillis > 0L && System.currentTimeMillis() > expiresAtMillis
+
+    val remainingMillis: Long
+        get() = if (expiresAtMillis > 0L) (expiresAtMillis - System.currentTimeMillis()).coerceAtLeast(0L) else 0L
 
     val effectiveStatus: String
         get() = when {
@@ -44,6 +52,11 @@ data class RemoteShareSessionEntity(
         const val STATUS_REVOKED = "REVOKED"
         const val STATUS_EXPIRED = "EXPIRED"
         const val STATUS_COMPLETED = "COMPLETED"
+
+        const val UPLOAD_STATUS_UPLOADING = "UPLOADING"
+        const val UPLOAD_STATUS_COMPLETED = "COMPLETED"
+        const val UPLOAD_STATUS_FAILED = "FAILED"
+        const val UPLOAD_STATUS_CANCELLED = "CANCELLED"
 
         const val DIRECTION_SEND = "SEND"
         const val DIRECTION_RECEIVE = "RECEIVE"

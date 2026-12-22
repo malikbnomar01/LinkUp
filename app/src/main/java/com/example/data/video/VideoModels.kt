@@ -279,8 +279,18 @@ data class VideoUiState(
     val regularVideos: List<VideoItem> = emptyList(),
     val shorts: List<VideoItem> = emptyList(),
     val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val hasLoadedOnce: Boolean = false,
     val permissionState: VideoLibraryPermissionState = VideoLibraryPermissionState(),
+    val errorMessage: String? = null,
     val statusMessage: String? = null
+)
+
+data class VideoScanResult(
+    val permissionState: VideoLibraryPermissionState,
+    val videos: List<VideoItem>,
+    val errorMessage: String? = null,
+    val hasMediaStoreError: Boolean = false
 )
 
 fun formatVideoDuration(ms: Long): String {

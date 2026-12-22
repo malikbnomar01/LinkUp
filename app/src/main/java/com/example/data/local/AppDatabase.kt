@@ -27,7 +27,7 @@ import com.example.data.model.SecureVaultItem
         AppNotificationEntity::class,
         RemoteShareSessionEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -153,6 +153,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE remote_share_sessions ADD COLUMN remoteSessionId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE remote_share_sessions ADD COLUMN shareToken TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE remote_share_sessions ADD COLUMN uploadToken TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE remote_share_sessions ADD COLUMN serverBaseUrl TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE remote_share_sessions ADD COLUMN uploadStatus TEXT NOT NULL DEFAULT 'COMPLETED'")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             val appCtx = context.applicationContext
             val existing = INSTANCE
@@ -173,7 +183,7 @@ abstract class AppDatabase : RoomDatabase() {
                     "linkup_database"
                 )
                     .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-                    .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
+                    .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

@@ -53,6 +53,7 @@ enum class ShareScreenDestination {
     TRANSFER_RESULTS,
     TRANSFER_HISTORY,
     REMOTE_SHARE_CONFIG,
+    REMOTE_SHARE_RECEIVE,
     SHARE_SETTINGS
 }
 
@@ -118,6 +119,7 @@ class LinkUpShareManager(val context: Context) {
     val recentTransfers: Flow<List<TransferRecordEntity>> = historyRepository.getRecentTransfers(5)
     val allTransfers: Flow<List<TransferRecordEntity>> = historyRepository.allTransfers
     val remoteSessions: Flow<List<RemoteShareSessionEntity>> = remoteEngine.sessionsHistory
+    val activeRemoteSessions: Flow<List<RemoteShareSessionEntity>> = remoteEngine.activeSessions
 
     // Active Engine State & Progress combined
     val nearbyState: StateFlow<TransferState> = nearbyEngine.transferState
@@ -145,6 +147,7 @@ class LinkUpShareManager(val context: Context) {
     val remoteState: StateFlow<TransferState> = remoteEngine.transferState
     val remoteProgress: StateFlow<TransferProgressSnapshot> = remoteEngine.progress
     val activeRemoteInvitation: StateFlow<RemoteTransferInvitation?> = remoteEngine.activeInvitation
+    val remoteReceiveState = remoteEngine.receiveState
 
     init {
         managerScope.launch(Dispatchers.IO) {
@@ -347,6 +350,32 @@ class LinkUpShareManager(val context: Context) {
         navigateTo(ShareScreenDestination.FILE_SELECTION)
     }
 
+    fun startRemoteReceiveFlow() {
+        _activeMode.value = TransferMode.REMOTE_SECURE
+        remoteEngine.resetReceiveState()
+        navigateTo(ShareScreenDestination.REMOTE_SHARE_RECEIVE)
+    }
+
+    fun openRemoteShareHub() {
+        _activeMode.value = TransferMode.REMOTE_SECURE
+        navigateTo(ShareScreenDestination.REMOTE_SHARE_CONFIG)
+    }
+
+    fun shareLinkWithSystemSheet(shareUrl: String, fileSummary: String = "Shared files via LinkUp") {
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "LinkUp Remote Share: $fileSummary")
+                putExtra(Intent.EXTRA_TEXT, "$fileSummary\n\nOpen in LinkUp Remote Share (link expires within 8 hours):\n$shareUrl")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val chooser = Intent.createChooser(intent, "Share link via").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+        }
+    }
+
     fun proceedToFileDestination() {
         if (_selectedFiles.value.isEmpty()) return
         when (_activeMode.value) {
@@ -421,29 +450,32 @@ class LinkUpShareManager(val context: Context) {
     fun initiateRemoteUpload(
         senderEmail: String,
         recipientEmail: String,
-        expirationHours: Long = 24L,
-        downloadLimit: Int = 3,
+        expirationHours: Long = RemoteShareEngine.MAX_EXPIRATION_HOURS,
+        downloadLimit: Int = 0,
         passcode: String? = null,
         onSuccess: (RemoteTransferInvitation) -> Unit,
         onError: (String) -> Unit
     ) {
+        val cappedHours = expirationHours.coerceIn(1L, RemoteShareEngine.MAX_EXPIRATION_HOURS)
         remoteEngine.createRemoteTransfer(
             senderEmail = senderEmail,
             recipientEmail = recipientEmail,
             items = _selectedFiles.value,
-            expirationHours = expirationHours,
+            expirationHours = cappedHours,
             downloadLimit = downloadLimit,
             passcode = passcode,
             onSuccess = { inv ->
                 onSuccess(inv)
-                navigateTo(ShareScreenDestination.TRANSFER_RESULTS)
             },
             onError = { err ->
                 onError(err)
             }
         )
-        if (remoteEngine.isNetworkAvailable() && _selectedFiles.value.isNotEmpty() && remoteEngine.isUserPremium.value) {
-            navigateTo(ShareScreenDestination.TRANSFER_PROGRESS)
+    }
+
+    fun refreshRemoteSessions() {
+        managerScope.launch(Dispatchers.IO) {
+            remoteEngine.refreshActiveSessionsFromServer()
         }
     }
 

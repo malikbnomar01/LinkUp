@@ -160,6 +160,7 @@ class MainActivity : FragmentActivity() {
     private val pendingOpenBlockNoteId = mutableStateOf<Long?>(null)
     private val pendingCreateNewBlockNote = mutableStateOf(false)
     private val openSubscriptionCounter = mutableStateOf(0)
+    private val openRemoteShareCounter = mutableStateOf(0)
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -208,6 +209,7 @@ class MainActivity : FragmentActivity() {
                         pendingCreateNewBlockNote = pendingCreateNewBlockNote.value,
                         onConsumeCreateNewBlockNote = { pendingCreateNewBlockNote.value = false },
                         openSubscriptionCounter = openSubscriptionCounter.value,
+                        openRemoteShareCounter = openRemoteShareCounter.value,
                         onEnterVideoPipMode = { enterVideoPipMode() }
                     )
                 }
@@ -267,6 +269,21 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleWidgetLaunchIntent(launchIntent: Intent?) {
+        val remoteShareUri = launchIntent?.data
+        if (launchIntent?.action == Intent.ACTION_VIEW &&
+            remoteShareUri != null &&
+            remoteShareUri.scheme.equals("linkup", ignoreCase = true) &&
+            remoteShareUri.host.equals("remote-share", ignoreCase = true)
+        ) {
+            val token = remoteShareUri.getQueryParameter("token").orEmpty().trim()
+            if (Regex("^[A-Za-z0-9_-]{32,128}$").matches(token)) {
+                com.example.share.engine.RemoteShareDeepLinkBridge.postLink(remoteShareUri.toString())
+                openRemoteShareCounter.value++
+            }
+            launchIntent.data = null
+            launchIntent.action = null
+            return
+        }
         if (launchIntent?.getBooleanExtra(com.example.widget.LinkUpHomeWidgetUpdater.EXTRA_OPEN_HOME_SCREEN, false) == true ||
             launchIntent?.action == com.example.widget.LinkUpHomeWidgetUpdater.ACTION_OPEN_HOME_FROM_WIDGET
         ) {
@@ -427,6 +444,7 @@ fun MainAppContent(
     pendingCreateNewBlockNote: Boolean = false,
     onConsumeCreateNewBlockNote: () -> Unit = {},
     openSubscriptionCounter: Int = 0,
+    openRemoteShareCounter: Int = 0,
     onEnterVideoPipMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -781,6 +799,23 @@ fun MainAppContent(
         }
     }
 
+    var handledOpenRemoteShareCounter by remember { mutableStateOf(0) }
+    LaunchedEffect(openRemoteShareCounter, authState) {
+        if (authState.canAccessApp && openRemoteShareCounter > handledOpenRemoteShareCounter) {
+            handledOpenRemoteShareCounter = openRemoteShareCounter
+            viewModel.closeProfile()
+            viewModel.closeNotificationCenter()
+            viewModel.closeSearch()
+            viewModel.closePremium()
+            viewModel.closeVaultDialog()
+            viewModel.closeStorageAnalyzer()
+            sheetFileItem = null
+            standaloneVideoPlayerLaunched = false
+            activeGalleryInitialPath = null
+            viewModel.openSecondaryRoute("remote_sharing", replaceRoot = true)
+        }
+    }
+
     LaunchedEffect(incomingImageCounter, pendingIncomingImageUri, authState) {
         if (authState.canAccessApp &&
             incomingImageCounter > handledIncomingImageCounter &&
@@ -923,7 +958,7 @@ fun MainAppContent(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
     ) {
         viewModel.refreshPermissionStatus()
-        viewModel.videoController.refreshLibrary(showLoading = true)
+        viewModel.videoController.refreshLibrary(showLoading = true, force = true)
     }
 
     val musicPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -950,9 +985,7 @@ fun MainAppContent(
                 }
             }
             "video_player", "quick_videos", "videos" -> {
-                viewModel.videoController.refreshLibrary(
-                    showLoading = viewModel.videoController.libraryState.value.allVideos.isEmpty()
-                )
+                viewModel.videoController.refreshOnOpenOrResume()
                 if (!com.example.util.StoragePermissionHelper.hasVideoMediaPermission(context) &&
                     !hasAutoPromptedVideoPermission
                 ) {
@@ -1221,7 +1254,11 @@ fun MainAppContent(
                     viewModel.authManager.ensureValidSession()
                 }
                 viewModel.refreshStorage()
+                viewModel.refreshPermissionStatus()
                 viewModel.musicController.refreshAudioConnectionStatus()
+                if (activeToolId == "video_player" || activeToolId == "quick_videos" || activeToolId == "videos") {
+                    viewModel.videoController.refreshOnOpenOrResume()
+                }
                 com.example.widget.LinkUpWidgetScreenMonitor.ensureMonitoring(context)
                 com.example.widget.TasksWidgetUpdater.refreshAllWidgetsAsync(context)
                 com.example.widget.BlockNoteWidgetUpdater.refreshAllWidgetsAsync(context)

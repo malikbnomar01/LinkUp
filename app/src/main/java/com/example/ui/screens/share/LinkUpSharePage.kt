@@ -66,12 +66,20 @@ fun LinkUpSharePage(
     val currentScreen by shareManager.currentScreen.collectAsState()
     val pendingConflict by shareManager.pendingFileConflict.collectAsState()
 
+    val pendingDeepLink by com.example.share.engine.RemoteShareDeepLinkBridge.pendingLink.collectAsState()
+
     LaunchedEffect(stagedRequestKey, initialMode, startInRemoteConfig) {
         if (initialStagedFiles.isNotEmpty()) {
             shareManager.stageInitialShare(initialStagedFiles, initialMode)
-        } else if (startInRemoteConfig) {
+        } else if (startInRemoteConfig && pendingDeepLink == null) {
             shareManager.startRemoteShareFlow()
             shareManager.navigateTo(ShareScreenDestination.REMOTE_SHARE_CONFIG)
+        }
+    }
+
+    LaunchedEffect(pendingDeepLink) {
+        if (!pendingDeepLink.isNullOrBlank()) {
+            shareManager.startRemoteReceiveFlow()
         }
     }
 
@@ -100,7 +108,8 @@ fun LinkUpSharePage(
         ShareScreenDestination.TRANSFER_PROGRESS -> "Transferring"
         ShareScreenDestination.TRANSFER_RESULTS -> "Results"
         ShareScreenDestination.TRANSFER_HISTORY -> "History"
-        ShareScreenDestination.REMOTE_SHARE_CONFIG -> "Remote Link"
+        ShareScreenDestination.REMOTE_SHARE_CONFIG -> "Remote Share"
+        ShareScreenDestination.REMOTE_SHARE_RECEIVE -> "Receive Remote"
         ShareScreenDestination.SHARE_SETTINGS -> "Settings"
     }
 
@@ -112,7 +121,8 @@ fun LinkUpSharePage(
         ShareScreenDestination.TRANSFER_PROGRESS -> "Transfer in progress"
         ShareScreenDestination.TRANSFER_RESULTS -> "Transfer summary"
         ShareScreenDestination.TRANSFER_HISTORY -> "Recent activity"
-        ShareScreenDestination.REMOTE_SHARE_CONFIG -> "Set link options"
+        ShareScreenDestination.REMOTE_SHARE_CONFIG -> "Send files over the internet (max 8h)"
+        ShareScreenDestination.REMOTE_SHARE_RECEIVE -> "Paste link, review & download"
         ShareScreenDestination.SHARE_SETTINGS -> "Preferences"
     }
 
@@ -225,6 +235,14 @@ fun LinkUpSharePage(
                 ShareScreenDestination.REMOTE_SHARE_CONFIG -> {
                     RemoteShareConfigScreen(
                         shareManager = shareManager,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                ShareScreenDestination.REMOTE_SHARE_RECEIVE -> {
+                    RemoteShareReceiveScreen(
+                        shareManager = shareManager,
+                        onFilesChanged = onFilesChanged,
+                        onOpenFolder = onOpenFolder,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

@@ -136,9 +136,10 @@ private val videoThumbSemaphoreBalanced = Semaphore(3)
 private val videoThumbSemaphoreHigh = Semaphore(4)
 
 private suspend fun loadVideoThumbnailBitmap(context: Context, video: VideoItem): Bitmap? {
-    VideoThumbnailCache.configureForDevice(context)
+    val appContext = context.applicationContext ?: context
+    VideoThumbnailCache.configureForDevice(appContext)
     VideoThumbnailCache.get(video.normalizedPath)?.let { return it }
-    val perfProfile = DevicePerformanceManager.getProfile(context)
+    val perfProfile = DevicePerformanceManager.getProfile(appContext)
     val thumbDim = perfProfile.videoThumbMaxDimPx.coerceIn(192, 480)
     val decodeSemaphore = when {
         perfProfile.videoThumbConcurrency <= 2 -> videoThumbSemaphoreLow
@@ -152,15 +153,17 @@ private suspend fun loadVideoThumbnailBitmap(context: Context, video: VideoItem)
             VideoThumbnailCache.get(video.normalizedPath)?.let { return@withPermit it }
             var bmp: Bitmap? = null
             try {
-                val contentUri = video.contentUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                val contentUri = video.contentUriString?.takeIf { it.isNotBlank() }?.let {
+                    runCatching { Uri.parse(it) }.getOrNull()
+                }
                 if (contentUri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     bmp = runCatching {
-                        context.contentResolver.loadThumbnail(contentUri, Size(thumbDim, thumbDim), null)
+                        appContext.contentResolver.loadThumbnail(contentUri, Size(thumbDim, thumbDim), null)
                     }.getOrNull()
                 }
                 if (bmp == null) {
-                    val file = File(video.path)
-                    if (file.exists() && file.isFile && file.canRead()) {
+                    val file = video.path.takeIf { it.isNotBlank() && !it.startsWith("content://") }?.let { File(it) }
+                    if (file != null && file.exists() && file.isFile && file.canRead() && file.length() > 0L) {
                         val retriever = MediaMetadataRetriever()
                         bmp = try {
                             retriever.setDataSource(file.absolutePath)
@@ -175,6 +178,8 @@ private suspend fun loadVideoThumbnailBitmap(context: Context, video: VideoItem)
                                 retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                                     ?: retriever.frameAtTime
                             }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
                         } catch (_: Throwable) {
                             null
                         } finally {
@@ -183,7 +188,7 @@ private suspend fun loadVideoThumbnailBitmap(context: Context, video: VideoItem)
                     } else if (contentUri != null) {
                         val retriever = MediaMetadataRetriever()
                         bmp = try {
-                            retriever.setDataSource(context, contentUri)
+                            retriever.setDataSource(appContext, contentUri)
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                                 retriever.getScaledFrameAtTime(
                                     1_000_000L,
@@ -195,6 +200,8 @@ private suspend fun loadVideoThumbnailBitmap(context: Context, video: VideoItem)
                                 retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                                     ?: retriever.frameAtTime
                             }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
                         } catch (_: Throwable) {
                             null
                         } finally {
@@ -202,6 +209,8 @@ private suspend fun loadVideoThumbnailBitmap(context: Context, video: VideoItem)
                         }
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 if (t is OutOfMemoryError) {
                     VideoThumbnailCache.evictAll()

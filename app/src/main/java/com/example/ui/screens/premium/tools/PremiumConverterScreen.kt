@@ -1,5 +1,12 @@
 package com.example.ui.screens.premium.tools
 
+import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,42 +19,48 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,754 +68,393 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
+import coil.compose.AsyncImage
+import com.example.data.local.FileManagerRepository
+import com.example.data.local.LinkupStorageManager
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
 import com.example.data.model.StorageDevice
 import com.example.data.processing.ToolResult
 import com.example.share.util.ShareSoundManager
-import com.example.ui.components.ToolOutputBanner
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.theme.DarkElectricBlue
-import com.example.ui.theme.DarkPrimaryBackground
+import com.example.ui.theme.GoldenDivider
+import com.example.ui.theme.GoldenOnPrimary
+import com.example.ui.theme.GoldenPrimary
 import com.example.ui.theme.LightPrimaryBlue
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalIsGoldenTheme
 import com.example.util.ShareActionResult
 import com.example.util.ShareHelper
 import kotlinx.coroutines.launch
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
-data class ConversionRecord(
-    val id: String,
-    val sourceName: String,
-    val targetName: String,
-    val sourceFormat: String,
+private enum class ConverterFilter(val label: String) {
+    ALL("All"),
+    VIDEOS("Videos"),
+    IMAGES("Images"),
+    AUDIO("Audio"),
+    DOCUMENTS("Documents")
+}
+
+private data class ConvertedOutput(
+    val file: File,
+    val sourceFile: FileItem,
     val targetFormat: String,
-    val timestamp: String,
-    val outputSize: String,
-    val destinationFolder: String,
-    val outputFile: File
+    val locationLabel: String
 )
 
 @Composable
 fun PremiumConverterScreen(
     allFiles: List<FileItem>,
+    isLoading: Boolean = false,
+    onEnsureFilesLoaded: () -> Unit = {},
     onConvertFile: suspend (FileItem, String, String) -> ToolResult<File> = { _, _, _ ->
         ToolResult.Error("Converter service unavailable")
     },
+    onOpenFile: ((File) -> Unit)? = null,
+    onLocateFile: (File) -> Unit = {},
+    onFilesChanged: () -> Unit = {},
     onBack: () -> Unit,
     onShowMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
-    val unifiedShareHandler = com.example.ui.components.LocalUnifiedShareHandler.current
     val scope = rememberCoroutineScope()
-    val isDark = com.example.ui.theme.LocalIsDarkTheme.current
-    val brandBlue = if (isDark) DarkElectricBlue else LightPrimaryBlue
-    val cardBorder = if (com.example.ui.theme.LocalIsGoldenTheme.current) com.example.ui.theme.GoldenDivider else if (isDark) Color(0xFF1E3A8A) else Color(0xFFE2E8F0)
-    val cardBg = if (isDark) Color(0xFF071426).copy(alpha = 0.92f) else Color.White
+    val isDark = LocalIsDarkTheme.current
+    val isGolden = LocalIsGoldenTheme.current
 
-    val regularFiles = remember(allFiles) { allFiles.filter { !it.isDirectory } }
-    var selectedFile by remember { mutableStateOf(regularFiles.firstOrNull()) }
-    var selectedTargetFormat by remember { mutableStateOf("pdf") }
-    var destinationFolder by remember { mutableStateOf("Linkup/Converted") }
+    val accent = when {
+        isGolden -> GoldenPrimary
+        isDark -> DarkElectricBlue
+        else -> LightPrimaryBlue
+    }
+    val onAccent = if (isGolden) GoldenOnPrimary else Color.White
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val cardBorder = when {
+        isGolden -> GoldenDivider
+        isDark -> Color(0xFF1E3A8A).copy(alpha = 0.7f)
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
 
-    var showFolderBrowserDialog by remember { mutableStateOf(false) }
-    var showDestinationChooserDialog by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf(ConverterFilter.ALL) }
+    var selectedFile by remember { mutableStateOf<FileItem?>(null) }
+    var selectedTargetFormat by remember { mutableStateOf<String?>(null) }
+    var isConverting by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var conversionResult by remember { mutableStateOf<ConvertedOutput?>(null) }
 
-    var isRunning by remember { mutableStateOf(false) }
-    var lastSuccessMsg by remember { mutableStateOf<String?>(null) }
-    var lastErrorMsg by remember { mutableStateOf<String?>(null) }
-    var lastOutputFile by remember { mutableStateOf<File?>(null) }
+    LaunchedEffect(Unit) {
+        onEnsureFilesLoaded()
+    }
 
-    val history = remember { mutableStateListOf<ConversionRecord>() }
+    val supportedFiles = remember(allFiles) {
+        allFiles
+            .filter { !it.isDirectory && isSupportedConverterFile(it) }
+            .distinctBy { it.path }
+            .sortedByDescending { it.modifiedTime }
+    }
 
-    // Formats strictly supported by FileManagerRepository.convertFileDetailed
-    val supportedTargets = remember(selectedFile) {
-        val ext = selectedFile?.extension?.lowercase() ?: ""
-        when (ext) {
-            "jpg", "jpeg", "png", "webp", "bmp" -> listOf("png", "jpg", "webp", "pdf", "zip")
-            "mp4", "mkv", "mov", "3gp", "webm" -> listOf("m4a", "zip")
-            "pdf" -> listOf("txt", "zip")
-            "txt", "md", "json", "csv", "log", "xml", "html", "htm" -> listOf("pdf", "html", "md", "txt", "zip")
-            else -> listOf("zip")
+    val filteredFiles = remember(supportedFiles, searchQuery, activeFilter) {
+        val query = searchQuery.trim().lowercase(Locale.ROOT)
+        supportedFiles.filter { file ->
+            val matchesFilter = matchesConverterFilter(file, activeFilter)
+            val matchesQuery = query.isEmpty() ||
+                file.name.lowercase(Locale.ROOT).contains(query) ||
+                resolvedExtension(file).contains(query)
+            matchesFilter && matchesQuery
         }
     }
 
-    if (selectedTargetFormat !in supportedTargets && supportedTargets.isNotEmpty()) {
-        selectedTargetFormat = supportedTargets.first()
+    val compatibleFormats = remember(selectedFile) {
+        selectedFile?.let { FileManagerRepository.getCompatibleTargetFormats(it) }.orEmpty()
+    }
+
+    LaunchedEffect(selectedFile, compatibleFormats) {
+        selectedTargetFormat = when {
+            compatibleFormats.isEmpty() -> null
+            selectedTargetFormat in compatibleFormats -> selectedTargetFormat
+            else -> compatibleFormats.first()
+        }
     }
 
     ToolPageLayout(
-        title = "Advanced File Converter",
-        icon = Icons.Default.Sync,
-        iconBg = Color(0xFF2563EB),
-        subtitle = "On-device format conversion for images, PDFs, text documents, video audio & ZIP",
+        title = "Convert",
+        icon = Icons.Default.SwapHoriz,
+        iconBg = accent,
         onBack = onBack
     ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("simplified_converter_screen"),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(bottom = 32.dp)
-        ) {
-            // 1. Source File
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = CardDefaults.outlinedCardBorder().copy(
-                        brush = Brush.linearGradient(listOf(cardBorder, cardBorder.copy(alpha = 0.5f)))
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Search + category filter
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("converter_search_input"),
+                    placeholder = { Text("Search files or extensions", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search files",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.testTag("converter_search_clear")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Clear search"
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accent,
+                        unfocusedBorderColor = cardBorder,
+                        focusedContainerColor = surfaceColor.copy(alpha = if (isDark) 0.85f else 0.96f),
+                        unfocusedContainerColor = surfaceColor.copy(alpha = if (isDark) 0.65f else 0.92f)
+                    )
+                )
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(end = 4.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    items(ConverterFilter.entries) { filter ->
+                        val selected = activeFilter == filter
+                        FilterChip(
+                            selected = selected,
+                            onClick = { activeFilter = filter },
+                            label = {
+                                Text(
+                                    text = filter.label,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("converter_filter_${filter.name.lowercase(Locale.ROOT)}"),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accent.copy(alpha = 0.18f),
+                                selectedLabelColor = accent
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = cardBorder,
+                                selectedBorderColor = accent
+                            )
+                        )
+                    }
+                }
+            }
+
+            // Available files list
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when {
+                    isLoading && filteredFiles.isEmpty() -> {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            CircularProgressIndicator(color = accent, strokeWidth = 2.5.dp)
                             Text(
-                                text = "1. Source File",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = brandBlue
+                                text = "Loading files...",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 14.sp
                             )
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(brandBlue.copy(alpha = 0.12f))
-                                    .clickable {
-                                        ShareSoundManager.playClick()
-                                        showFolderBrowserDialog = true
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Icon(Icons.Default.FolderOpen, contentDescription = null, tint = brandBlue, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Browse Files", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = brandBlue)
-                            }
                         }
+                    }
 
-                        if (selectedFile != null) {
-                            val file = selectedFile!!
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isDark) Color(0xFF0F2038) else Color(0xFFF1F5F9))
-                                    .border(1.dp, brandBlue.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(brandBlue),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(getCategoryIcon(file.category), contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-                                }
-
-                                Spacer(modifier = Modifier.width(12.dp))
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = file.name,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isDark) Color.White else Color(0xFF0F172A),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = "${file.extension.uppercase().ifBlank { "FILE" }} • ${file.formattedSize}",
-                                        fontSize = 11.sp,
-                                        color = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
-                                    )
-                                }
-
-                                IconButton(
-                                    onClick = { showFolderBrowserDialog = true },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(Icons.Default.Sync, contentDescription = "Change File", tint = brandBlue, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isDark) Color(0xFF0F2038) else Color(0xFFF8FAFC))
-                                    .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
-                                    .clickable { showFolderBrowserDialog = true }
-                                    .padding(20.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Default.FolderOpen, contentDescription = null, tint = brandBlue, modifier = Modifier.size(32.dp))
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text("Select a file to convert", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = brandBlue)
-                                    Text("Tap to browse indexed device storage", fontSize = 11.sp, color = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B))
-                                }
-                            }
-                        }
-
-                        if (regularFiles.isNotEmpty()) {
+                    filteredFiles.isEmpty() -> {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FolderOpen,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.size(40.dp)
+                            )
                             Text(
-                                text = "Quick-select file:",
-                                fontSize = 11.sp,
-                                color = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
+                                text = if (searchQuery.isNotBlank()) "No matching files" else "No files found",
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
+                        }
+                    }
 
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(regularFiles.take(10)) { f ->
-                                    val isChosen = selectedFile?.path == f.path
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isChosen) brandBlue else cardBorder.copy(alpha = 0.4f))
-                                            .clickable {
-                                                ShareSoundManager.playClick()
-                                                selectedFile = f
-                                                lastSuccessMsg = null
-                                                lastErrorMsg = null
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = f.name,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isChosen) Color.White else MaterialTheme.colorScheme.onSurface
-                                        )
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(filteredFiles, key = { it.path }) { file ->
+                                val isSelected = selectedFile?.path == file.path
+                                ConverterFileRow(
+                                    file = file,
+                                    isSelected = isSelected,
+                                    accent = accent,
+                                    borderColor = cardBorder,
+                                    onClick = {
+                                        if (!isConverting) {
+                                            selectedFile = file
+                                            errorMessage = null
+                                            conversionResult = null
+                                        }
                                     }
-                                }
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // 2. Output Type & Destination
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = CardDefaults.outlinedCardBorder().copy(
-                        brush = Brush.linearGradient(listOf(cardBorder, cardBorder.copy(alpha = 0.5f)))
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Text(
-                            text = "2. Choose Supported Output Format",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = brandBlue
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            supportedTargets.forEach { fmt ->
-                                val selected = selectedTargetFormat == fmt
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (selected) brandBlue else brandBlue.copy(alpha = 0.1f))
-                                        .border(1.dp, if (selected) brandBlue else Color.Transparent, RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            ShareSoundManager.playClick()
-                                            selectedTargetFormat = fmt
-                                        }
-                                        .padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = fmt.uppercase(),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (selected) Color.White else brandBlue
-                                    )
-                                }
-                            }
+            // Bottom conversion / result sheet
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(),
+                color = surfaceColor,
+                tonalElevation = 4.dp,
+                shadowElevation = 8.dp,
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                border = BorderStroke(1.dp, cardBorder)
+            ) {
+                AnimatedContent(
+                    targetState = Triple(conversionResult, selectedFile, isConverting),
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    contentKey = { (res, sel, _) ->
+                        when {
+                            res != null -> "result:${res.file.absolutePath}"
+                            sel != null -> "selected:${sel.path}"
+                            else -> "empty"
                         }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(cardBorder.copy(alpha = 0.5f))
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("3. Output Folder", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = brandBlue)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Folder, contentDescription = null, tint = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B), modifier = Modifier.size(13.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = destinationFolder,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (isDark) Color.White else Color(0xFF0F172A)
-                                    )
-                                }
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(cardBorder.copy(alpha = 0.4f))
-                                    .clickable {
-                                        ShareSoundManager.playClick()
-                                        showDestinationChooserDialog = true
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text("Change", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = brandBlue)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, contentDescription = null, tint = brandBlue, modifier = Modifier.size(9.dp))
-                            }
-                        }
-
-                        if (isRunning) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = brandBlue, strokeWidth = 2.dp)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text("Converting to ${selectedTargetFormat.uppercase()}...", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            }
-                        } else {
-                            Button(
-                                onClick = {
-                                    val src = selectedFile
-                                    if (src == null) {
-                                        lastErrorMsg = "Please select a source file first."
-                                        onShowMessage("Please select a file to convert")
-                                        return@Button
-                                    }
-                                    isRunning = true
-                                    lastSuccessMsg = null
-                                    lastErrorMsg = null
-                                    scope.launch {
-                                        val res = onConvertFile(src, selectedTargetFormat, destinationFolder)
-                                        isRunning = false
-                                        when (res) {
-                                            is ToolResult.Success -> {
-                                                val outFile = res.data
-                                                lastOutputFile = outFile
-                                                lastSuccessMsg = res.message
-                                                val timeLabel = SimpleDateFormat("hh:mm a", Locale.US).format(Date())
-                                                history.add(
-                                                    0,
-                                                    ConversionRecord(
-                                                        id = System.currentTimeMillis().toString(),
-                                                        sourceName = src.name,
-                                                        targetName = outFile.name,
-                                                        sourceFormat = src.extension.uppercase().ifBlank { "FILE" },
-                                                        targetFormat = selectedTargetFormat.uppercase(),
-                                                        timestamp = timeLabel,
-                                                        outputSize = StorageDevice.formatBytes(outFile.length()),
-                                                        destinationFolder = outFile.parentFile?.name ?: destinationFolder,
-                                                        outputFile = outFile
-                                                    )
-                                                )
-                                                ShareSoundManager.playTransferSuccess()
-                                                onShowMessage(res.message)
-                                            }
-                                            is ToolResult.Error -> {
-                                                lastOutputFile = null
-                                                lastErrorMsg = res.message
-                                                onShowMessage(res.message)
-                                            }
+                    },
+                    label = "converter_bottom_panel"
+                ) { (result, file, converting) ->
+                    when {
+                        result != null -> {
+                            ConversionResultCard(
+                                result = result,
+                                accent = accent,
+                                onAccent = onAccent,
+                                borderColor = cardBorder,
+                                onOpen = {
+                                    if (onOpenFile != null) {
+                                        onOpenFile(result.file)
+                                    } else {
+                                        when (val openRes = ShareHelper.openFileExternal(context, result.file)) {
+                                            is ShareActionResult.Launched -> Unit
+                                            is ShareActionResult.Failure -> onShowMessage(openRes.error)
                                         }
                                     }
                                 },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("convert_file_button"),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = brandBlue)
-                            ) {
-                                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Convert File Now", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            }
-                        }
-
-                        ToolOutputBanner(
-                            successMessage = lastSuccessMsg,
-                            errorMessage = lastErrorMsg,
-                            outputFile = lastOutputFile,
-                            onShowMessage = onShowMessage
-                        )
-                    }
-                }
-            }
-
-            // 3. Session Converted Files List
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Converted Output Files",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isDark) Color.White else Color(0xFF0F172A)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(brandBlue.copy(alpha = 0.15f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text("${history.size}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = brandBlue)
-                        }
-                    }
-
-                    if (history.isNotEmpty()) {
-                        TextButton(onClick = { history.clear() }) {
-                            Text("Clear List", fontSize = 11.sp, color = Color(0xFFEF4444))
-                        }
-                    }
-                }
-            }
-
-            if (history.isEmpty()) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "No conversions run yet in this session.",
-                            fontSize = 12.sp,
-                            color = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
-                        )
-                    }
-                }
-            } else {
-                items(history, key = { it.id }) { rec ->
-                    Card(
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = cardBg),
-                        border = CardDefaults.outlinedCardBorder().copy(
-                            brush = Brush.linearGradient(listOf(cardBorder, cardBorder.copy(alpha = 0.5f)))
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = rec.targetName,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isDark) Color.White else Color(0xFF0F172A),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "From: ${rec.sourceName} • ${rec.timestamp}",
-                                        fontSize = 11.sp,
-                                        color = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                onLocate = { onLocateFile(result.file) },
+                                onConvertAgain = {
+                                    conversionResult = null
+                                    errorMessage = null
                                 }
+                            )
+                        }
 
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(brandBlue.copy(alpha = 0.15f))
-                                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = "${rec.sourceFormat} → ${rec.targetFormat}",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = brandBlue
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = rec.outputFile.absolutePath,
-                                    fontSize = 10.sp,
-                                    color = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = rec.outputSize,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF10B981)
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TextButton(onClick = {
-                                    when (val r = ShareHelper.openFileExternal(context, rec.outputFile)) {
-                                        is ShareActionResult.Launched -> onShowMessage(r.message)
-                                        is ShareActionResult.Failure -> onShowMessage(r.error)
+                        file != null -> {
+                            ConversionActionPanel(
+                                file = file,
+                                compatibleFormats = compatibleFormats,
+                                selectedFormat = selectedTargetFormat,
+                                isConverting = converting,
+                                errorMessage = errorMessage,
+                                accent = accent,
+                                onAccent = onAccent,
+                                borderColor = cardBorder,
+                                onSelectFormat = {
+                                    selectedTargetFormat = it
+                                    errorMessage = null
+                                },
+                                onClearSelection = {
+                                    if (!converting) {
+                                        selectedFile = null
+                                        errorMessage = null
                                     }
-                                }) {
-                                    Icon(Icons.Default.OpenInNew, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Open", fontSize = 11.sp, color = Color(0xFF10B981), fontWeight = FontWeight.Bold)
-                                }
-                                TextButton(onClick = {
-                                    if (unifiedShareHandler != null) {
-                                        unifiedShareHandler(listOf(com.example.ui.components.toShareFileItem(rec.outputFile)))
-                                    } else {
-                                        when (val r = ShareHelper.shareRawFiles(context, listOf(rec.outputFile))) {
-                                            is ShareActionResult.Launched -> onShowMessage(r.message)
-                                            is ShareActionResult.Failure -> onShowMessage(r.error)
+                                },
+                                onConvert = {
+                                    val target = selectedTargetFormat ?: return@ConversionActionPanel
+                                    if (converting) return@ConversionActionPanel
+                                    isConverting = true
+                                    errorMessage = null
+                                    scope.launch {
+                                        when (val res = onConvertFile(file, target, "Linkup/Converted")) {
+                                            is ToolResult.Success -> {
+                                                ShareSoundManager.playTransferSuccess()
+                                                val outFile = res.data
+                                                conversionResult = ConvertedOutput(
+                                                    file = outFile,
+                                                    sourceFile = file,
+                                                    targetFormat = target.uppercase(Locale.ROOT),
+                                                    locationLabel = LinkupStorageManager.formatReadableLocation(context, outFile)
+                                                )
+                                                onFilesChanged()
+                                                onShowMessage("Saved to Linkup/converted")
+                                            }
+                                            is ToolResult.Error -> {
+                                                ShareSoundManager.playTransferError()
+                                                errorMessage = res.message
+                                            }
                                         }
+                                        isConverting = false
                                     }
-                                }) {
-                                    Icon(Icons.Default.Share, contentDescription = null, tint = brandBlue, modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Share", fontSize = 11.sp, color = brandBlue, fontWeight = FontWeight.Bold)
                                 }
-                                IconButton(
-                                    onClick = { history.remove(rec) },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Remove from list", tint = Color(0xFF64748B), modifier = Modifier.size(16.dp))
-                                }
-                            }
+                            )
                         }
-                    }
-                }
-            }
-        }
-    }
 
-    if (showFolderBrowserDialog) {
-        val folderCategories = listOf(
-            "All Files" to regularFiles,
-            "Documents" to regularFiles.filter { it.category == FileCategory.DOCUMENTS || it.category == FileCategory.PDF },
-            "Images" to regularFiles.filter { it.category == FileCategory.IMAGES },
-            "Videos" to regularFiles.filter { it.category == FileCategory.VIDEOS },
-            "Downloads" to regularFiles.filter { it.path.contains("download", ignoreCase = true) || it.category == FileCategory.DOWNLOADS }
-        )
-        var selectedCategoryTab by remember { mutableStateOf("All Files") }
-        val filtered = folderCategories.firstOrNull { it.first == selectedCategoryTab }?.second.orEmpty()
-
-        Dialog(onDismissRequest = { showFolderBrowserDialog = false }) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = if (isDark) Color(0xFF071426) else Color.White,
-                border = CardDefaults.outlinedCardBorder().copy(
-                    brush = Brush.linearGradient(listOf(cardBorder, brandBlue.copy(alpha = 0.5f)))
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("folder_browser_dialog")
-            ) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = null, tint = brandBlue, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Select Source File", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (isDark) Color.White else Color(0xFF0F172A))
-                        }
-                        IconButton(onClick = { showFolderBrowserDialog = false }) {
-                            Icon(Icons.Default.Close, contentDescription = "Close")
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(folderCategories) { cat ->
-                            val isSel = cat.first == selectedCategoryTab
+                        else -> {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isSel) brandBlue else cardBorder.copy(alpha = 0.3f))
-                                    .clickable { selectedCategoryTab = cat.first }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(cat.first, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    LazyColumn(
-                        modifier = Modifier.height(260.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (filtered.isEmpty()) {
-                            item {
-                                Text("No files found in this category.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp))
-                            }
-                        } else {
-                            items(filtered) { file ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (isDark) Color(0xFF0F2038) else Color(0xFFF8FAFC))
-                                        .border(1.dp, cardBorder, RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            ShareSoundManager.playClick()
-                                            selectedFile = file
-                                            showFolderBrowserDialog = false
-                                        }
-                                        .padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(getCategoryIcon(file.category), contentDescription = null, tint = brandBlue, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(file.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${file.extension.uppercase()} • ${file.formattedSize}", fontSize = 10.sp, color = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showDestinationChooserDialog) {
-        val standardFolders = listOf(
-            "Linkup/Converted",
-            "Linkup/Created",
-            "Linkup/Edited",
-            "Linkup/Compressed",
-            "Linkup/Downloaded",
-            "Linkup/Other"
-        )
-
-        Dialog(onDismissRequest = { showDestinationChooserDialog = false }) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = if (isDark) Color(0xFF071426) else Color.White,
-                border = CardDefaults.outlinedCardBorder().copy(
-                    brush = Brush.linearGradient(listOf(cardBorder, brandBlue.copy(alpha = 0.5f)))
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("destination_chooser_dialog")
-            ) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Choose Output Folder", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (isDark) Color.White else Color(0xFF0F172A))
-                        IconButton(onClick = { showDestinationChooserDialog = false }) {
-                            Icon(Icons.Default.Close, contentDescription = "Close")
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    LazyColumn(
-                        modifier = Modifier.height(210.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(standardFolders) { folder ->
-                            val isSel = destinationFolder == folder
-                            Row(
-                                modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isSel) brandBlue.copy(alpha = 0.15f) else if (isDark) Color(0xFF0F2038) else Color(0xFFF8FAFC))
-                                    .border(1.dp, if (isSel) brandBlue else cardBorder, RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        ShareSoundManager.playClick()
-                                        destinationFolder = folder
-                                        showDestinationChooserDialog = false
-                                    }
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.Folder, contentDescription = null, tint = if (isSel) brandBlue else Color(0xFF64748B), modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = folder,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSel) brandBlue else if (isDark) Color.White else Color(0xFF0F172A),
-                                    modifier = Modifier.weight(1f)
+                                    text = "Select a file to convert",
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                if (isSel) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = brandBlue, modifier = Modifier.size(16.dp))
-                                }
                             }
                         }
                     }
@@ -812,12 +464,528 @@ fun PremiumConverterScreen(
     }
 }
 
-private fun getCategoryIcon(category: FileCategory): androidx.compose.ui.graphics.vector.ImageVector {
-    return when (category) {
-        FileCategory.IMAGES -> Icons.Default.Image
-        FileCategory.VIDEOS -> Icons.Default.Movie
-        FileCategory.AUDIO -> Icons.Default.MusicNote
-        FileCategory.DOCUMENTS, FileCategory.PDF -> Icons.Default.PictureAsPdf
-        else -> Icons.Default.Description
+@Composable
+private fun ConverterFileRow(
+    file: FileItem,
+    isSelected: Boolean,
+    accent: Color,
+    borderColor: Color,
+    onClick: () -> Unit
+) {
+    val ext = resolvedExtension(file).uppercase(Locale.ROOT).ifBlank { "FILE" }
+    val bgColor = if (isSelected) accent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface
+    val strokeColor = if (isSelected) accent else borderColor
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag("converter_file_row_${ext.lowercase(Locale.ROOT)}"),
+        color = bgColor,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, strokeColor)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FileThumbnailBox(
+                filePath = file.path,
+                contentUriString = file.contentUriString,
+                extension = ext,
+                category = file.category,
+                sizeDp = 44
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = file.name,
+                    fontSize = 14.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FormatPill(label = ext, accent = accent)
+                    Text(
+                        text = file.formattedSize,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = "Selected",
+                    tint = accent,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversionActionPanel(
+    file: FileItem,
+    compatibleFormats: List<String>,
+    selectedFormat: String?,
+    isConverting: Boolean,
+    errorMessage: String?,
+    accent: Color,
+    onAccent: Color,
+    borderColor: Color,
+    onSelectFormat: (String) -> Unit,
+    onClearSelection: () -> Unit,
+    onConvert: () -> Unit
+) {
+    val sourceExt = resolvedExtension(file).uppercase(Locale.ROOT).ifBlank { "FILE" }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Selected file header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FileThumbnailBox(
+                filePath = file.path,
+                contentUriString = file.contentUriString,
+                extension = sourceExt,
+                category = file.category,
+                sizeDp = 42
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = file.name,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FormatPill(label = sourceExt, accent = accent)
+                    if (selectedFormat != null) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        FormatPill(
+                            label = selectedFormat.uppercase(Locale.ROOT),
+                            accent = accent,
+                            onAccent = onAccent,
+                            filled = true
+                        )
+                    }
+                }
+            }
+            IconButton(
+                onClick = onClearSelection,
+                enabled = !isConverting,
+                modifier = Modifier.testTag("converter_clear_selection")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Clear selected file"
+                )
+            }
+        }
+
+        // Compatible output formats
+        if (compatibleFormats.isEmpty()) {
+            Text(
+                text = "No compatible output formats available for .$sourceExt",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.error
+            )
+        } else {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(end = 4.dp)
+            ) {
+                items(compatibleFormats, key = { it }) { fmt ->
+                    val isSelected = fmt == selectedFormat
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = !isConverting) { onSelectFormat(fmt) }
+                            .testTag("converter_format_${fmt.lowercase(Locale.ROOT)}"),
+                        color = if (isSelected) accent else accent.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, if (isSelected) accent else borderColor)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = onAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Text(
+                                text = fmt.uppercase(Locale.ROOT),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSelected) onAccent else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!errorMessage.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ErrorOutline,
+                    contentDescription = "Conversion error",
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = errorMessage,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+        }
+
+        Button(
+            onClick = onConvert,
+            enabled = !isConverting && selectedFormat != null && compatibleFormats.isNotEmpty(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 50.dp)
+                .testTag("convert_file_button"),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = accent,
+                contentColor = onAccent
+            )
+        ) {
+            if (isConverting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    color = onAccent,
+                    strokeWidth = 2.dp
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Converting...",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.SwapHoriz,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (selectedFormat != null) {
+                        "Convert to ${selectedFormat.uppercase(Locale.ROOT)}"
+                    } else {
+                        "Convert"
+                    },
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversionResultCard(
+    result: ConvertedOutput,
+    accent: Color,
+    onAccent: Color,
+    borderColor: Color,
+    onOpen: () -> Unit,
+    onLocate: () -> Unit,
+    onConvertAgain: () -> Unit
+) {
+    val ext = result.file.extension.uppercase(Locale.ROOT).ifBlank { result.targetFormat }
+    val sizeText = StorageDevice.formatBytes(result.file.length())
+    val successColor = Color(0xFF16A34A)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(successColor.copy(alpha = 0.08f))
+                .border(1.dp, successColor.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FileThumbnailBox(
+                filePath = result.file.absolutePath,
+                contentUriString = null,
+                extension = ext,
+                category = inferCategoryFromExt(ext),
+                sizeDp = 46
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = result.file.name,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "${result.locationLabel} • $sizeText",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.CheckCircle,
+                contentDescription = "Converted",
+                tint = successColor,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = onOpen,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("converter_result_open"),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Open", maxLines = 1, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            OutlinedButton(
+                onClick = onLocate,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("converter_result_locate"),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                border = BorderStroke(1.dp, borderColor)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.FolderOpen,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Locate", maxLines = 1, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            OutlinedButton(
+                onClick = onConvertAgain,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("converter_result_again"),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                border = BorderStroke(1.dp, borderColor)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Again", maxLines = 1, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileThumbnailBox(
+    filePath: String,
+    contentUriString: String?,
+    extension: String,
+    category: FileCategory,
+    sizeDp: Int
+) {
+    val ext = extension.lowercase(Locale.ROOT)
+    val isVisualMedia = ext in FileManagerRepository.IMAGE_CONVERSION_EXTS ||
+        ext in FileManagerRepository.VIDEO_CONVERSION_EXTS ||
+        category == FileCategory.IMAGES ||
+        category == FileCategory.VIDEOS
+    val (icon, tint) = fileVisualFor(ext, category)
+
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(tint.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = ext.uppercase(Locale.ROOT).ifBlank { "File" },
+            tint = tint,
+            modifier = Modifier.size((sizeDp * 0.52f).dp)
+        )
+        if (isVisualMedia) {
+            val model: Any = if (!contentUriString.isNullOrBlank()) {
+                Uri.parse(contentUriString)
+            } else {
+                File(filePath)
+            }
+            AsyncImage(
+                model = model,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+private fun FormatPill(
+    label: String,
+    accent: Color,
+    onAccent: Color = Color.White,
+    filled: Boolean = false
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (filled) accent else accent.copy(alpha = 0.12f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (filled) onAccent else accent,
+            maxLines = 1
+        )
+    }
+}
+
+private fun resolvedExtension(file: FileItem): String {
+    return file.extension.ifBlank { File(file.path).extension }.trim().lowercase(Locale.ROOT).trimStart('.')
+}
+
+private fun isSupportedConverterFile(file: FileItem): Boolean {
+    val ext = resolvedExtension(file)
+    return ext in FileManagerRepository.IMAGE_CONVERSION_EXTS ||
+        ext in FileManagerRepository.VIDEO_CONVERSION_EXTS ||
+        ext in FileManagerRepository.AUDIO_CONVERSION_EXTS ||
+        ext in FileManagerRepository.TEXT_CONVERSION_EXTS ||
+        ext == "pdf" ||
+        file.category in setOf(
+            FileCategory.IMAGES,
+            FileCategory.VIDEOS,
+            FileCategory.AUDIO,
+            FileCategory.DOCUMENTS,
+            FileCategory.PDF,
+            FileCategory.NOTES
+        )
+}
+
+private fun matchesConverterFilter(file: FileItem, filter: ConverterFilter): Boolean {
+    if (filter == ConverterFilter.ALL) return true
+    val ext = resolvedExtension(file)
+    return when (filter) {
+        ConverterFilter.ALL -> true
+        ConverterFilter.VIDEOS -> file.category == FileCategory.VIDEOS || ext in FileManagerRepository.VIDEO_CONVERSION_EXTS
+        ConverterFilter.IMAGES -> file.category == FileCategory.IMAGES || ext in FileManagerRepository.IMAGE_CONVERSION_EXTS
+        ConverterFilter.AUDIO -> file.category == FileCategory.AUDIO || ext in FileManagerRepository.AUDIO_CONVERSION_EXTS
+        ConverterFilter.DOCUMENTS -> file.category in setOf(
+            FileCategory.DOCUMENTS,
+            FileCategory.PDF,
+            FileCategory.NOTES
+        ) || ext == "pdf" || ext in FileManagerRepository.TEXT_CONVERSION_EXTS
+    }
+}
+
+private fun inferCategoryFromExt(ext: String): FileCategory {
+    return when (ext.lowercase(Locale.ROOT)) {
+        in FileManagerRepository.IMAGE_CONVERSION_EXTS -> FileCategory.IMAGES
+        in FileManagerRepository.VIDEO_CONVERSION_EXTS -> FileCategory.VIDEOS
+        in FileManagerRepository.AUDIO_CONVERSION_EXTS -> FileCategory.AUDIO
+        "pdf" -> FileCategory.PDF
+        in FileManagerRepository.TEXT_CONVERSION_EXTS -> FileCategory.DOCUMENTS
+        "zip" -> FileCategory.ARCHIVES
+        else -> FileCategory.OTHER
+    }
+}
+
+private fun fileVisualFor(ext: String, category: FileCategory): Pair<ImageVector, Color> {
+    return when {
+        ext == "pdf" || category == FileCategory.PDF -> Icons.Default.PictureAsPdf to Color(0xFFDC2626)
+        ext == "zip" || category == FileCategory.ARCHIVES -> Icons.Default.FolderZip to Color(0xFFD97706)
+        category == FileCategory.IMAGES || ext in FileManagerRepository.IMAGE_CONVERSION_EXTS ->
+            Icons.Default.Image to Color(0xFF0284C7)
+        category == FileCategory.VIDEOS || ext in FileManagerRepository.VIDEO_CONVERSION_EXTS ->
+            Icons.Default.Movie to Color(0xFF7C3AED)
+        category == FileCategory.AUDIO || ext in FileManagerRepository.AUDIO_CONVERSION_EXTS ->
+            Icons.Default.AudioFile to Color(0xFF059669)
+        else -> Icons.Default.Description to Color(0xFF2563EB)
     }
 }

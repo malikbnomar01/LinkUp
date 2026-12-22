@@ -345,6 +345,8 @@ private fun CoreAndMediaToolRoute(
                         viewModel.showSnackbar(context.getString(R.string.msg_unable_open_app_settings))
                     }
                 },
+                onRefresh = { viewModel.videoController.onPullToRefresh() },
+                onRetry = { viewModel.videoController.retryLoad() },
                 isVipActive = isPremiumActive,
                 onOpenPremium = { onSetActiveToolId("subscription_page") }
             )
@@ -521,7 +523,29 @@ private fun CoreAndMediaToolRoute(
         "file_converter" -> {
             PremiumConverterScreen(
                 allFiles = allIndexedOrLoadedFiles,
+                isLoading = scanState.isScanning,
+                onEnsureFilesLoaded = {
+                    viewModel.refreshStorage()
+                    viewModel.triggerFullStorageScan(quiet = true)
+                },
                 onConvertFile = { file, fmt, subdir -> viewModel.convertFileOp(file, fmt, subdir) },
+                onOpenFile = { outFile -> openFileItem(viewModel.toFileItem(outFile)) },
+                onLocateFile = { outFile ->
+                    val targetDir = outFile.parentFile?.absolutePath
+                        ?: com.example.data.local.LinkupStorageManager.getSubfolder(
+                            context,
+                            com.example.data.local.LinkupFolderCategory.CONVERTED
+                        ).absolutePath
+                    viewModel.loadDirectory(targetDir)
+                    onSetActiveToolId(null)
+                    viewModel.selectTab(1)
+                },
+                onFilesChanged = {
+                    viewModel.refreshStorage()
+                    viewModel.galleryController.refresh(false)
+                    viewModel.videoController.refreshLibrary(false)
+                    viewModel.musicController.refreshLibrary(false)
+                },
                 onBack = { onSetActiveToolId(null) },
                 onShowMessage = { msg -> viewModel.showSnackbar(msg) }
             )
@@ -837,11 +861,13 @@ private fun PremiumAndStudioToolRoute(
     requestStorageAccess: () -> Unit,
     openFileItem: (FileItem) -> Unit
 ) {
+    val context = LocalContext.current
     val currentPath by viewModel.currentPath.collectAsState()
     val storageDevices by viewModel.storageDevices.collectAsState()
     val externalAccounts by viewModel.externalAccounts.collectAsState()
     val allTasks by viewModel.allTasks.collectAsState()
     val appSettings by viewModel.appSettings.collectAsState()
+    val scanState by viewModel.scanState.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val searchTypeFilter by viewModel.searchTypeFilter.collectAsState()
 
@@ -881,7 +907,29 @@ private fun PremiumAndStudioToolRoute(
         } else {
             PremiumConverterScreen(
                 allFiles = allIndexedOrLoadedFiles,
+                isLoading = scanState.isScanning,
+                onEnsureFilesLoaded = {
+                    viewModel.refreshStorage()
+                    viewModel.triggerFullStorageScan(quiet = true)
+                },
                 onConvertFile = { file, fmt, subdir -> viewModel.convertFileOp(file, fmt, subdir) },
+                onOpenFile = { outFile -> openFileItem(viewModel.toFileItem(outFile)) },
+                onLocateFile = { outFile ->
+                    val targetDir = outFile.parentFile?.absolutePath
+                        ?: com.example.data.local.LinkupStorageManager.getSubfolder(
+                            context,
+                            com.example.data.local.LinkupFolderCategory.CONVERTED
+                        ).absolutePath
+                    viewModel.loadDirectory(targetDir)
+                    onSetActiveToolId(null)
+                    viewModel.selectTab(1)
+                },
+                onFilesChanged = {
+                    viewModel.refreshStorage()
+                    viewModel.galleryController.refresh(false)
+                    viewModel.videoController.refreshLibrary(false)
+                    viewModel.musicController.refreshLibrary(false)
+                },
                 onBack = { onSetActiveToolId(null) },
                 onShowMessage = { msg -> viewModel.showSnackbar(msg) }
             )
@@ -893,32 +941,29 @@ private fun PremiumAndStudioToolRoute(
             onShowMessage = { msg -> viewModel.showSnackbar(msg) }
         )
 
-        "remote_sharing", "secure_sharing" -> if (!isPremiumActive) {
-            LinkUpSubscriptionPage(
-                vaultManager = viewModel.vaultManager,
-                onBack = { onSetActiveToolId(null) },
-                onShowMessage = { msg -> viewModel.showSnackbar(msg) }
-            )
-        } else {
-            LinkUpSharePage(
-                allAvailableFiles = allIndexedOrLoadedFiles,
-                onBackToTools = { onSetActiveToolId(null) },
-                onRequestStoragePermission = requestStorageAccess,
-                onFilesChanged = {
-                    viewModel.refreshStorage()
-                    viewModel.galleryController.refresh(false)
-                    viewModel.videoController.refreshLibrary(false)
-                },
-                externalSearchQuery = searchQuery,
-                externalTypeFilter = searchTypeFilter,
-                onClearExternalSearch = { viewModel.clearSearchQuery() },
-                onDestinationChanged = onSetShareDestination,
-                initialStagedFiles = stagedShareFiles,
-                initialMode = TransferMode.REMOTE_SECURE,
-                stagedRequestKey = stagedShareRequestKey,
-                startInRemoteConfig = stagedShareFiles.isEmpty()
-            )
-        }
+        "remote_sharing", "secure_sharing" -> LinkUpSharePage(
+            allAvailableFiles = allIndexedOrLoadedFiles,
+            onBackToTools = { onSetActiveToolId(null) },
+            onRequestStoragePermission = requestStorageAccess,
+            onFilesChanged = {
+                viewModel.refreshStorage()
+                viewModel.galleryController.refresh(false)
+                viewModel.videoController.refreshLibrary(false)
+            },
+            onOpenFolder = { folderPath ->
+                viewModel.loadDirectory(folderPath)
+                onSetActiveToolId(null)
+                viewModel.selectTab(1)
+            },
+            externalSearchQuery = searchQuery,
+            externalTypeFilter = searchTypeFilter,
+            onClearExternalSearch = { viewModel.clearSearchQuery() },
+            onDestinationChanged = onSetShareDestination,
+            initialStagedFiles = stagedShareFiles,
+            initialMode = TransferMode.REMOTE_SECURE,
+            stagedRequestKey = stagedShareRequestKey,
+            startInRemoteConfig = stagedShareFiles.isEmpty()
+        )
 
         "batch_file_studio" -> BatchFileStudioScreen(
             allFiles = allIndexedOrLoadedFiles,

@@ -41,6 +41,223 @@ class VideoLibraryStore(
         return StoragePermissionHelper.getRequiredVideoPermissions()
     }
 
+    suspend fun scanDeviceVideosFast(indexedOverride: List<FileItem> = emptyList()): VideoScanResult {
+        val permState = checkPermissionState()
+        val canBrowseFs = StoragePermissionHelper.hasFullFilesystemAccess(context)
+        val metadataMap = runCatching {
+            videoMetadataDao.getAllSnapshot().associateBy { it.normalizedPath }
+        }.getOrDefault(emptyMap())
+
+        val combined = LinkedHashMap<String, RawVideoEntry>()
+        var mediaStoreError: String? = null
+
+        // 1. MediaStore real video query across internal & SD card volumes
+        if (permState.hasPermission) {
+            val msResult = queryMediaStoreVideosChecked()
+            mediaStoreError = msResult.errorMessage
+            msResult.entries.forEach { entry ->
+                combined[entry.normalizedPath] = entry
+            }
+        }
+
+        // 2. Direct accessible folders fallback (internal storage, SD card, DCIM/Camera, Movies, Downloads, WhatsApp, Bluetooth)
+        // Skip blocking MediaMetadataRetriever muxed-audio probing during initial load.
+        if (permState.hasPermission || canBrowseFs) {
+            scanAccessibleVideoFolders(includeMuxedAudioProbe = false).forEach { entry ->
+                if (!combined.containsKey(entry.normalizedPath)) {
+                    combined[entry.normalizedPath] = entry
+                }
+            }
+        }
+
+        // 3. Direct video items passed in memory
+        indexedOverride.filter { isVideoFileItem(it) }.forEach { item ->
+            val entry = fromFileItem(item)
+            if (entry != null) {
+                val existing = combined[entry.normalizedPath]
+                if (existing == null) {
+                    combined[entry.normalizedPath] = entry
+                } else if (existing.contentUriString.isNullOrBlank() && !entry.contentUriString.isNullOrBlank()) {
+                    combined[entry.normalizedPath] = existing.copy(contentUriString = entry.contentUriString)
+                }
+            }
+        }
+
+        // 4. Direct video items persisted in Room
+        val dao = indexedFileDao
+        if (dao != null) {
+            runCatching {
+                dao.getByCategory(FileCategory.VIDEOS.name)
+            }.getOrDefault(emptyList()).forEach { entity ->
+                val item = entity.toFileItem()
+                if (isVideoFileItem(item)) {
+                    val entry = fromFileItem(item)
+                    if (entry != null && !combined.containsKey(entry.normalizedPath)) {
+                        combined[entry.normalizedPath] = entry
+                    }
+                }
+            }
+        }
+
+        val result = buildVideoItems(
+            combined = combined,
+            metadataMap = metadataMap,
+            hasVideoPermission = permState.hasPermission,
+            canBrowseFs = canBrowseFs,
+            probeMissingSynchronously = false,
+            scanSidecarSubtitles = false
+        )
+
+        val surfacedError = if (result.isEmpty() && !mediaStoreError.isNullOrBlank()) {
+            mediaStoreError
+        } else {
+            null
+        }
+
+        return VideoScanResult(
+            permissionState = permState,
+            videos = result,
+            errorMessage = surfacedError,
+            hasMediaStoreError = !mediaStoreError.isNullOrBlank()
+        )
+    }
+
+    suspend fun enrichVideoMetadataBatch(
+        videos: List<VideoItem>,
+        maxItems: Int = 25
+    ): List<VideoItem> {
+        if (videos.isEmpty()) return emptyList()
+        val candidates = videos
+            .filter { it.durationMs <= 0L || (it.width == 0 && it.height == 0) || it.sidecarSubtitles.isEmpty() }
+            .take(maxItems)
+        if (candidates.isEmpty()) return emptyList()
+
+        val metadataMap = runCatching {
+            videoMetadataDao.getAllSnapshot().associateBy { it.normalizedPath }
+        }.getOrDefault(emptyMap())
+        val updated = mutableListOf<VideoItem>()
+        val entitiesToPersist = mutableListOf<VideoMetadataEntity>()
+
+        for (video in candidates) {
+            val probed = if (video.durationMs <= 0L || (video.width == 0 && video.height == 0)) {
+                probeVideoDetails(video.path, video.contentUriString)
+            } else {
+                null
+            }
+            val resolvedDuration = if (video.durationMs > 0L) {
+                video.durationMs
+            } else {
+                probed?.durationMs ?: 0L
+            }
+            val resolvedWidth = if (video.width > 0) video.width else probed?.width ?: 0
+            val resolvedHeight = if (video.height > 0) video.height else probed?.height ?: 0
+            val resolvedCategory = if (video.isManualCategoryOverride) {
+                video.category
+            } else {
+                classifyByDuration(resolvedDuration)
+            }
+            val sidecars = if (video.sidecarSubtitles.isEmpty() && !video.path.startsWith("content://")) {
+                findSidecarSubtitles(video.path)
+            } else {
+                video.sidecarSubtitles
+            }
+
+            if (resolvedDuration != video.durationMs ||
+                resolvedWidth != video.width ||
+                resolvedHeight != video.height ||
+                resolvedCategory != video.category ||
+                sidecars != video.sidecarSubtitles
+            ) {
+                val enriched = video.copy(
+                    durationMs = resolvedDuration,
+                    width = resolvedWidth,
+                    height = resolvedHeight,
+                    category = resolvedCategory,
+                    sidecarSubtitles = sidecars
+                )
+                updated.add(enriched)
+
+                val existing = metadataMap[video.normalizedPath]
+                if (existing != null && (existing.durationMs != resolvedDuration || existing.category != resolvedCategory.name)) {
+                    entitiesToPersist.add(
+                        existing.copy(
+                            category = resolvedCategory.name,
+                            durationMs = resolvedDuration,
+                            fileModifiedTime = video.modifiedTime,
+                            fileSizeBytes = video.sizeBytes,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
+        }
+
+        if (entitiesToPersist.isNotEmpty()) {
+            runCatching { videoMetadataDao.upsertAll(entitiesToPersist) }
+        }
+        return updated
+    }
+
+    suspend fun discoverMuxedVideoCandidates(
+        indexedOverride: List<FileItem> = emptyList(),
+        existingNormalizedPaths: Set<String> = emptySet(),
+        maxProbeCount: Int = 40
+    ): List<VideoItem> {
+        val candidates = mutableListOf<FileItem>()
+        indexedOverride.forEach { item ->
+            if (!isVideoFileItem(item) && com.example.data.music.MusicFormatPolicy.isSupportedMusicFileItem(item)) {
+                candidates.add(item)
+            }
+        }
+        val dao = indexedFileDao
+        if (dao != null) {
+            runCatching { dao.getByCategory(FileCategory.AUDIO.name) }
+                .getOrDefault(emptyList())
+                .forEach { entity ->
+                    val item = entity.toFileItem()
+                    if (com.example.data.music.MusicFormatPolicy.isSupportedMusicFileItem(item)) {
+                        candidates.add(item)
+                    }
+                }
+        }
+        if (candidates.isEmpty()) return emptyList()
+
+        val metadataMap = runCatching {
+            videoMetadataDao.getAllSnapshot().associateBy { it.normalizedPath }
+        }.getOrDefault(emptyMap())
+        val permState = checkPermissionState()
+        val canBrowseFs = StoragePermissionHelper.hasFullFilesystemAccess(context)
+        val combined = LinkedHashMap<String, RawVideoEntry>()
+        var probed = 0
+
+        for (item in candidates) {
+            val norm = normalizePath(item.path.ifBlank { item.contentUriString.orEmpty() })
+            if (norm.isBlank() || norm in existingNormalizedPaths || combined.containsKey(norm)) continue
+            if (probed >= maxProbeCount) break
+            probed++
+            if (com.example.data.music.MusicFormatPolicy.containsVideoStream(
+                    context = context,
+                    path = item.path,
+                    contentUriString = item.contentUriString,
+                    modifiedMs = item.modifiedTime,
+                    sizeBytes = item.sizeBytes
+                )
+            ) {
+                fromFileItem(item)?.let { combined[it.normalizedPath] = it }
+            }
+        }
+
+        if (combined.isEmpty()) return emptyList()
+        return buildVideoItems(
+            combined = combined,
+            metadataMap = metadataMap,
+            hasVideoPermission = permState.hasPermission,
+            canBrowseFs = canBrowseFs,
+            probeMissingSynchronously = true,
+            scanSidecarSubtitles = false
+        )
+    }
+
     suspend fun loadAllVideos(indexedOverride: List<FileItem> = emptyList()): Pair<VideoLibraryPermissionState, List<VideoItem>> {
         val permState = checkPermissionState()
         val canBrowseFs = StoragePermissionHelper.hasFullFilesystemAccess(context)
@@ -59,7 +276,7 @@ class VideoLibraryStore(
 
         // 2. Direct accessible folders fallback (internal storage, SD card, DCIM/Camera, Movies, Downloads, WhatsApp, Bluetooth)
         if (permState.hasPermission || canBrowseFs) {
-            scanAccessibleVideoFolders().forEach { entry ->
+            scanAccessibleVideoFolders(includeMuxedAudioProbe = true).forEach { entry ->
                 if (!combined.containsKey(entry.normalizedPath)) {
                     combined[entry.normalizedPath] = entry
                 }
@@ -125,12 +342,32 @@ class VideoLibraryStore(
             }
         }
 
+        val result = buildVideoItems(
+            combined = combined,
+            metadataMap = metadataMap,
+            hasVideoPermission = permState.hasPermission,
+            canBrowseFs = canBrowseFs,
+            probeMissingSynchronously = true,
+            scanSidecarSubtitles = true
+        )
+
+        return permState to result
+    }
+
+    private suspend fun buildVideoItems(
+        combined: Map<String, RawVideoEntry>,
+        metadataMap: Map<String, VideoMetadataEntity>,
+        hasVideoPermission: Boolean,
+        canBrowseFs: Boolean,
+        probeMissingSynchronously: Boolean,
+        scanSidecarSubtitles: Boolean
+    ): List<VideoItem> {
         // Classify strictly by exact duration rules, keeping manual overrides until reset
         val entitiesToPersist = mutableListOf<VideoMetadataEntity>()
         val result = combined.values
             .filter { entry ->
                 !isHiddenOrTrashPath(entry.path) &&
-                    isAccessibleEntry(entry, permState.hasPermission, canBrowseFs)
+                    isAccessibleEntry(entry, hasVideoPermission, canBrowseFs)
             }
             .map { entry ->
                 val meta = metadataMap[entry.normalizedPath]
@@ -138,7 +375,9 @@ class VideoLibraryStore(
                     (meta.fileModifiedTime > 0L && entry.modifiedTime > 0L && entry.modifiedTime != meta.fileModifiedTime) ||
                     (meta.fileSizeBytes > 0L && entry.sizeBytes > 0L && entry.sizeBytes != meta.fileSizeBytes)
                 )
-                val shouldProbe = entry.durationMs <= 0L || metadataChanged || (entry.width == 0 && entry.height == 0)
+                val shouldProbe = probeMissingSynchronously && (
+                    entry.durationMs <= 0L || metadataChanged || (entry.width == 0 && entry.height == 0)
+                )
                 val probed = if (shouldProbe) {
                     probeVideoDetails(entry.path, entry.contentUriString)
                 } else {
@@ -199,7 +438,7 @@ class VideoLibraryStore(
                     isManualCategoryOverride = isManualOverride,
                     lastPositionMs = meta?.lastPositionMs ?: 0L,
                     lastPlayedAt = meta?.lastPlayedAt ?: 0L,
-                    sidecarSubtitles = findSidecarSubtitles(entry.path)
+                    sidecarSubtitles = if (scanSidecarSubtitles) findSidecarSubtitles(entry.path) else emptyList()
                 )
             }
             .sortedByDescending { it.modifiedTime }
@@ -207,8 +446,7 @@ class VideoLibraryStore(
         if (entitiesToPersist.isNotEmpty()) {
             runCatching { videoMetadataDao.upsertAll(entitiesToPersist) }
         }
-
-        return permState to result
+        return result
     }
 
     suspend fun setCategory(video: VideoItem, targetCategory: VideoCategory) {
@@ -323,10 +561,18 @@ class VideoLibraryStore(
         )
     }
 
+    private data class MediaStoreQueryResult(
+        val entries: List<RawVideoEntry>,
+        val errorMessage: String? = null
+    )
+
     private fun queryMediaStoreVideos(): List<RawVideoEntry> {
-        val list = mutableListOf<RawVideoEntry>()
+        return queryMediaStoreVideosChecked().entries
+    }
+
+    private fun queryMediaStoreVideosChecked(): MediaStoreQueryResult {
         val hasRelPath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-        val projection = buildList {
+        val baseProjection = buildList {
             add(MediaStore.Video.Media._ID)
             add(MediaStore.Video.Media.DISPLAY_NAME)
             @Suppress("DEPRECATION")
@@ -342,107 +588,219 @@ class VideoLibraryStore(
             if (hasRelPath) {
                 add(MediaStore.Video.Media.RELATIVE_PATH)
                 add(MediaStore.Video.Media.IS_PENDING)
+                add(MediaStore.Video.Media.VOLUME_NAME)
             }
         }.toTypedArray()
 
-        try {
-            val collectionUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        val fallbackProjection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            @Suppress("DEPRECATION")
+            MediaStore.Video.Media.DATA,
+            MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.DATE_MODIFIED,
+            MediaStore.Video.Media.DATE_ADDED,
+            MediaStore.Video.Media.DURATION,
+            MediaStore.Video.Media.MIME_TYPE,
+            MediaStore.Video.Media.WIDTH,
+            MediaStore.Video.Media.HEIGHT,
+            MediaStore.Video.Media.BUCKET_DISPLAY_NAME
+        )
+
+        val collections = buildList<Pair<Uri, String?>> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) to null)
+            } else {
+                add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI to null)
+            }
+        }.toMutableList()
+
+        val collected = LinkedHashMap<String, RawVideoEntry>()
+        var lastError: String? = null
+        var anyQuerySucceeded = false
+
+        fun executeCollectionQuery(collectionUri: Uri, defaultVolumeName: String?): Boolean {
+            return try {
+                val cursor = try {
+                    context.contentResolver.query(
+                        collectionUri,
+                        baseProjection,
+                        null,
+                        null,
+                        "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
+                    )
+                } catch (_: IllegalArgumentException) {
+                    // Some OEM/legacy providers reject newer columns like VOLUME_NAME or IS_PENDING.
+                    context.contentResolver.query(
+                        collectionUri,
+                        fallbackProjection,
+                        null,
+                        null,
+                        "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
+                    )
+                }
+                if (cursor == null) {
+                    lastError = "Video media provider returned no response."
+                    return false
+                }
+                cursor.use { c ->
+                    readVideosFromCursor(c, collectionUri, defaultVolumeName, hasRelPath).forEach { entry ->
+                        collected.putIfAbsent(entry.normalizedPath, entry)
+                    }
+                }
+                anyQuerySucceeded = true
+                true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (se: SecurityException) {
+                lastError = "Video storage permission is required to read device videos."
+                false
+            } catch (t: Throwable) {
+                lastError = t.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Failed to read device videos from MediaStore."
+                false
+            }
+        }
+
+        val primary = collections.first()
+        val primaryOk = executeCollectionQuery(primary.first, primary.second)
+
+        // On API 29+, if VOLUME_EXTERNAL query fails or throws, retry per external volume (internal + SD card) and EXTERNAL_CONTENT_URI.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !primaryOk) {
+            val volumeNames = runCatching { MediaStore.getExternalVolumeNames(context) }.getOrDefault(emptySet())
+            if (volumeNames.isNotEmpty()) {
+                volumeNames.forEach { volName ->
+                    val volUri = runCatching { MediaStore.Video.Media.getContentUri(volName) }.getOrNull()
+                    if (volUri != null) {
+                        executeCollectionQuery(volUri, volName)
+                    }
+                }
+            }
+            if (!anyQuerySucceeded) {
+                executeCollectionQuery(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, null)
+            }
+        }
+
+        return MediaStoreQueryResult(
+            entries = collected.values.toList(),
+            errorMessage = if (anyQuerySucceeded) null else lastError
+        )
+    }
+
+    private fun readVideosFromCursor(
+        cursor: android.database.Cursor,
+        fallbackCollectionUri: Uri,
+        defaultVolumeName: String?,
+        hasRelPath: Boolean
+    ): List<RawVideoEntry> {
+        val list = mutableListOf<RawVideoEntry>()
+        val idCol = cursor.getColumnIndex(MediaStore.Video.Media._ID)
+        val nameCol = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
+        @Suppress("DEPRECATION")
+        val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
+        val sizeCol = cursor.getColumnIndex(MediaStore.Video.Media.SIZE)
+        val modCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
+        val addedCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
+        val durCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
+        val mimeCol = cursor.getColumnIndex(MediaStore.Video.Media.MIME_TYPE)
+        val widthCol = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
+        val heightCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+        val bucketCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+        val relCol = if (hasRelPath) cursor.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH) else -1
+        val pendingCol = if (hasRelPath) cursor.getColumnIndex(MediaStore.Video.Media.IS_PENDING) else -1
+        val volumeCol = if (hasRelPath) cursor.getColumnIndex(MediaStore.Video.Media.VOLUME_NAME) else -1
+
+        while (cursor.moveToNext()) {
+            if (idCol < 0 || cursor.isNull(idCol)) continue
+            if (pendingCol >= 0 && !cursor.isNull(pendingCol) && cursor.getInt(pendingCol) == 1) continue
+
+            val id = cursor.getLong(idCol)
+            val rowVolume = if (volumeCol >= 0 && !cursor.isNull(volumeCol)) {
+                cursor.getString(volumeCol)?.takeIf { it.isNotBlank() }
+            } else {
+                defaultVolumeName
+            }
+            val baseItemUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !rowVolume.isNullOrBlank()) {
+                runCatching { MediaStore.Video.Media.getContentUri(rowVolume) }
+                    .getOrDefault(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            } else if (fallbackCollectionUri == MediaStore.Video.Media.EXTERNAL_CONTENT_URI) {
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             } else {
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             }
-            context.contentResolver.query(
-                collectionUri,
-                projection,
-                null,
-                null,
-                "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
-            )?.use { cursor ->
-                val idCol = cursor.getColumnIndex(MediaStore.Video.Media._ID)
-                val nameCol = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
-                @Suppress("DEPRECATION")
-                val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
-                val sizeCol = cursor.getColumnIndex(MediaStore.Video.Media.SIZE)
-                val modCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
-                val addedCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
-                val durCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
-                val mimeCol = cursor.getColumnIndex(MediaStore.Video.Media.MIME_TYPE)
-                val widthCol = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
-                val heightCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
-                val bucketCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
-                val relCol = if (hasRelPath) cursor.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH) else -1
-                val pendingCol = if (hasRelPath) cursor.getColumnIndex(MediaStore.Video.Media.IS_PENDING) else -1
+            val contentUri = ContentUris.withAppendedId(baseItemUri, id).toString()
 
-                while (cursor.moveToNext()) {
-                    if (idCol < 0) continue
-                    if (pendingCol >= 0 && cursor.getInt(pendingCol) == 1) continue
-
-                    val id = cursor.getLong(idCol)
-                    val contentUri = ContentUris.withAppendedId(
-                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                        id
-                    ).toString()
-                    val rawPath = if (dataCol >= 0) cursor.getString(dataCol)?.takeIf { it.isNotBlank() } else null
-                    val relPath = if (relCol >= 0) cursor.getString(relCol)?.trim('/')?.takeIf { it.isNotBlank() } else null
-                    val name = (if (nameCol >= 0) cursor.getString(nameCol) else null)
-                        ?.takeIf { it.isNotBlank() }
-                        ?: rawPath?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-                        ?: "Video_$id.mp4"
-                    val path = rawPath ?: if (relPath != null) {
-                        "/storage/emulated/0/$relPath/$name"
-                    } else {
-                        contentUri
-                    }
-
-                    if (isHiddenOrTrashPath(path)) continue
-                    if (rawPath != null) {
-                        val f = File(rawPath)
-                        if (f.parentFile?.canRead() == true && !f.exists()) continue
-                    }
-
-                    val ext = name.substringAfterLast('.', "mp4").lowercase()
-                    val mime = (if (mimeCol >= 0) cursor.getString(mimeCol) else null)
-                        ?.takeIf { it.isNotBlank() } ?: "video/$ext"
-                    val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
-                    val rawMod = if (modCol >= 0) cursor.getLong(modCol) else 0L
-                    val rawAdded = if (addedCol >= 0) cursor.getLong(addedCol) else 0L
-                    val modified = when {
-                        rawMod > 0L -> rawMod * 1000L
-                        rawAdded > 0L -> rawAdded * 1000L
-                        else -> System.currentTimeMillis()
-                    }
-                    val duration = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
-                    val width = if (widthCol >= 0) cursor.getInt(widthCol).coerceAtLeast(0) else 0
-                    val height = if (heightCol >= 0) cursor.getInt(heightCol).coerceAtLeast(0) else 0
-                    val bucket = (if (bucketCol >= 0) cursor.getString(bucketCol) else null)
-                        ?.takeIf { it.isNotBlank() }
-                        ?: deriveFolderLabel(path)
-
-                    list.add(
-                        RawVideoEntry(
-                            normalizedPath = normalizePath(path),
-                            path = path,
-                            contentUriString = contentUri,
-                            name = name,
-                            durationMs = duration,
-                            sizeBytes = size,
-                            modifiedTime = modified,
-                            mimeType = mime,
-                            extension = ext,
-                            width = width,
-                            height = height,
-                            folderName = bucket,
-                            fromMediaStore = true
-                        )
-                    )
-                }
+            val rawPath = if (dataCol >= 0 && !cursor.isNull(dataCol)) {
+                cursor.getString(dataCol)?.takeIf { it.isNotBlank() }
+            } else {
+                null
             }
-        } catch (_: Throwable) {
+            val relPath = if (relCol >= 0 && !cursor.isNull(relCol)) {
+                cursor.getString(relCol)?.trim('/')?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            val name = (if (nameCol >= 0 && !cursor.isNull(nameCol)) cursor.getString(nameCol) else null)
+                ?.takeIf { it.isNotBlank() }
+                ?: rawPath?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                ?: "Video_$id.mp4"
+            val path = rawPath ?: if (relPath != null) {
+                val volRoot = if (!rowVolume.isNullOrBlank() && !rowVolume.equals(MediaStore.VOLUME_EXTERNAL_PRIMARY, ignoreCase = true)) {
+                    "/storage/$rowVolume"
+                } else {
+                    "/storage/emulated/0"
+                }
+                "$volRoot/$relPath/$name"
+            } else {
+                contentUri
+            }
+
+            if (isHiddenOrTrashPath(path)) continue
+            if (rawPath != null) {
+                val f = File(rawPath)
+                if (f.parentFile?.canRead() == true && !f.exists()) continue
+            }
+
+            val ext = name.substringAfterLast('.', "mp4").lowercase()
+            val mime = (if (mimeCol >= 0 && !cursor.isNull(mimeCol)) cursor.getString(mimeCol) else null)
+                ?.takeIf { it.isNotBlank() } ?: "video/$ext"
+            val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+            val rawMod = if (modCol >= 0 && !cursor.isNull(modCol)) cursor.getLong(modCol) else 0L
+            val rawAdded = if (addedCol >= 0 && !cursor.isNull(addedCol)) cursor.getLong(addedCol) else 0L
+            val modified = when {
+                rawMod > 0L -> rawMod * 1000L
+                rawAdded > 0L -> rawAdded * 1000L
+                else -> System.currentTimeMillis()
+            }
+            val duration = if (durCol >= 0 && !cursor.isNull(durCol)) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
+            val width = if (widthCol >= 0 && !cursor.isNull(widthCol)) cursor.getInt(widthCol).coerceAtLeast(0) else 0
+            val height = if (heightCol >= 0 && !cursor.isNull(heightCol)) cursor.getInt(heightCol).coerceAtLeast(0) else 0
+            val bucket = (if (bucketCol >= 0 && !cursor.isNull(bucketCol)) cursor.getString(bucketCol) else null)
+                ?.takeIf { it.isNotBlank() }
+                ?: deriveFolderLabel(path)
+
+            list.add(
+                RawVideoEntry(
+                    normalizedPath = normalizePath(path),
+                    path = path,
+                    contentUriString = contentUri,
+                    name = name,
+                    durationMs = duration,
+                    sizeBytes = size,
+                    modifiedTime = modified,
+                    mimeType = mime,
+                    extension = ext,
+                    width = width,
+                    height = height,
+                    folderName = bucket,
+                    fromMediaStore = true
+                )
+            )
         }
         return list
     }
 
-    private fun scanAccessibleVideoFolders(): List<RawVideoEntry> {
+    private fun scanAccessibleVideoFolders(includeMuxedAudioProbe: Boolean = false): List<RawVideoEntry> {
         val result = mutableListOf<RawVideoEntry>()
         val seen = HashSet<String>()
         val scanner = StorageScannerEngine(context)
@@ -478,7 +836,7 @@ class VideoLibraryStore(
                 } else if (child.isFile) {
                     val ext = child.extension.lowercase()
                     val isDirectVideo = ext in VIDEO_EXTENSIONS
-                    val isMixedVideoInAudioExt = !isDirectVideo &&
+                    val isMixedVideoInAudioExt = includeMuxedAudioProbe && !isDirectVideo &&
                         ext in com.example.data.music.MusicFormatPolicy.SUPPORTED_MUSIC_EXTENSIONS &&
                         child.length() > 0L &&
                         com.example.data.music.MusicFormatPolicy.containsVideoStream(

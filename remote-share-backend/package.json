@@ -1,0 +1,14 @@
+{
+  "name": "linkup-remote-share-backend",
+  "version": "1.0.0",
+  "description": "LinkUp internet-based Remote Share backend with chunked resumable uploads, HTTP Range downloads, unguessable tokens, and strict 8-hour server-side expiration.",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test server.test.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

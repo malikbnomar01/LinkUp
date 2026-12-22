@@ -255,7 +255,7 @@ data class RemoteTransferInvitation(
     val recipientEmailOrLink: String,
     val fileManifest: FileManifest,
     val createdAt: Long = System.currentTimeMillis(),
-    val expiresAt: Long = System.currentTimeMillis() + (24 * 60 * 60 * 1000L), // 24 hours
+    val expiresAt: Long = System.currentTimeMillis() + (8 * 60 * 60 * 1000L), // Max 8 hours
     val downloadLimit: Int = 3,
     val downloadCount: Int = 0,
     val status: String = "ACTIVE", // ACTIVE, ACCEPTED, REJECTED, EXPIRED, REVOKED

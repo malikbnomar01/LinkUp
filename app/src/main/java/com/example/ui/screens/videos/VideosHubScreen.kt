@@ -27,8 +27,10 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -36,12 +38,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ShortText
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Speed
@@ -54,6 +58,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,6 +67,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -107,6 +114,7 @@ import com.example.ui.theme.DarkPrimaryBackground
 import com.example.util.LocalAppPreferences
 import java.io.File
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideosHubScreen(
     libraryState: VideoUiState,
@@ -148,6 +156,8 @@ fun VideosHubScreen(
     externalSearchQuery: String = "",
     onClearExternalSearch: () -> Unit = {},
     onOpenAppSettings: () -> Unit = {},
+    onRefresh: () -> Unit = {},
+    onRetry: () -> Unit = onRefresh,
     isVipActive: Boolean? = null,
     onOpenPremium: () -> Unit = {}
 ) {
@@ -229,10 +239,10 @@ fun VideosHubScreen(
 
     ToolPageLayout(
         title = stringResource(R.string.videos_title),
-        subtitle = if (libraryState.isLoading && libraryState.allVideos.isEmpty()) {
-            "Scanning device videos..."
-        } else {
-            "${libraryState.allVideos.size} videos on device"
+        subtitle = when {
+            libraryState.isLoading && libraryState.allVideos.isEmpty() -> "Scanning device videos..."
+            libraryState.errorMessage != null && libraryState.allVideos.isEmpty() -> "Unable to load videos"
+            else -> "${libraryState.allVideos.size} videos on device"
         },
         icon = Icons.Default.VideoLibrary,
         iconBg = accent,
@@ -319,152 +329,162 @@ fun VideosHubScreen(
                 }
             }
 
-            when (selectedCategory) {
-                VideoCategory.FILMS -> if (libraryState.films.isNotEmpty() && filteredFilms.isEmpty() && externalSearchQuery.isNotBlank()) {
-                    UnifiedSearchEmptyState(
-                        query = externalSearchQuery,
-                        onClearSearch = onClearExternalSearch,
-                        testTag = "videos_search_empty_state",
-                        accentColor = accent,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
+            if (!libraryState.errorMessage.isNullOrBlank() && libraryState.allVideos.isNotEmpty()) {
+                VideoErrorBanner(
+                    message = libraryState.errorMessage,
+                    accent = accent,
+                    onRetry = onRetry
+                )
+            }
+
+            PullToRefreshBox(
+                isRefreshing = libraryState.isRefreshing,
+                onRefresh = onRefresh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .testTag("videos_pull_to_refresh")
+            ) {
+                val activeError = libraryState.errorMessage
+                if (!activeError.isNullOrBlank() && libraryState.allVideos.isEmpty() && !libraryState.isLoading) {
+                    VideoErrorStateView(
+                        message = activeError,
+                        accent = accent,
+                        onRetry = onRetry,
+                        modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    FilmsSection(
-                        films = filteredFilms,
-                        hasAvailableToAdd = libraryState.allVideos.any { it.category != VideoCategory.FILMS },
-                        accent = accent,
-                        isDark = isDark,
-                        isFavorite = isVideoFavorite,
-                        showVideoHistory = showVideoHistory,
-                        onFilmTap = { film ->
-                            if (showVideoHistory && film.hasResumeProgress) {
-                                pendingFilmResume = film
-                            } else {
-                                onOpenVideo(film, false)
-                            }
-                        },
-                        onPlayContinue = { film -> onOpenVideo(film, false) },
-                        onStartFromBeginning = { film -> onOpenVideo(film, true) },
-                        onRemoveFromFilms = { film -> onAssignCategory(film, VideoCategory.VIDEOS) },
-                        onMoveToShorts = { film -> onAssignCategory(film, VideoCategory.SHORTS) },
-                        onResetToAuto = { film -> onResetCategory(film) },
-                        onToggleFavorite = onToggleFavorite,
-                        onRename = { renameVideo = it },
-                        onMove = { destinationTarget = it to FileDestinationMode.MOVE },
-                        onCopy = { destinationTarget = it to FileDestinationMode.COPY },
-                        onDelete = requestDeleteVideo,
-                        onShare = onShareVideo,
-                        onShowDetails = { detailsVideo = it },
-                        onAddFilmClick = { pickerTargetCategory = VideoCategory.FILMS },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                    when (selectedCategory) {
+                        VideoCategory.FILMS -> if (libraryState.films.isNotEmpty() && filteredFilms.isEmpty() && externalSearchQuery.isNotBlank()) {
+                            UnifiedSearchEmptyState(
+                                query = externalSearchQuery,
+                                onClearSearch = onClearExternalSearch,
+                                testTag = "videos_search_empty_state",
+                                accentColor = accent,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (libraryState.isLoading && filteredFilms.isEmpty()) {
+                            VideoScanningStateView(accent = accent, modifier = Modifier.fillMaxSize())
+                        } else {
+                            FilmsSection(
+                                films = filteredFilms,
+                                hasAvailableToAdd = libraryState.allVideos.any { it.category != VideoCategory.FILMS },
+                                hasPermission = libraryState.permissionState.hasPermission,
+                                accent = accent,
+                                isDark = isDark,
+                                isFavorite = isVideoFavorite,
+                                showVideoHistory = showVideoHistory,
+                                onFilmTap = { film ->
+                                    if (showVideoHistory && film.hasResumeProgress) {
+                                        pendingFilmResume = film
+                                    } else {
+                                        onOpenVideo(film, false)
+                                    }
+                                },
+                                onPlayContinue = { film -> onOpenVideo(film, false) },
+                                onStartFromBeginning = { film -> onOpenVideo(film, true) },
+                                onRemoveFromFilms = { film -> onAssignCategory(film, VideoCategory.VIDEOS) },
+                                onMoveToShorts = { film -> onAssignCategory(film, VideoCategory.SHORTS) },
+                                onResetToAuto = { film -> onResetCategory(film) },
+                                onToggleFavorite = onToggleFavorite,
+                                onRename = { renameVideo = it },
+                                onMove = { destinationTarget = it to FileDestinationMode.MOVE },
+                                onCopy = { destinationTarget = it to FileDestinationMode.COPY },
+                                onDelete = requestDeleteVideo,
+                                onShare = onShareVideo,
+                                onShowDetails = { detailsVideo = it },
+                                onAddFilmClick = { pickerTargetCategory = VideoCategory.FILMS },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
 
-                VideoCategory.VIDEOS -> if (libraryState.regularVideos.isNotEmpty() && sortedRegularVideos.isEmpty() && externalSearchQuery.isNotBlank()) {
-                    UnifiedSearchEmptyState(
-                        query = externalSearchQuery,
-                        onClearSearch = onClearExternalSearch,
-                        testTag = "videos_search_empty_state",
-                        accentColor = accent,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    )
-                } else if (libraryState.isLoading && sortedRegularVideos.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .testTag("videos_loading_state"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CircularProgressIndicator(color = accent)
-                            Text(
-                                text = "Loading device videos...",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        VideoCategory.VIDEOS -> if (libraryState.regularVideos.isNotEmpty() && sortedRegularVideos.isEmpty() && externalSearchQuery.isNotBlank()) {
+                            UnifiedSearchEmptyState(
+                                query = externalSearchQuery,
+                                onClearSearch = onClearExternalSearch,
+                                testTag = "videos_search_empty_state",
+                                accentColor = accent,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (libraryState.isLoading && sortedRegularVideos.isEmpty()) {
+                            VideoScanningStateView(accent = accent, modifier = Modifier.fillMaxSize())
+                        } else {
+                            RegularVideosSection(
+                                videos = sortedRegularVideos,
+                                hasPermission = libraryState.permissionState.hasPermission,
+                                sortBy = videosSortBy,
+                                isGridView = isVideosGridView,
+                                accent = accent,
+                                isDark = isDark,
+                                isFavorite = isVideoFavorite,
+                                onSortChange = { videosSortBy = it },
+                                onToggleGrid = { isVideosGridView = !isVideosGridView },
+                                onPlayVideo = { vid -> onOpenVideo(vid, false) },
+                                onAddToFilms = { vid -> onAssignCategory(vid, VideoCategory.FILMS) },
+                                onMoveToShorts = { vid -> onAssignCategory(vid, VideoCategory.SHORTS) },
+                                onResetToAuto = { vid -> onResetCategory(vid) },
+                                onToggleFavorite = onToggleFavorite,
+                                onRename = { renameVideo = it },
+                                onMove = { destinationTarget = it to FileDestinationMode.MOVE },
+                                onCopy = { destinationTarget = it to FileDestinationMode.COPY },
+                                onDelete = requestDeleteVideo,
+                                onShare = onShareVideo,
+                                onShowDetails = { detailsVideo = it },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        VideoCategory.SHORTS -> if (libraryState.shorts.isNotEmpty() && filteredShorts.isEmpty() && externalSearchQuery.isNotBlank()) {
+                            UnifiedSearchEmptyState(
+                                query = externalSearchQuery,
+                                onClearSearch = onClearExternalSearch,
+                                testTag = "videos_search_empty_state",
+                                accentColor = accent,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (libraryState.isLoading && filteredShorts.isEmpty()) {
+                            VideoScanningStateView(accent = accent, modifier = Modifier.fillMaxSize())
+                        } else {
+                            ShortsFeedSection(
+                                shorts = filteredShorts,
+                                hasAvailableToAdd = libraryState.allVideos.any { it.category != VideoCategory.SHORTS },
+                                hasPermission = libraryState.permissionState.hasPermission,
+                                playbackState = playbackState,
+                                castState = castState,
+                                exoPlayerProvider = exoPlayerProvider,
+                                accent = accent,
+                                isFavorite = isVideoFavorite,
+                                onPlayShort = onPlayShort,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onToggleMute = onToggleMute,
+                                onCycleSpeed = {
+                                    val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
+                                    val idx = speeds.indexOf(playbackState.playbackSpeed)
+                                    val next = speeds[(idx + 1) % speeds.size]
+                                    onSpeedChange(next)
+                                },
+                                onOpenCast = {
+                                    if (!resolvedIsVip) showCastVipPreview = true else showCastDialog = true
+                                },
+                                onPlayInBackground = {
+                                    if (!resolvedIsVip) showBgVipPreview = true else onPlayInBackground()
+                                },
+                                onMoveToVideos = { s -> onAssignCategory(s, VideoCategory.VIDEOS) },
+                                onAddToFilms = { s -> onAssignCategory(s, VideoCategory.FILMS) },
+                                onResetToAuto = { s -> onResetCategory(s) },
+                                onOpenFullPlayer = { s -> onOpenVideo(s, false) },
+                                onToggleFavorite = onToggleFavorite,
+                                onRename = { renameVideo = it },
+                                onMove = { destinationTarget = it to FileDestinationMode.MOVE },
+                                onCopy = { destinationTarget = it to FileDestinationMode.COPY },
+                                onDelete = requestDeleteVideo,
+                                onShare = onShareVideo,
+                                onShowDetails = { detailsVideo = it },
+                                onAddShortClick = { pickerTargetCategory = VideoCategory.SHORTS },
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
                     }
-                } else {
-                    RegularVideosSection(
-                        videos = sortedRegularVideos,
-                        sortBy = videosSortBy,
-                        isGridView = isVideosGridView,
-                        accent = accent,
-                        isDark = isDark,
-                        isFavorite = isVideoFavorite,
-                        onSortChange = { videosSortBy = it },
-                        onToggleGrid = { isVideosGridView = !isVideosGridView },
-                        onPlayVideo = { vid -> onOpenVideo(vid, false) },
-                        onAddToFilms = { vid -> onAssignCategory(vid, VideoCategory.FILMS) },
-                        onMoveToShorts = { vid -> onAssignCategory(vid, VideoCategory.SHORTS) },
-                        onResetToAuto = { vid -> onResetCategory(vid) },
-                        onToggleFavorite = onToggleFavorite,
-                        onRename = { renameVideo = it },
-                        onMove = { destinationTarget = it to FileDestinationMode.MOVE },
-                        onCopy = { destinationTarget = it to FileDestinationMode.COPY },
-                        onDelete = requestDeleteVideo,
-                        onShare = onShareVideo,
-                        onShowDetails = { detailsVideo = it },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                VideoCategory.SHORTS -> if (libraryState.shorts.isNotEmpty() && filteredShorts.isEmpty() && externalSearchQuery.isNotBlank()) {
-                    UnifiedSearchEmptyState(
-                        query = externalSearchQuery,
-                        onClearSearch = onClearExternalSearch,
-                        testTag = "videos_search_empty_state",
-                        accentColor = accent,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    )
-                } else {
-                    ShortsFeedSection(
-                        shorts = filteredShorts,
-                        hasAvailableToAdd = libraryState.allVideos.any { it.category != VideoCategory.SHORTS },
-                        playbackState = playbackState,
-                        castState = castState,
-                        exoPlayerProvider = exoPlayerProvider,
-                        accent = accent,
-                        isFavorite = isVideoFavorite,
-                        onPlayShort = onPlayShort,
-                        onTogglePlayPause = onTogglePlayPause,
-                        onToggleMute = onToggleMute,
-                        onCycleSpeed = {
-                            val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
-                            val idx = speeds.indexOf(playbackState.playbackSpeed)
-                            val next = speeds[(idx + 1) % speeds.size]
-                            onSpeedChange(next)
-                        },
-                        onOpenCast = {
-                            if (!resolvedIsVip) showCastVipPreview = true else showCastDialog = true
-                        },
-                        onPlayInBackground = {
-                            if (!resolvedIsVip) showBgVipPreview = true else onPlayInBackground()
-                        },
-                        onMoveToVideos = { s -> onAssignCategory(s, VideoCategory.VIDEOS) },
-                        onAddToFilms = { s -> onAssignCategory(s, VideoCategory.FILMS) },
-                        onResetToAuto = { s -> onResetCategory(s) },
-                        onOpenFullPlayer = { s -> onOpenVideo(s, false) },
-                        onToggleFavorite = onToggleFavorite,
-                        onRename = { renameVideo = it },
-                        onMove = { destinationTarget = it to FileDestinationMode.MOVE },
-                        onCopy = { destinationTarget = it to FileDestinationMode.COPY },
-                        onDelete = requestDeleteVideo,
-                        onShare = onShareVideo,
-                        onShowDetails = { detailsVideo = it },
-                        onAddShortClick = { pickerTargetCategory = VideoCategory.SHORTS },
-                        modifier = Modifier.weight(1f)
-                    )
                 }
             }
         }
@@ -669,9 +689,139 @@ private fun VideoPermissionCard(
 }
 
 @Composable
+private fun VideoScanningStateView(
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.testTag("videos_loading_state"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            CircularProgressIndicator(color = accent)
+            Text(
+                text = "Loading device videos...",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun VideoErrorBanner(
+    message: String,
+    accent: Color,
+    onRetry: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("videos_error_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.ErrorOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = message,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(
+                onClick = onRetry,
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("videos_retry_button")
+            ) {
+                Text("Retry", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = accent)
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoErrorStateView(
+    message: String,
+    accent: Color,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .testTag("videos_error_state"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(24.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.ErrorOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(48.dp)
+            )
+            Text(
+                text = "Could not load videos",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = message,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Button(
+                onClick = onRetry,
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("videos_retry_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Retry", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
 private fun FilmsSection(
     films: List<VideoItem>,
     hasAvailableToAdd: Boolean,
+    hasPermission: Boolean,
     accent: Color,
     isDark: Boolean,
     isFavorite: (VideoItem) -> Boolean,
@@ -725,6 +875,7 @@ private fun FilmsSection(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
                     .testTag("films_empty_state"),
                 contentAlignment = Alignment.Center
             ) {
@@ -740,12 +891,16 @@ private fun FilmsSection(
                         modifier = Modifier.size(48.dp)
                     )
                     Text(
-                        text = "No films added yet",
+                        text = if (hasPermission) "No films added yet" else "Grant access to view films",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Videos longer than 35 minutes appear here automatically, or tap Add Film to include any video.",
+                        text = if (hasPermission) {
+                            "Videos longer than 35 minutes appear here automatically, or tap Add Film to include any video."
+                        } else {
+                            "Allow video storage access above or in Settings to scan films on your device."
+                        },
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -1059,6 +1214,7 @@ private fun FilmPosterCard(
 @Composable
 private fun RegularVideosSection(
     videos: List<VideoItem>,
+    hasPermission: Boolean,
     sortBy: VideosSortBy,
     isGridView: Boolean,
     accent: Color,
@@ -1148,6 +1304,7 @@ private fun RegularVideosSection(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
                     .testTag("videos_empty_state"),
                 contentAlignment = Alignment.Center
             ) {
@@ -1162,9 +1319,17 @@ private fun RegularVideosSection(
                         tint = accent.copy(alpha = 0.7f),
                         modifier = Modifier.size(48.dp)
                     )
-                    Text("No videos found", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Camera clips, screen recordings, and downloaded videos on your device will appear here.",
+                        text = if (hasPermission) "No videos found" else "Video access required",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (hasPermission) {
+                            "Videos between 4 and 35 minutes appear here automatically. Pull down to refresh."
+                        } else {
+                            "Tap Grant above or open Settings to allow LinkUp to load videos from your device."
+                        },
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -1577,6 +1742,7 @@ private fun VideoItemOptionsMenu(
 private fun ShortsFeedSection(
     shorts: List<VideoItem>,
     hasAvailableToAdd: Boolean,
+    hasPermission: Boolean,
     playbackState: VideoPlaybackState,
     castState: VideoCastState,
     exoPlayerProvider: () -> ExoPlayer?,
@@ -1606,6 +1772,7 @@ private fun ShortsFeedSection(
         Box(
             modifier = modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .testTag("shorts_empty_state"),
             contentAlignment = Alignment.Center
         ) {
@@ -1620,9 +1787,17 @@ private fun ShortsFeedSection(
                     tint = accent.copy(alpha = 0.75f),
                     modifier = Modifier.size(48.dp)
                 )
-                Text("No Shorts yet", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    text = "Videos up to 4 minutes appear here automatically, or add clips to watch in full-screen vertical feed.",
+                    text = if (hasPermission) "No Shorts yet" else "Grant access to view Shorts",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (hasPermission) {
+                        "Videos up to 4 minutes appear here automatically, or add clips to watch in full-screen vertical feed."
+                    } else {
+                        "Allow video storage access above or in Settings to load Shorts from your device."
+                    },
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
