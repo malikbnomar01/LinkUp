@@ -347,6 +347,7 @@ class LinkUpShareManager(val context: Context) {
 
     fun startRemoteShareFlow() {
         _activeMode.value = TransferMode.REMOTE_SECURE
+        remoteEngine.resetState()
         navigateTo(ShareScreenDestination.FILE_SELECTION)
     }
 
@@ -359,6 +360,25 @@ class LinkUpShareManager(val context: Context) {
     fun openRemoteShareHub() {
         _activeMode.value = TransferMode.REMOTE_SECURE
         navigateTo(ShareScreenDestination.REMOTE_SHARE_CONFIG)
+    }
+
+    fun openRemoteShareHome() {
+        _activeMode.value = TransferMode.REMOTE_SECURE
+        screenStack.clear()
+        screenStack.add(ShareScreenDestination.REMOTE_SHARE_CONFIG)
+        _currentScreen.value = ShareScreenDestination.REMOTE_SHARE_CONFIG
+    }
+
+    fun resetRemoteToHome() {
+        _activeMode.value = TransferMode.REMOTE_SECURE
+        remoteEngine.resetState()
+        if (screenStack.lastOrNull() == ShareScreenDestination.FILE_SELECTION) {
+            screenStack.removeAt(screenStack.size - 1)
+        }
+        if (screenStack.lastOrNull() != ShareScreenDestination.REMOTE_SHARE_CONFIG) {
+            screenStack.add(ShareScreenDestination.REMOTE_SHARE_CONFIG)
+        }
+        _currentScreen.value = ShareScreenDestination.REMOTE_SHARE_CONFIG
     }
 
     fun shareLinkWithSystemSheet(shareUrl: String, fileSummary: String = "Shared files via LinkUp") {
@@ -384,7 +404,21 @@ class LinkUpShareManager(val context: Context) {
                 navigateTo(ShareScreenDestination.NEARBY_DISCOVERY)
             }
             TransferMode.REMOTE_SECURE -> {
-                navigateTo(ShareScreenDestination.REMOTE_SHARE_CONFIG)
+                if (screenStack.lastOrNull() == ShareScreenDestination.FILE_SELECTION) {
+                    screenStack.removeAt(screenStack.size - 1)
+                }
+                if (screenStack.lastOrNull() != ShareScreenDestination.REMOTE_SHARE_CONFIG) {
+                    screenStack.add(ShareScreenDestination.REMOTE_SHARE_CONFIG)
+                }
+                _currentScreen.value = ShareScreenDestination.REMOTE_SHARE_CONFIG
+                initiateRemoteUpload(
+                    senderEmail = "LinkUp User",
+                    recipientEmail = "Anyone with link",
+                    expirationHours = RemoteShareEngine.MAX_EXPIRATION_HOURS,
+                    downloadLimit = 0,
+                    onSuccess = {},
+                    onError = {}
+                )
             }
         }
     }

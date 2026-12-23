@@ -66,14 +66,14 @@ fun LinkUpSharePage(
     val currentScreen by shareManager.currentScreen.collectAsState()
     val pendingConflict by shareManager.pendingFileConflict.collectAsState()
 
+    val activeMode by shareManager.activeMode.collectAsState()
     val pendingDeepLink by com.example.share.engine.RemoteShareDeepLinkBridge.pendingLink.collectAsState()
 
     LaunchedEffect(stagedRequestKey, initialMode, startInRemoteConfig) {
         if (initialStagedFiles.isNotEmpty()) {
             shareManager.stageInitialShare(initialStagedFiles, initialMode)
         } else if (startInRemoteConfig && pendingDeepLink == null) {
-            shareManager.startRemoteShareFlow()
-            shareManager.navigateTo(ShareScreenDestination.REMOTE_SHARE_CONFIG)
+            shareManager.openRemoteShareHome()
         }
     }
 
@@ -100,30 +100,37 @@ fun LinkUpSharePage(
         }
     }
 
-    val pageTitle = when (currentScreen) {
-        ShareScreenDestination.SHARE_HOME -> "Share"
-        ShareScreenDestination.FILE_SELECTION -> "Select Files"
-        ShareScreenDestination.NEARBY_DISCOVERY -> "Choose Device"
-        ShareScreenDestination.NEARBY_RECEIVE -> "Receive"
-        ShareScreenDestination.TRANSFER_PROGRESS -> "Transferring"
-        ShareScreenDestination.TRANSFER_RESULTS -> "Results"
-        ShareScreenDestination.TRANSFER_HISTORY -> "History"
-        ShareScreenDestination.REMOTE_SHARE_CONFIG -> "Remote Share"
-        ShareScreenDestination.REMOTE_SHARE_RECEIVE -> "Receive Remote"
-        ShareScreenDestination.SHARE_SETTINGS -> "Settings"
+    val isRemoteFlowScreen = currentScreen == ShareScreenDestination.REMOTE_SHARE_CONFIG ||
+        currentScreen == ShareScreenDestination.REMOTE_SHARE_RECEIVE ||
+        (currentScreen == ShareScreenDestination.FILE_SELECTION && activeMode == TransferMode.REMOTE_SECURE)
+
+    val pageTitle = when {
+        isRemoteFlowScreen -> "Remote Share"
+        currentScreen == ShareScreenDestination.SHARE_HOME -> "Share"
+        currentScreen == ShareScreenDestination.FILE_SELECTION -> "Select Files"
+        currentScreen == ShareScreenDestination.NEARBY_DISCOVERY -> "Choose Device"
+        currentScreen == ShareScreenDestination.NEARBY_RECEIVE -> "Receive"
+        currentScreen == ShareScreenDestination.TRANSFER_PROGRESS -> "Transferring"
+        currentScreen == ShareScreenDestination.TRANSFER_RESULTS -> "Results"
+        currentScreen == ShareScreenDestination.TRANSFER_HISTORY -> "History"
+        currentScreen == ShareScreenDestination.SHARE_SETTINGS -> "Settings"
+        else -> "Remote Share"
     }
 
-    val pageSubtitle = when (currentScreen) {
-        ShareScreenDestination.SHARE_HOME -> "Send or receive files offline"
-        ShareScreenDestination.FILE_SELECTION -> "Filter and select files to send"
-        ShareScreenDestination.NEARBY_DISCOVERY -> "Scan QR code or select nearby device"
-        ShareScreenDestination.NEARBY_RECEIVE -> "Show QR code or wait on local Wi-Fi"
-        ShareScreenDestination.TRANSFER_PROGRESS -> "Transfer in progress"
-        ShareScreenDestination.TRANSFER_RESULTS -> "Transfer summary"
-        ShareScreenDestination.TRANSFER_HISTORY -> "Recent activity"
-        ShareScreenDestination.REMOTE_SHARE_CONFIG -> "Send files over the internet (max 8h)"
-        ShareScreenDestination.REMOTE_SHARE_RECEIVE -> "Paste link, review & download"
-        ShareScreenDestination.SHARE_SETTINGS -> "Preferences"
+    val pageSubtitle = if (isRemoteFlowScreen) {
+        null
+    } else {
+        when (currentScreen) {
+            ShareScreenDestination.SHARE_HOME -> "Send or receive files offline"
+            ShareScreenDestination.FILE_SELECTION -> "Filter and select files to send"
+            ShareScreenDestination.NEARBY_DISCOVERY -> "Scan QR code or select nearby device"
+            ShareScreenDestination.NEARBY_RECEIVE -> "Show QR code or wait on local Wi-Fi"
+            ShareScreenDestination.TRANSFER_PROGRESS -> "Transfer in progress"
+            ShareScreenDestination.TRANSFER_RESULTS -> "Transfer summary"
+            ShareScreenDestination.TRANSFER_HISTORY -> "Recent activity"
+            ShareScreenDestination.SHARE_SETTINGS -> "Preferences"
+            else -> null
+        }
     }
 
     ToolPageLayout(
@@ -137,28 +144,30 @@ fun LinkUpSharePage(
             }
         },
         actions = {
-            if (currentScreen != ShareScreenDestination.SHARE_SETTINGS) {
-                IconButton(
-                    onClick = { shareManager.navigateTo(ShareScreenDestination.SHARE_SETTINGS) },
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = "Share Settings",
-                        tint = primaryAccent
-                    )
+            if (!isRemoteFlowScreen) {
+                if (currentScreen != ShareScreenDestination.SHARE_SETTINGS) {
+                    IconButton(
+                        onClick = { shareManager.navigateTo(ShareScreenDestination.SHARE_SETTINGS) },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Share Settings",
+                            tint = primaryAccent
+                        )
+                    }
                 }
-            }
-            if (currentScreen != ShareScreenDestination.TRANSFER_HISTORY) {
-                IconButton(
-                    onClick = { shareManager.navigateTo(ShareScreenDestination.TRANSFER_HISTORY) },
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.History,
-                        contentDescription = "Transfer History",
-                        tint = primaryAccent
-                    )
+                if (currentScreen != ShareScreenDestination.TRANSFER_HISTORY) {
+                    IconButton(
+                        onClick = { shareManager.navigateTo(ShareScreenDestination.TRANSFER_HISTORY) },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.History,
+                            contentDescription = "Transfer History",
+                            tint = primaryAccent
+                        )
+                    }
                 }
             }
         },
@@ -191,10 +200,11 @@ fun LinkUpSharePage(
                         shareManager = shareManager,
                         availableLocalFiles = allAvailableFiles,
                         onRequestStoragePermission = onRequestStoragePermission,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = if (isRemoteFlowScreen) 0.dp else 16.dp, vertical = 8.dp),
                         externalSearchQuery = externalSearchQuery,
                         externalTypeFilter = externalTypeFilter,
-                        onClearExternalSearch = onClearExternalSearch
+                        onClearExternalSearch = onClearExternalSearch,
+                        isRemoteMode = activeMode == TransferMode.REMOTE_SECURE
                     )
                 }
                 ShareScreenDestination.NEARBY_DISCOVERY -> {

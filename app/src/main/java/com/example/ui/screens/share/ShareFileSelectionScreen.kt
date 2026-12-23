@@ -102,11 +102,14 @@ fun ShareFileSelectionScreen(
     modifier: Modifier = Modifier,
     externalSearchQuery: String = "",
     externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
-    onClearExternalSearch: () -> Unit = {}
+    onClearExternalSearch: () -> Unit = {},
+    isRemoteMode: Boolean = false
 ) {
     val context = LocalContext.current
     val isDark = com.example.ui.theme.LocalIsDarkTheme.current
-    val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
+    val isGolden = com.example.ui.theme.LocalIsGoldenTheme.current
+    val primaryAccent = if (isGolden) com.example.ui.theme.GoldenPrimary else if (isDark) DarkElectricBlue else LightPrimaryBlue
+    val onPrimaryAccent = if (isGolden) Color(0xFF111111) else Color.White
 
     val selectedItems by shareManager.selectedFiles.collectAsState()
     var selectedFilter by remember { mutableStateOf(ShareFileFilter.ALL) }
@@ -187,19 +190,25 @@ fun ShareFileSelectionScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = if (isRemoteMode) 6.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = if (selectedItems.isEmpty()) "Select Files" else "${selectedItems.size} Selected",
+                            text = if (isRemoteMode) {
+                                "${selectedItems.size} • $formattedTotalSize"
+                            } else if (selectedItems.isEmpty()) {
+                                "Select Files"
+                            } else {
+                                "${selectedItems.size} Selected"
+                            },
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        if (selectedItems.isNotEmpty()) {
+                        if (!isRemoteMode && selectedItems.isNotEmpty()) {
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "($formattedTotalSize)",
@@ -209,39 +218,57 @@ fun ShareFileSelectionScreen(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "${regularFiles.size} accessible files on device",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (!isRemoteMode) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "${regularFiles.size} accessible files on device",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(
-                        onClick = { folderPickerLauncher.launch(null) },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("saf_pick_folder_button")
-                    ) {
-                        Icon(Icons.Default.FolderZip, contentDescription = "Add Folder", modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Folder", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                    if (isRemoteMode) {
+                        IconButton(
+                            onClick = { safPickerLauncher.launch(arrayOf("*/*")) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("saf_pick_button")
+                        ) {
+                            Icon(
+                                Icons.Default.Add,
+                                contentDescription = "Add files",
+                                tint = primaryAccent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { folderPickerLauncher.launch(null) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("saf_pick_folder_button")
+                        ) {
+                            Icon(Icons.Default.FolderZip, contentDescription = "Add Folder", modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Folder", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
 
-                    OutlinedButton(
-                        onClick = { safPickerLauncher.launch(arrayOf("*/*")) },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("saf_pick_button")
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Files", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        OutlinedButton(
+                            onClick = { safPickerLauncher.launch(arrayOf("*/*")) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("saf_pick_button")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Files", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
 
                     if (selectedItems.isNotEmpty()) {
@@ -263,7 +290,7 @@ fun ShareFileSelectionScreen(
             }
         }
 
-        // Top Filter Chips: All, Images, Videos, Music, Documents, Downloads, Other
+        // Top Filter Chips: All, Images, Videos, Music, Documents, APKs, Downloads, Other
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -282,7 +309,7 @@ fun ShareFileSelectionScreen(
                     label = { Text("${filter.label} ($count)", fontSize = 11.sp) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = primaryAccent,
-                        selectedLabelColor = Color.White
+                        selectedLabelColor = onPrimaryAccent
                     ),
                     modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
                 )
@@ -310,13 +337,15 @@ fun ShareFileSelectionScreen(
         ) {
             // SAF Picked Files
             if (pickedUriItems.isNotEmpty()) {
-                item {
-                    Text(
-                        text = "Picked via System Browser",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryAccent
-                    )
+                if (!isRemoteMode) {
+                    item {
+                        Text(
+                            text = "Picked via System Browser",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryAccent
+                        )
+                    }
                 }
                 items(pickedUriItems, key = { it.fileId }) { item ->
                     SelectedManifestItemRow(
@@ -327,34 +356,36 @@ fun ShareFileSelectionScreen(
                 }
             }
 
-            // Local Files Header
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${selectedFilter.label} Files",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+            // Local Files Header (hidden in minimal Remote Share selection mode)
+            if (!isRemoteMode) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${selectedFilter.label} Files",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
 
-                    if (filteredLocalFiles.isNotEmpty()) {
-                        TextButton(
-                            onClick = {
-                                val existingKeys = selectedItems.mapTo(HashSet()) {
-                                    it.localFilePath ?: it.localUriString ?: it.fileId
-                                }
-                                val added = filteredLocalFiles.filter { f ->
-                                    f.path !in existingKeys && f.id !in existingKeys
-                                }.map { it.toManifestItem() }
-                                shareManager.setSelectedFiles(selectedItems + added)
-                            },
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            Text("Select All", fontSize = 11.sp, color = primaryAccent)
+                        if (filteredLocalFiles.isNotEmpty()) {
+                            TextButton(
+                                onClick = {
+                                    val existingKeys = selectedItems.mapTo(HashSet()) {
+                                        it.localFilePath ?: it.localUriString ?: it.fileId
+                                    }
+                                    val added = filteredLocalFiles.filter { f ->
+                                        f.path !in existingKeys && f.id !in existingKeys
+                                    }.map { it.toManifestItem() }
+                                    shareManager.setSelectedFiles(selectedItems + added)
+                                },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text("Select All", fontSize = 11.sp, color = primaryAccent)
+                            }
                         }
                     }
                 }
@@ -385,22 +416,24 @@ fun ShareFileSelectionScreen(
                                     modifier = Modifier.size(32.dp)
                                 )
                                 Text(
-                                    text = "No ${selectedFilter.label.lowercase()} files found",
+                                    text = if (isRemoteMode) "No files" else "No ${selectedFilter.label.lowercase()} files found",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                Text(
-                                    text = "Use Browse above to pick any file, or grant storage access to scan device folders.",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (!isRemoteMode) {
+                                    Text(
+                                        text = "Use Browse above to pick any file, or grant storage access to scan device folders.",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 if (regularFiles.isEmpty()) {
                                     OutlinedButton(
                                         onClick = onRequestStoragePermission,
                                         modifier = Modifier.height(48.dp)
                                     ) {
-                                        Text("Grant Storage Permission", fontSize = 12.sp)
+                                        Text(if (isRemoteMode) "Allow Access" else "Grant Storage Permission", fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -416,6 +449,7 @@ fun ShareFileSelectionScreen(
                         file = file,
                         isSelected = isSelected,
                         isDark = isDark,
+                        minimalInfo = isRemoteMode,
                         onToggle = {
                             ShareSoundManager.playClick()
                             if (isSelected) {
@@ -445,13 +479,15 @@ fun ShareFileSelectionScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 10.dp, bottom = 4.dp)
-                .height(48.dp)
+                .height(50.dp)
                 .testTag("continue_selection_btn")
         ) {
             Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = if (selectedItems.isNotEmpty()) {
+                text = if (isRemoteMode) {
+                    "Send"
+                } else if (selectedItems.isNotEmpty()) {
                     "Send (${selectedItems.size} • $formattedTotalSize)"
                 } else {
                     "Select Files to Send"
@@ -510,6 +546,7 @@ fun LocalFileSelectableRow(
     file: FileItem,
     isSelected: Boolean,
     isDark: Boolean,
+    minimalInfo: Boolean = false,
     onToggle: () -> Unit
 ) {
     Surface(
@@ -577,18 +614,28 @@ fun LocalFileSelectableRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(2.dp))
-                val typeTag = file.extension.uppercase().ifBlank { file.category.displayName }
-                val dateStr = remember(file.modifiedTime) {
-                    java.text.SimpleDateFormat("MMM dd, yyyy", java.util.Locale.getDefault())
-                        .format(java.util.Date(file.modifiedTime))
+                if (minimalInfo) {
+                    Text(
+                        text = file.formattedSize,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    val typeTag = file.extension.uppercase().ifBlank { file.category.displayName }
+                    val dateStr = remember(file.modifiedTime) {
+                        java.text.SimpleDateFormat("MMM dd, yyyy", java.util.Locale.getDefault())
+                            .format(java.util.Date(file.modifiedTime))
+                    }
+                    Text(
+                        text = "$typeTag • ${file.formattedSize} • $dateStr",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Text(
-                    text = "$typeTag • ${file.formattedSize} • $dateStr",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
         }
     }

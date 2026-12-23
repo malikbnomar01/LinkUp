@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LinkUp</string>
+
+    <string name="nav_explore">Разглеждане</string>
+    <string name="nav_files">Файлове</string>
+    <string name="nav_home">Начало</string>
+    <string name="nav_tools">Инструменти</string>
+    <string name="nav_settings">Настройки</string>
+    <string name="action_search">Търсене</string>
+    <string name="action_premium">VIP</string>
+
+    <string name="action_cancel">Отказ</string>
+    <string name="action_save">Запазване</string>
+    <string name="action_delete">Изтриване</string>
+    <string name="action_confirm">Потвърждаване</string>
+    <string name="action_reset">Нулиране</string>
+    <string name="action_back">Назад</string>
+    <string name="action_ok">ОК</string>
+    <string name="action_grant">Разрешаване</string>
+    <string name="action_refresh">Обновяване</string>
+
+    <string name="settings_title">Настройки</string>
+    <string name="settings_subtitle">Управление на акаунта, поверителността и предпочитанията.</string>
+    <string name="settings_row_account">Акаунт</string>
+    <string name="settings_row_account_desc">Профил, име, имейл, сигурност</string>
+    <string name="settings_row_privacy">Поверителност и сигурност</string>
+    <string name="settings_row_privacy_desc">Биометрия, PIN код, криптиране</string>
+    <string name="settings_row_notifications">Известия</string>
+    <string name="settings_row_notifications_desc">Push известия, звук, памет</string>
+    <string name="settings_row_appearance">Облик</string>
+    <string name="settings_row_appearance_desc">Светла/тъмна тема, акцент, ефекти</string>
+    <string name="settings_row_data_storage">Данни и хранилище</string>
+    <string name="settings_row_data_storage_desc">Памет, файлов мениджър, кеш</string>
+    <string name="settings_row_language">Език</string>
+    <string name="settings_row_language_desc">Език на приложението, регион, формат</string>
+    <string name="settings_row_help">Помощ и поддръжка</string>
+    <string name="settings_row_help_desc">Често задавани въпроси, диагностика</string>
+    <string name="settings_row_about">За приложението</string>
+    <string name="settings_logout">Изход</string>
+    <string name="settings_logout_confirm">Сигурни ли сте, че искате да излезете от LinkUp?</string>
+
+    <string name="subpage_privacy_title">Поверителност и сигурност</string>
+    <string name="subpage_notifications_title">Известия</string>
+    <string name="subpage_appearance_title">Облик</string>
+    <string name="subpage_data_storage_title">Данни и хранилище</string>
+    <string name="subpage_language_title">Език и регион</string>
+    <string name="subpage_help_title">Помощ и поддръжка</string>
+    <string name="subpage_about_title">За LinkUp</string>
+    <string name="subpage_account_title">Акаунт и профил</string>
+
+    <string name="lang_select_header">Изберете език на приложението</string>
+    <string name="lang_time_date_header">Формат на час и дата</string>
+    <string name="lang_24_hour">24-часов формат</string>
+    <string name="lang_date_pattern">Формат на датата</string>
+
+    <string name="appearance_theme_selection">Избор на тема</string>
+    <string name="appearance_accent_highlights">Цветен акцент</string>
+    <string name="appearance_visual_effects">Визуални и стъклени ефекти</string>
+
+    <string name="notif_allow_push">Разрешаване на известия</string>
+    <string name="notif_triggers">Събития за известия</string>
+    <string name="notif_sound_vibration">Звук и вибрация</string>
+    <string name="notif_send_test">Изпращане на тестово известие</string>
+    <string name="notif_test_title">Известие от LinkUp</string>
+    <string name="notif_test_body">Известията са активни и готови за файлови събития.</string>
+
+    <string name="files_folder_empty">Тази папка е празна</string>
+    <string name="files_new_folder">Нова папка</string>
+    <string name="files_new_file">Нов текстов файл</string>
+    <string name="files_paste_here">Поставяне тук</string>
+    <string name="files_delete_confirm_title">Потвърждение за изтриване</string>
+    <string name="tools_title">Инструменти</string>
+    <string name="home_recent_files">Последни файлове</string>
+    <string name="home_device_storage">Хранилище на устройството</string>
+</resources>

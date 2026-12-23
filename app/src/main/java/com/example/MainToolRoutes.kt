@@ -1019,29 +1019,36 @@ private fun PremiumAndStudioToolRoute(
             onShowMessage = { msg -> viewModel.showSnackbar(msg) }
         )
 
-        "remote_sharing", "secure_sharing" -> LinkUpSharePage(
-            allAvailableFiles = allIndexedOrLoadedFiles,
-            onBackToTools = { onSetActiveToolId(null) },
-            onRequestStoragePermission = requestStorageAccess,
-            onFilesChanged = {
-                viewModel.refreshStorage()
-                viewModel.galleryController.refresh(false)
-                viewModel.videoController.refreshLibrary(false)
-            },
-            onOpenFolder = { folderPath ->
-                viewModel.loadDirectory(folderPath)
-                onSetActiveToolId(null)
-                viewModel.selectTab(1)
-            },
-            externalSearchQuery = searchQuery,
-            externalTypeFilter = searchTypeFilter,
-            onClearExternalSearch = { viewModel.clearSearchQuery() },
-            onDestinationChanged = onSetShareDestination,
-            initialStagedFiles = stagedShareFiles,
-            initialMode = TransferMode.REMOTE_SECURE,
-            stagedRequestKey = stagedShareRequestKey,
-            startInRemoteConfig = stagedShareFiles.isEmpty()
-        )
+        "remote_sharing", "secure_sharing" -> {
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                if (allIndexedOrLoadedFiles.isEmpty()) {
+                    viewModel.refreshStorage()
+                }
+            }
+            LinkUpSharePage(
+                allAvailableFiles = allIndexedOrLoadedFiles,
+                onBackToTools = { onSetActiveToolId(null) },
+                onRequestStoragePermission = requestStorageAccess,
+                onFilesChanged = {
+                    viewModel.refreshStorage()
+                    viewModel.galleryController.refresh(false)
+                    viewModel.videoController.refreshLibrary(false)
+                },
+                onOpenFolder = { folderPath ->
+                    viewModel.loadDirectory(folderPath)
+                    onSetActiveToolId(null)
+                    viewModel.selectTab(1)
+                },
+                externalSearchQuery = searchQuery,
+                externalTypeFilter = searchTypeFilter,
+                onClearExternalSearch = { viewModel.clearSearchQuery() },
+                onDestinationChanged = onSetShareDestination,
+                initialStagedFiles = stagedShareFiles,
+                initialMode = TransferMode.REMOTE_SECURE,
+                stagedRequestKey = stagedShareRequestKey,
+                startInRemoteConfig = stagedShareFiles.isEmpty()
+            )
+        }
 
         "batch_file_studio" -> BatchFileStudioScreen(
             allFiles = allIndexedOrLoadedFiles,

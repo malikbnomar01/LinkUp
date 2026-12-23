@@ -67,25 +67,31 @@ class MultilingualOnboardingTest {
     }
 
     @Test
-    fun supportedLanguagesContainExact30LanguagesWithNativeNames() {
-        val expectedCodes = listOf(
-            "en", "ar", "fr", "es", "pt", "de", "zh-CN", "zh-TW", "hi", "ru",
-            "ja", "ko", "it", "tr", "id", "bn", "ur", "nl", "vi", "sw",
-            "bg", "el", "ro", "pl", "cs", "sk", "hu", "sv", "nb", "da"
-        )
-        assertEquals(30, AppSettings.SUPPORTED_LANGUAGES.size)
+    fun supportedLanguagesContainExact8LanguagesWithNativeNamesAndFallbackToEnglish() {
+        val expectedCodes = listOf("en", "fr", "ar", "es", "de", "it", "ru", "bg")
+        assertEquals(8, AppSettings.SUPPORTED_LANGUAGES.size)
         assertEquals(expectedCodes, AppSettings.SUPPORTED_LANGUAGES.map { it.first })
         assertEquals("English", AppSettings.SUPPORTED_LANGUAGES[0].second)
-        assertEquals("العربية", AppSettings.SUPPORTED_LANGUAGES[1].second)
-        assertEquals("简体中文", AppSettings.SUPPORTED_LANGUAGES[6].second)
-        assertEquals("繁體中文", AppSettings.SUPPORTED_LANGUAGES[7].second)
-        assertEquals("اردو", AppSettings.SUPPORTED_LANGUAGES[16].second)
-        assertEquals("Norsk Bokmål", AppSettings.SUPPORTED_LANGUAGES[28].second)
+        assertEquals("Français", AppSettings.SUPPORTED_LANGUAGES[1].second)
+        assertEquals("العربية", AppSettings.SUPPORTED_LANGUAGES[2].second)
+        assertEquals("Български", AppSettings.SUPPORTED_LANGUAGES[7].second)
 
         assertTrue(LocaleHelper.isRtl("ar"))
-        assertTrue(LocaleHelper.isRtl("ur"))
+        assertFalse(LocaleHelper.isRtl("ur"))
         assertFalse(LocaleHelper.isRtl("en"))
-        assertFalse(LocaleHelper.isRtl("zh-CN"))
+        assertFalse(LocaleHelper.isRtl("bg"))
+
+        // Previously selected removed languages automatically fall back to English
+        assertEquals("en", LocaleHelper.normalizeLanguageTag("ja"))
+        assertEquals("en", LocaleHelper.normalizeLanguageTag("pt"))
+        assertEquals("en", LocaleHelper.normalizeLanguageTag("zh-CN"))
+        assertEquals("en", LocaleHelper.normalizeLanguageTag("ur"))
+        assertEquals("en", LocaleHelper.normalizeLanguageTag("da"))
+        context.getSharedPreferences("linkup_preferences", Context.MODE_PRIVATE)
+            .edit()
+            .putString("app_language_tag", "ja")
+            .apply()
+        assertEquals("en", LocaleHelper.getPersistedLanguageTag(context))
     }
 
     @Test
@@ -147,21 +153,24 @@ class MultilingualOnboardingTest {
     }
 
     @Test
-    fun all30LanguageOptionsScrollAndRenderCleanlyInOnboardingAndSettings() {
+    fun all8LanguageOptionsRenderCleanlyAndRemovedLanguagesAreHidden() {
         ActivityScenario.launch(MainActivity::class.java).use {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("intro_skip_button").performClick()
             composeRule.waitForIdle()
 
             composeRule.onNodeWithTag("onboarding_language_list")
-                .performScrollToNode(hasTestTag("onboarding_lang_option_da"))
-            composeRule.onNodeWithTag("onboarding_lang_option_da").assertIsDisplayed()
-            composeRule.onNodeWithText("Dansk").assertIsDisplayed()
+                .performScrollToNode(hasTestTag("onboarding_lang_option_bg"))
+            composeRule.onNodeWithTag("onboarding_lang_option_bg").assertIsDisplayed()
+            composeRule.onNodeWithText("Български").assertIsDisplayed()
+            composeRule.onAllNodesWithTag("onboarding_lang_option_ja").assertCountEquals(0)
+            composeRule.onAllNodesWithTag("onboarding_lang_option_pt").assertCountEquals(0)
+            composeRule.onAllNodesWithTag("onboarding_lang_option_da").assertCountEquals(0)
         }
     }
 
     @Test
-    fun settingsLanguageSwitchToUrduAppliesRtlImmediatelyWithoutRestart() {
+    fun settingsLanguageSwitchToArabicAppliesRtlImmediatelyWithoutRestart() {
         AuthManager.seedAuthenticatedSessionForTesting(context)
         ActivityScenario.launch(MainActivity::class.java).use {
             composeRule.waitForIdle()
@@ -171,13 +180,15 @@ class MultilingualOnboardingTest {
             composeRule.onNodeWithTag("setting_row_language").performClick()
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag("lang_option_ur")
+            composeRule.onAllNodesWithTag("lang_option_ja").assertCountEquals(0)
+            composeRule.onAllNodesWithTag("lang_option_ur").assertCountEquals(0)
+            composeRule.onNodeWithTag("lang_option_ar")
                 .performScrollTo()
                 .performClick()
             composeRule.waitForIdle()
 
-            assertEquals("ur", LocaleHelper.getPersistedLanguageTag(context))
-            assertEquals("ur", Locale.getDefault().language)
+            assertEquals("ar", LocaleHelper.getPersistedLanguageTag(context))
+            assertEquals("ar", Locale.getDefault().language)
         }
     }
 }

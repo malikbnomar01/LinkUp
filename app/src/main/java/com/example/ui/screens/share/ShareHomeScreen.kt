@@ -427,38 +427,13 @@ fun ShareHomeScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "Remote Share",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                if (activeRemoteSessions.isNotEmpty()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = Color(0xFF10B981).copy(alpha = 0.18f)
-                                    ) {
-                                        Text(
-                                            text = "${activeRemoteSessions.size} Active",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF10B981),
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            Text(
-                                text = "Send or receive over the internet • Auto-deletes in up to 8h",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = "Remote Share",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
 
                     Row(
@@ -500,23 +475,6 @@ fun ShareHomeScreen(
                                 "Receive",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isGolden) GoldenPrimary else Color(0xFF7C3AED)
-                            )
-                        }
-                    }
-
-                    if (activeRemoteSessions.isNotEmpty()) {
-                        TextButton(
-                            onClick = { shareManager.openRemoteShareHub() },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("remote_share_manage_btn")
-                        ) {
-                            Text(
-                                text = "Manage ${activeRemoteSessions.size} Active Share${if (activeRemoteSessions.size > 1) "s" else ""}",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
                                 color = if (isGolden) GoldenPrimary else Color(0xFF7C3AED)
                             )
                         }
