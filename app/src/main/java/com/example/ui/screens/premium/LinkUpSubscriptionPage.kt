@@ -183,8 +183,9 @@ fun LinkUpSubscriptionPage(
                             if (applied) {
                                 val updated = vaultManager.getVipMembershipSnapshot(vaultManager.getVerifiedNowMs())
                                 snapshot = updated
-                                statusSuccess = "${offer.title} verified! Active until ${updated.countdown.formattedExpiryDate}."
-                                onShowMessage(statusSuccess!!)
+                                val msg = "${offer.title} verified! Active until ${updated.countdown.formattedExpiryDate}."
+                                statusSuccess = msg
+                                onShowMessage(msg)
                             } else {
                                 statusError = "Payment verification failed. VIP access was not changed."
                             }
@@ -199,6 +200,8 @@ fun LinkUpSubscriptionPage(
                             statusError = purchaseResult.message
                         }
                     }
+                } catch (e: Exception) {
+                    statusError = "Unable to complete purchase right now: ${e.message ?: "Please try again."}"
                 } finally {
                     isProcessing = false
                     VaultManager.purchaseGuard.release()
@@ -233,12 +236,15 @@ fun LinkUpSubscriptionPage(
                         )
                         if (vaultManager.applyVerifiedVipResult(verified)) {
                             snapshot = vaultManager.getVipMembershipSnapshot(vaultManager.getVerifiedNowMs())
-                            statusSuccess = "VIP Membership restored and verified."
-                            onShowMessage(statusSuccess!!)
+                            val msg = "VIP Membership restored and verified."
+                            statusSuccess = msg
+                            onShowMessage(msg)
                         } else {
                             statusError = "Could not verify restored purchase."
                         }
                     }
+                } catch (e: Exception) {
+                    statusError = "Unable to restore purchases right now: ${e.message ?: "Please try again."}"
                 } finally {
                     isProcessing = false
                     VaultManager.purchaseGuard.release()
@@ -533,7 +539,8 @@ fun LinkUpSubscriptionPage(
             }
 
             // Verification / Error / Success Feedback
-            if (statusError != null) {
+            val errorText = statusError
+            if (errorText != null) {
                 item {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -544,7 +551,7 @@ fun LinkUpSubscriptionPage(
                             .testTag("vip_status_error")
                     ) {
                         Text(
-                            text = statusError!!,
+                            text = errorText,
                             fontSize = 12.sp,
                             color = if (isDark) Color(0xFFFCA5A5) else Color(0xFF991B1B),
                             modifier = Modifier.padding(12.dp)
@@ -552,7 +559,8 @@ fun LinkUpSubscriptionPage(
                     }
                 }
             }
-            if (statusSuccess != null) {
+            val successText = statusSuccess
+            if (successText != null) {
                 item {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -563,7 +571,7 @@ fun LinkUpSubscriptionPage(
                             .testTag("vip_status_success")
                     ) {
                         Text(
-                            text = statusSuccess!!,
+                            text = successText,
                             fontSize = 12.sp,
                             color = if (isDark) Color(0xFF6EE7B7) else Color(0xFF065F46),
                             modifier = Modifier.padding(12.dp)

@@ -186,7 +186,7 @@ fun ShareHomeScreen(
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = when {
-                                        activeHotspot != null -> "Hotspot: ${activeHotspot!!.ssid}"
+                                        activeHotspot != null -> "Hotspot: ${activeHotspot?.ssid.orEmpty()}"
                                         isLocalConnected -> "Encrypted offline LAN • $localIp"
                                         else -> "Enable Wi-Fi or start a Hotspot (no internet needed)"
                                     },
@@ -324,7 +324,7 @@ fun ShareHomeScreen(
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = storageStatus.permissionMessage!!,
+                            text = storageStatus.permissionMessage.orEmpty(),
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurface,
                             lineHeight = 15.sp,

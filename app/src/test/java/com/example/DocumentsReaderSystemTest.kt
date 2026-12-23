@@ -162,13 +162,18 @@ class DocumentsReaderSystemTest {
             composeRule.onNodeWithTag("home_screen").assertIsDisplayed()
             composeRule.onNodeWithTag("nav_tab_home").assertIsDisplayed()
 
-            // Navigate to Tools tab -> Documents Reader replaces PDF Reader
+            // Navigate to Tools tab -> unified Documents tool opens the same Documents screen
             composeRule.onNodeWithTag("nav_tab_tools").performClick()
             composeRule.waitForIdle()
             composeRule.onAllNodesWithTag("tool_card_pdf_reader").assertCountEquals(0)
-            composeRule.onNodeWithTag("tool_card_documents_reader").performScrollTo().assertIsDisplayed().performClick()
+            composeRule.onAllNodesWithTag("tool_card_documents_reader").assertCountEquals(0)
+            composeRule.onNodeWithTag("tool_card_quick_documents").performScrollTo().assertIsDisplayed().performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("documents_reader_screen").assertIsDisplayed()
+            composeRule.onNodeWithTag("documents_screen").assertIsDisplayed()
+
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("tools_screen").assertIsDisplayed()
         }
     }
 

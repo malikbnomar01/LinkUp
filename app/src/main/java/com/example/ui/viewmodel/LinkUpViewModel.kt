@@ -819,21 +819,37 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private var lastRouteOpenId: String? = null
+    private var lastRouteOpenAtMs: Long = 0L
+
     fun openSecondaryRoute(
         routeId: String,
         replaceRoot: Boolean = false,
         isLauncherShortcut: Boolean = false
     ) {
-        if (routeId.isBlank()) return
+        val rawRoute = routeId.trim()
+        if (rawRoute.isBlank()) return
+        val cleanedRoute = when (rawRoute) {
+            "documents", "documents_reader", "pdf_reader" -> "quick_documents"
+            else -> rawRoute
+        }
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!replaceRoot && cleanedRoute == lastRouteOpenId && (now - lastRouteOpenAtMs) < 250L &&
+            _activeToolId.value == cleanedRoute
+        ) {
+            return
+        }
+        lastRouteOpenId = cleanedRoute
+        lastRouteOpenAtMs = now
         resetSearchState()
         val nextStack = if (replaceRoot) {
-            listOf(routeId)
+            listOf(cleanedRoute)
         } else {
             val current = _secondaryRouteStack.value
-            if (current.lastOrNull() == routeId) {
+            if (current.lastOrNull() == cleanedRoute) {
                 current
             } else {
-                current.filterNot { it == routeId } + routeId
+                current.filterNot { it == cleanedRoute } + cleanedRoute
             }
         }
         _secondaryRouteStack.value = nextStack
@@ -859,7 +875,8 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         if (popped == "storage_analyzer" && "storage_analyzer" !in nextStack) {
             closeStorageAnalyzer()
         }
-        if ((popped == "documents_reader" || popped == "pdf_reader") &&
+        if ((popped == "quick_documents" || popped == "documents" || popped == "documents_reader" || popped == "pdf_reader") &&
+            "quick_documents" !in nextStack && "documents" !in nextStack &&
             "documents_reader" !in nextStack && "pdf_reader" !in nextStack
         ) {
             closeDocumentReader()
@@ -877,6 +894,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         }
         if ("storage_analyzer" in current) {
             closeStorageAnalyzer()
+        }
+        if (current.any { it == "quick_documents" || it == "documents" || it == "documents_reader" || it == "pdf_reader" }) {
+            closeDocumentReader()
         }
         _secondaryRouteStack.value = emptyList()
         _activeToolId.value = null
@@ -1324,12 +1344,19 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun loadDirectory(path: String) {
-        if (path.startsWith("/SD Card (Not") || path.startsWith("/USB OTG (Not")) return
+        if (path.isBlank() || path.startsWith("/SD Card (Not") || path.startsWith("/USB OTG (Not")) return
         _currentPath.value = path
         _selectedFiles.value = emptySet()
         loadDirectoryJob?.cancel()
         loadDirectoryJob = viewModelScope.launch {
-            val list = repository.listFiles(path, includeHidden = _showHiddenFiles.value)
+            val list = try {
+                repository.listFiles(path, includeHidden = _showHiddenFiles.value)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                showSnackbar("Unable to open folder: ${e.message ?: "Access unavailable"}")
+                emptyList()
+            }
             if (_currentPath.value == path) {
                 _filesInCurrentDir.value = list
             }
@@ -1337,16 +1364,20 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun navigateUp(): Boolean {
-        val current = File(_currentPath.value)
-        val deviceRoots = _storageDevices.value.map { it.mountPath.trimEnd('/') }.toSet()
-        val currentNorm = current.absolutePath.trimEnd('/')
-        if (currentNorm in deviceRoots || currentNorm == repository.getRootPath().trimEnd('/')) {
-            return false
+        return try {
+            val current = File(_currentPath.value)
+            val deviceRoots = _storageDevices.value.map { it.mountPath.trimEnd('/') }.toSet()
+            val currentNorm = current.absolutePath.trimEnd('/')
+            if (currentNorm in deviceRoots || currentNorm == repository.getRootPath().trimEnd('/')) {
+                return false
+            }
+            val parent = current.parentFile ?: return false
+            if (!parent.canRead()) return false
+            loadDirectory(parent.absolutePath)
+            true
+        } catch (_: Exception) {
+            false
         }
-        val parent = current.parentFile ?: return false
-        if (!parent.canRead()) return false
-        loadDirectory(parent.absolutePath)
-        return true
     }
 
     fun setViewMode(mode: ViewMode) {

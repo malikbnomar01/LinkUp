@@ -384,10 +384,11 @@ class VideoLibraryStore(
                     null
                 }
 
+                val probedDur = probed?.durationMs ?: 0L
                 val resolvedDuration = when {
-                    metadataChanged && (probed?.durationMs ?: 0L) > 0L -> probed!!.durationMs
+                    metadataChanged && probedDur > 0L -> probedDur
                     entry.durationMs > 0L -> entry.durationMs
-                    (probed?.durationMs ?: 0L) > 0L -> probed!!.durationMs
+                    probedDur > 0L -> probedDur
                     else -> meta?.durationMs ?: 0L
                 }
                 val resolvedWidth = if (entry.width > 0 && !metadataChanged) entry.width else probed?.width?.takeIf { it > 0 } ?: entry.width

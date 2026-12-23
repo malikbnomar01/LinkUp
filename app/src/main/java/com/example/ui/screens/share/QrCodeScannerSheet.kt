@@ -403,7 +403,7 @@ fun QrCodeScannerSheet(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = scanErrorMessage!!,
+                            text = scanErrorMessage.orEmpty(),
                             fontSize = 12.sp,
                             color = Color(0xFFFCA5A5),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -504,24 +504,9 @@ fun QrCodeScannerSheet(
 }
 
 private fun loadSoftwareBitmapFromUri(context: android.content.Context, uri: Uri): Bitmap? {
-    return try {
-        val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val source = ImageDecoder.createSource(context.contentResolver, uri)
-            ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
-                decoder.isMutableRequired = false
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            }
-        } else {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream)
-            }
-        }
-        if (raw != null && raw.config == Bitmap.Config.HARDWARE) {
-            raw.copy(Bitmap.Config.ARGB_8888, false)
-        } else {
-            raw
-        }
-    } catch (_: Exception) {
-        null
-    }
+    return com.example.util.SafeTextLoader.decodeSampledSoftwareBitmapFromUri(
+        context = context,
+        uri = uri,
+        maxDimensionPx = 1600
+    )
 }

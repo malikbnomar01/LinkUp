@@ -212,10 +212,11 @@ fun TransferResultsScreen(
                     badgeColor = badgeColor
                 )
 
+                val inv = remoteInvitation
                 Text(
                     text = when {
-                        isRemote && remoteInvitation != null ->
-                            "Restricted link active: ${remoteInvitation!!.shareUrl}\nCode: ${remoteInvitation!!.accessCode} • Expires in 24h (Limit: ${remoteInvitation!!.downloadLimit})"
+                        isRemote && inv != null ->
+                            "Restricted link active: ${inv.shareUrl}\nCode: ${inv.accessCode} • Expires in 24h (Limit: ${inv.downloadLimit})"
                         !isSuccess && !isPartial && nearbyProgress.statusMessage.isNotBlank() ->
                             nearbyProgress.statusMessage
                         isSender ->

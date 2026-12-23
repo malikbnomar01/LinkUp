@@ -1290,7 +1290,7 @@ class NearbyTransferEngine(
                     break
                 }
 
-                val cp = checkpointMap[item.fileId]!!
+                val cp = checkpointMap[item.fileId] ?: continue
                 val partFile = File(cp.partFilePath)
                 partFile.parentFile?.mkdirs()
 
@@ -1890,7 +1890,7 @@ class NearbyTransferEngine(
                     awaitIfPaused(dos, channel)
                     if (isCancelled.get()) break
 
-                    val cp = senderCheckpoints[item.fileId]!!
+                    val cp = senderCheckpoints[item.fileId] ?: continue
                     val startOffset = cp.bytesVerified.coerceAtLeast(0L)
                     var chunkIndex = if (startOffset > 0L) cp.lastVerifiedChunkIndex + 1 else 0
 

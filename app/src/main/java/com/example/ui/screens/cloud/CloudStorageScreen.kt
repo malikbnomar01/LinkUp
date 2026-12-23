@@ -291,9 +291,10 @@ fun CloudStorageScreen(
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (showVipLimitNotice != null) {
+                            val vipNotice = showVipLimitNotice
+                            if (vipNotice != null) {
                                 Text(
-                                    text = showVipLimitNotice!!,
+                                    text = vipNotice,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Color(0xFFF59E0B),

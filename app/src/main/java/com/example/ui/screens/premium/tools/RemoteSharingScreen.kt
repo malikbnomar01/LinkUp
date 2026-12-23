@@ -274,7 +274,8 @@ fun RemoteSharingScreen(
                             }
                         }
 
-                        if (qrBitmap != null) {
+                        val currentQr = qrBitmap
+                        if (currentQr != null) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -284,7 +285,7 @@ fun RemoteSharingScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Image(
-                                    bitmap = qrBitmap!!.asImageBitmap(),
+                                    bitmap = currentQr.asImageBitmap(),
                                     contentDescription = "SHA-256 verification QR code",
                                     modifier = Modifier.size(150.dp)
                                 )

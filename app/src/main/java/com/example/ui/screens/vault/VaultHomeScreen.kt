@@ -620,8 +620,8 @@ fun VaultHomeScreen(
     }
 
     // Dialog: Move to Folder
-    if (showMoveFolderDialog && itemToMove != null) {
-        val target = itemToMove!!
+    val target = itemToMove
+    if (showMoveFolderDialog && target != null) {
         AlertDialog(
             onDismissRequest = {
                 showMoveFolderDialog = false
@@ -707,12 +707,9 @@ fun VaultHomeScreen(
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Color(0xFF0D9488))
                         Text("Decrypting in memory...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else if (decryptedPreviewBytes != null && item.itemType == "IMAGE") {
-                        val bitmap = remember(decryptedPreviewBytes) {
-                            try {
-                                BitmapFactory.decodeByteArray(decryptedPreviewBytes, 0, decryptedPreviewBytes!!.size)
-                            } catch (e: Exception) {
-                                null
-                            }
+                        val previewBytes = decryptedPreviewBytes
+                        val bitmap = remember(previewBytes) {
+                            previewBytes?.let { com.example.util.SafeTextLoader.decodeSampledBitmapFromBytes(it, maxDimensionPx = 1280) }
                         }
                         if (bitmap != null) {
                             Image(
@@ -727,13 +724,14 @@ fun VaultHomeScreen(
                             Text("Image preview format not supported.", fontSize = 12.sp)
                         }
                     } else if (decryptedPreviewText != null) {
+                        val previewText = decryptedPreviewText.orEmpty()
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = decryptedPreviewText!!,
+                                text = previewText,
                                 fontSize = 12.sp,
                                 modifier = Modifier.padding(10.dp),
                                 maxLines = 10

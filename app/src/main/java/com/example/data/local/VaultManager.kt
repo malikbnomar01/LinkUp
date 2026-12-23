@@ -479,7 +479,7 @@ class VaultManager(private val context: Context) {
         val existingId = prefs.getString(KEY_PROMO_ID, null)
         val existingExpiry = prefs.getLong(KEY_PROMO_EXPIRES_AT_MS, 0L)
         if (existingId == promoId && existingExpiry > 0L) {
-            return getPromoOfferState(nowMs)!!
+            getPromoOfferState(nowMs)?.let { return it }
         }
         val expiry = nowMs + durationMs.coerceAtLeast(60_000L)
         prefs.edit()
@@ -488,7 +488,15 @@ class VaultManager(private val context: Context) {
             .putLong(KEY_PROMO_EXPIRES_AT_MS, expiry)
             .putBoolean(KEY_PROMO_EXPIRY_NOTIFIED, false)
             .apply()
-        return getPromoOfferState(nowMs)!!
+        return getPromoOfferState(nowMs) ?: VipPromoOfferState(
+            promoId = promoId,
+            title = VipConstants.DEFAULT_PROMO_TITLE,
+            description = VipConstants.DEFAULT_PROMO_DESC,
+            startedAtMs = nowMs,
+            expiresAtMs = expiry,
+            isExpired = nowMs >= expiry,
+            expiryNotified = false
+        )
     }
 
     fun getPromoOfferState(nowMs: Long = getVerifiedNowMs()): VipPromoOfferState? {

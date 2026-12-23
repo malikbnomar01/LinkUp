@@ -360,8 +360,9 @@ private fun EmailAuthScreen(
                     .testTag("auth_email_input")
             )
 
-            if (!errorMessage.isNullOrBlank()) {
-                AuthErrorBanner(message = errorMessage!!)
+            val curErr = errorMessage
+            if (!curErr.isNullOrBlank()) {
+                AuthErrorBanner(message = curErr)
             }
 
             Button(
@@ -664,9 +665,10 @@ private fun OtpVerificationScreen(
                 }
             }
 
-            if (!infoMessage.isNullOrBlank()) {
+            val curInfo = infoMessage
+            if (!curInfo.isNullOrBlank()) {
                 Text(
-                    text = infoMessage!!,
+                    text = curInfo,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = Color(0xFF10B981),
@@ -675,8 +677,9 @@ private fun OtpVerificationScreen(
                 )
             }
 
-            if (!errorMessage.isNullOrBlank()) {
-                AuthErrorBanner(message = errorMessage!!)
+            val curErr = errorMessage
+            if (!curErr.isNullOrBlank()) {
+                AuthErrorBanner(message = curErr)
             }
 
             Button(
@@ -853,8 +856,9 @@ private fun DeviceActiveConflictScreen(
                 lineHeight = 18.sp
             )
 
-            if (!recoveryError.isNullOrBlank()) {
-                AuthErrorBanner(message = recoveryError!!)
+            val curRecoveryErr = recoveryError
+            if (!curRecoveryErr.isNullOrBlank()) {
+                AuthErrorBanner(message = curRecoveryErr)
             }
 
             Button(

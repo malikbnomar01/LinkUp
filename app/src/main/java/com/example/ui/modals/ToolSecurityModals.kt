@@ -654,15 +654,16 @@ fun AllToolsHubModal(
                                 }
                             }
                         }
-                        if (checksumResult != null) {
+                        val curChecksum = checksumResult
+                        if (curChecksum != null) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(modifier = Modifier.padding(8.dp)) {
-                                    Text("MD5: ${checksumResult!!.first}", fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                                    Text("SHA-256: ${checksumResult!!.second.take(24)}...", fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                                    Text("MD5: ${curChecksum.first}", fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                                    Text("SHA-256: ${curChecksum.second.take(24)}...", fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                                 }
                             }
                         }

@@ -217,9 +217,9 @@ fun PdfProfessionalScreen(
                             listDirectoryItems = listDirectoryItems
                         )
 
-                        if (selectedPdfs.size == 1 && inspectedInfo != null) {
+                        val info = inspectedInfo
+                        if (selectedPdfs.size == 1 && info != null) {
                             val pdf = selectedPdfs.first()
-                            val info = inspectedInfo!!
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -557,9 +557,10 @@ fun PdfProfessionalScreen(
                                                     when (val res = onInspectPdf(pdf)) {
                                                         is ToolResult.Success -> {
                                                             inspectedInfo = res.data
-                                                            resultSuccess = "Verified ${res.data.pageCount} page(s) in ${pdf.name}"
+                                                            val msg = "Verified ${res.data.pageCount} page(s) in ${pdf.name}"
+                                                            resultSuccess = msg
                                                             resultOutputFile = File(pdf.path)
-                                                            sessionHistory.add(0, resultSuccess!!)
+                                                            sessionHistory.add(0, msg)
                                                         }
                                                         is ToolResult.Error -> resultError = res.message
                                                     }

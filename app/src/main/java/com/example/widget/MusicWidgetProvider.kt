@@ -13,33 +13,36 @@ import kotlinx.coroutines.launch
 
 class MusicWidgetProvider : AppWidgetProvider() {
 
-    private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        val controller = MusicPlaybackHolder.getController(context)
-        MusicWidgetUpdater.updateAppWidgets(context, appWidgetManager, appWidgetIds, controller.state.value)
+        val appContext = context.applicationContext ?: context
+        val controller = runCatching { MusicPlaybackHolder.getController(appContext) }.getOrNull() ?: return
+        runCatching {
+            MusicWidgetUpdater.updateAppWidgets(appContext, appWidgetManager, appWidgetIds, controller.state.value)
+        }
 
         if (controller.state.value.allTracks.isEmpty()) {
-            val pendingResult = try {
-                goAsync()
-            } catch (_: Throwable) {
-                null
-            }
+            val pendingResult = runCatching { goAsync() }.getOrNull()
             receiverScope.launch {
                 try {
                     controller.ensureLibraryLoadedFromStorage()
-                    MusicWidgetUpdater.updateAppWidgets(
-                        context,
-                        appWidgetManager,
-                        appWidgetIds,
-                        controller.state.value
-                    )
+                    runCatching {
+                        MusicWidgetUpdater.updateAppWidgets(
+                            appContext,
+                            appWidgetManager,
+                            appWidgetIds,
+                            controller.state.value
+                        )
+                    }
+                } catch (_: Throwable) {
+                    // Prevent uncaught exceptions from crashing the widget process
                 } finally {
-                    pendingResult?.finish()
+                    runCatching { pendingResult?.finish() }
                 }
             }
         }
@@ -52,11 +55,15 @@ class MusicWidgetProvider : AppWidgetProvider() {
         newOptions: android.os.Bundle
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        val controller = MusicPlaybackHolder.getController(context)
-        MusicWidgetUpdater.updateAppWidgets(context, appWidgetManager, intArrayOf(appWidgetId), controller.state.value)
+        val appContext = context.applicationContext ?: context
+        runCatching {
+            val controller = MusicPlaybackHolder.getController(appContext)
+            MusicWidgetUpdater.updateAppWidgets(appContext, appWidgetManager, intArrayOf(appWidgetId), controller.state.value)
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        val appContext = context.applicationContext ?: context
         val action = intent.action
         if (action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
@@ -64,23 +71,21 @@ class MusicWidgetProvider : AppWidgetProvider() {
             action == Intent.ACTION_MY_PACKAGE_REPLACED ||
             action == Intent.ACTION_CONFIGURATION_CHANGED
         ) {
-            val controller = MusicPlaybackHolder.getController(context)
-            MusicWidgetUpdater.updateAllWidgets(context, controller.state.value)
-            super.onReceive(context, intent)
+            runCatching {
+                val controller = MusicPlaybackHolder.getController(appContext)
+                MusicWidgetUpdater.updateAllWidgets(appContext, controller.state.value)
+            }
+            runCatching { super.onReceive(context, intent) }
             return
         }
         if (action == MusicWidgetUpdater.ACTION_PLAY_PAUSE ||
             action == MusicWidgetUpdater.ACTION_NEXT ||
             action == MusicWidgetUpdater.ACTION_PREVIOUS
         ) {
-            val pendingResult = try {
-                goAsync()
-            } catch (_: Throwable) {
-                null
-            }
+            val pendingResult = runCatching { goAsync() }.getOrNull()
             receiverScope.launch {
                 try {
-                    val controller = MusicPlaybackHolder.getController(context)
+                    val controller = MusicPlaybackHolder.getController(appContext)
                     if (controller.state.value.allTracks.isEmpty()) {
                         controller.ensureLibraryLoadedFromStorage()
                     }
@@ -90,19 +95,23 @@ class MusicWidgetProvider : AppWidgetProvider() {
                         MusicWidgetUpdater.ACTION_PREVIOUS -> controller.skipPrevious()
                     }
                     val updatedState = controller.state.value
-                    MusicWidgetUpdater.updateAllWidgets(context, updatedState)
-                    if (updatedState.isPlaying) {
-                        MusicPlaybackService.startOrUpdate(context)
-                    } else {
-                        MusicPlaybackService.stop(context)
+                    runCatching { MusicWidgetUpdater.updateAllWidgets(appContext, updatedState) }
+                    runCatching {
+                        if (updatedState.isPlaying) {
+                            MusicPlaybackService.startOrUpdate(appContext)
+                        } else {
+                            MusicPlaybackService.stop(appContext)
+                        }
                     }
+                } catch (_: Throwable) {
+                    // Prevent uncaught exceptions from crashing the widget process
                 } finally {
-                    pendingResult?.finish()
+                    runCatching { pendingResult?.finish() }
                 }
             }
             return
         }
-        super.onReceive(context, intent)
+        runCatching { super.onReceive(context, intent) }
     }
 
     companion object {

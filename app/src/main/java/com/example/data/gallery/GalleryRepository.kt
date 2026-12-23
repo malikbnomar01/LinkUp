@@ -283,7 +283,7 @@ class GalleryRepository(
                     ).toString()
 
                     val parentPath = when {
-                        fileObj?.parent != null -> fileObj.parent!!
+                        !fileObj?.parent.isNullOrBlank() -> fileObj?.parent.orEmpty()
                         reconstructedPath.contains('/') -> reconstructedPath.substringBeforeLast('/')
                         relPath.isNotBlank() -> "$rootPath/${relPath.trim('/')}".replace("//", "/")
                         else -> ""

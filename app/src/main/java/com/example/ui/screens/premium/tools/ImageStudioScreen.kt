@@ -180,10 +180,11 @@ fun ImageStudioScreen(
                             }
                         }
 
-                        if (selectedImage != null) {
+                        val curImg = selectedImage
+                        if (curImg != null) {
                             val dimsText = if (nativeW > 0 && nativeH > 0) "${nativeW}×${nativeH} px" else "Inspecting dimensions..."
                             Text(
-                                "${selectedImage!!.name} • $dimsText • ${selectedImage!!.formattedSize}",
+                                "${curImg.name} • $dimsText • ${curImg.formattedSize}",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
@@ -299,8 +300,8 @@ fun ImageStudioScreen(
                 }
             }
 
-            if (imageMeta != null) {
-                val meta = imageMeta!!
+            val meta = imageMeta
+            if (meta != null) {
                 item {
                     Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

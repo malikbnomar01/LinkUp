@@ -147,47 +147,63 @@ fun VideoPlayerPage(
     val isDark = com.example.ui.theme.LocalIsDarkTheme.current
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
 
-    val exoPlayer = remember { ExoPlayer.Builder(context).build() }
+    val exoPlayer = remember {
+        runCatching { ExoPlayer.Builder(context).build() }.getOrNull()
+    }
 
     DisposableEffect(exoPlayer) {
+        val player = exoPlayer ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                isPlaying = false
+                onShowMessage("Unable to play video: ${error.errorCodeName}")
+            }
         }
-        exoPlayer.addListener(listener)
+        player.addListener(listener)
         onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
+            runCatching { player.removeListener(listener) }
+            runCatching { player.release() }
         }
     }
 
-    LaunchedEffect(currentVideo) {
+    LaunchedEffect(currentVideo, exoPlayer) {
         videoInfo = null
         currentPosMs = 0L
         durationMs = 0L
         val target = currentVideo ?: return@LaunchedEffect
-        val item = buildMediaItem(target)
+        val item = runCatching { buildMediaItem(target) }.getOrNull()
         if (item != null) {
-            exoPlayer.setMediaItem(item)
-            exoPlayer.prepare()
-            exoPlayer.setPlaybackSpeed(playbackSpeed)
+            runCatching {
+                exoPlayer?.setMediaItem(item)
+                exoPlayer?.prepare()
+                exoPlayer?.setPlaybackSpeed(playbackSpeed)
+            }.onFailure { onShowMessage("Unable to open video: ${it.localizedMessage ?: "unknown error"}") }
         }
-        val infoRes = if (onInspectVideo != null) {
-            onInspectVideo(target)
-        } else {
-            mediaEngine.inspectVideo(File(target.path))
-        }
+        val infoRes = runCatching {
+            if (onInspectVideo != null) {
+                onInspectVideo(target)
+            } else {
+                mediaEngine.inspectVideo(File(target.path))
+            }
+        }.getOrNull()
         if (infoRes is ToolResult.Success) {
             videoInfo = infoRes.data
             if (infoRes.data.durationMs > 0L) durationMs = infoRes.data.durationMs
         }
     }
 
-    LaunchedEffect(isPlaying, currentVideo) {
-        while (true) {
-            currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val d = exoPlayer.duration
+    LaunchedEffect(isPlaying, currentVideo, exoPlayer) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        currentPosMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+        val initialDur = runCatching { player.duration }.getOrDefault(0L)
+        if (initialDur > 0L) durationMs = initialDur
+        while (isPlaying) {
+            currentPosMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+            val d = runCatching { player.duration }.getOrDefault(0L)
             if (d > 0L) durationMs = d
             delay(300)
         }
@@ -287,7 +303,7 @@ fun VideoPlayerPage(
                             value = sliderFraction,
                             onValueChange = { frac ->
                                 if (durationMs > 0L) {
-                                    exoPlayer.seekTo((frac * durationMs).toLong())
+                                    exoPlayer?.let { p -> runCatching { p.seekTo((frac * durationMs).toLong()) } }
                                 }
                             },
                             enabled = currentVideo != null && durationMs > 0L,
@@ -307,7 +323,7 @@ fun VideoPlayerPage(
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) }) {
+                            IconButton(onClick = { exoPlayer?.let { p -> runCatching { p.seekTo((p.currentPosition - 10_000L).coerceAtLeast(0L)) } } }) {
                                 Icon(Icons.Default.Replay10, contentDescription = stringResource(R.string.media_rewind_10s_desc))
                             }
                             IconButton(onClick = {
@@ -318,7 +334,7 @@ fun VideoPlayerPage(
                             }
                             IconButton(
                                 onClick = {
-                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                    exoPlayer?.let { p -> runCatching { if (p.isPlaying) p.pause() else p.play() } }
                                 },
                                 enabled = currentVideo != null,
                                 modifier = Modifier
@@ -339,7 +355,7 @@ fun VideoPlayerPage(
                             }) {
                                 Icon(Icons.Default.SkipNext, contentDescription = stringResource(R.string.media_next_video_desc))
                             }
-                            IconButton(onClick = { exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L) }) {
+                            IconButton(onClick = { exoPlayer?.let { p -> runCatching { p.seekTo(p.currentPosition + 10_000L) } } }) {
                                 Icon(Icons.Default.FastForward, contentDescription = stringResource(R.string.media_forward_10s_desc))
                             }
                         }
@@ -366,7 +382,7 @@ fun VideoPlayerPage(
                             verticalPadding = 4.dp,
                             onClick = {
                                 playbackSpeed = speed
-                                exoPlayer.setPlaybackSpeed(speed)
+                                exoPlayer?.let { p -> runCatching { p.setPlaybackSpeed(speed) } }
                             }
                         )
                     }
@@ -393,7 +409,7 @@ fun VideoPlayerPage(
                             .fillMaxWidth()
                             .clickable {
                                 currentVideo = vid
-                                exoPlayer.playWhenReady = true
+                                exoPlayer?.let { p -> runCatching { p.playWhenReady = true } }
                             }
                     ) {
                         Row(
@@ -443,46 +459,62 @@ fun MusicPlayerPage(
 
     val isDark = com.example.ui.theme.LocalIsDarkTheme.current
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
-    val exoPlayer = remember { ExoPlayer.Builder(context).build() }
+    val exoPlayer = remember {
+        runCatching { ExoPlayer.Builder(context).build() }.getOrNull()
+    }
 
     DisposableEffect(exoPlayer) {
+        val player = exoPlayer ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                isPlaying = false
+                onShowMessage("Unable to play audio: ${error.errorCodeName}")
+            }
         }
-        exoPlayer.addListener(listener)
+        player.addListener(listener)
         onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
+            runCatching { player.removeListener(listener) }
+            runCatching { player.release() }
         }
     }
 
-    LaunchedEffect(currentTrack) {
+    LaunchedEffect(currentTrack, exoPlayer) {
         audioInfo = null
         currentPosMs = 0L
         durationMs = 0L
         val track = currentTrack ?: return@LaunchedEffect
-        val item = buildMediaItem(track)
+        val item = runCatching { buildMediaItem(track) }.getOrNull()
         if (item != null) {
-            exoPlayer.setMediaItem(item)
-            exoPlayer.prepare()
+            runCatching {
+                exoPlayer?.setMediaItem(item)
+                exoPlayer?.prepare()
+            }.onFailure { onShowMessage("Unable to open track: ${it.localizedMessage ?: "unknown error"}") }
         }
-        val infoRes = if (onInspectAudio != null) {
-            onInspectAudio(track)
-        } else {
-            mediaEngine.inspectAudio(File(track.path))
-        }
+        val infoRes = runCatching {
+            if (onInspectAudio != null) {
+                onInspectAudio(track)
+            } else {
+                mediaEngine.inspectAudio(File(track.path))
+            }
+        }.getOrNull()
         if (infoRes is ToolResult.Success) {
             audioInfo = infoRes.data
             if (infoRes.data.durationMs > 0L) durationMs = infoRes.data.durationMs
         }
     }
 
-    LaunchedEffect(isPlaying, currentTrack) {
-        while (true) {
-            currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val d = exoPlayer.duration
+    LaunchedEffect(isPlaying, currentTrack, exoPlayer) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        currentPosMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+        val initialDur = runCatching { player.duration }.getOrDefault(0L)
+        if (initialDur > 0L) durationMs = initialDur
+        while (isPlaying) {
+            currentPosMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+            val d = runCatching { player.duration }.getOrDefault(0L)
             if (d > 0L) durationMs = d
             delay(300)
         }
@@ -585,7 +617,7 @@ fun MusicPlayerPage(
                         Slider(
                             value = sliderFraction,
                             onValueChange = { frac ->
-                                if (durationMs > 0L) exoPlayer.seekTo((frac * durationMs).toLong())
+                                if (durationMs > 0L) exoPlayer?.let { p -> runCatching { p.seekTo((frac * durationMs).toLong()) } }
                             },
                             enabled = currentTrack != null && durationMs > 0L,
                             modifier = Modifier.fillMaxWidth(),
@@ -606,7 +638,7 @@ fun MusicPlayerPage(
                         ) {
                             IconButton(onClick = {
                                 isShuffle = !isShuffle
-                                exoPlayer.shuffleModeEnabled = isShuffle
+                                exoPlayer?.let { p -> runCatching { p.shuffleModeEnabled = isShuffle } }
                             }) {
                                 Icon(Icons.Default.Shuffle, contentDescription = stringResource(R.string.media_shuffle_desc), tint = if (isShuffle) primaryAccent else Color.Gray)
                             }
@@ -618,7 +650,7 @@ fun MusicPlayerPage(
                             }
                             IconButton(
                                 onClick = {
-                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                    exoPlayer?.let { p -> runCatching { if (p.isPlaying) p.pause() else p.play() } }
                                 },
                                 enabled = currentTrack != null,
                                 modifier = Modifier
@@ -645,7 +677,7 @@ fun MusicPlayerPage(
                             }
                             IconButton(onClick = {
                                 isRepeat = !isRepeat
-                                exoPlayer.repeatMode = if (isRepeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                                exoPlayer?.let { p -> runCatching { p.repeatMode = if (isRepeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF } }
                             }) {
                                 Icon(Icons.Default.Repeat, contentDescription = stringResource(R.string.media_repeat_desc), tint = if (isRepeat) primaryAccent else Color.Gray)
                             }
@@ -674,7 +706,7 @@ fun MusicPlayerPage(
                             .fillMaxWidth()
                             .clickable {
                                 currentTrack = track
-                                exoPlayer.playWhenReady = true
+                                exoPlayer?.let { p -> runCatching { p.playWhenReady = true } }
                             }
                     ) {
                         Row(
@@ -916,25 +948,47 @@ fun VideoLecturePage(
 
     val isDark = com.example.ui.theme.LocalIsDarkTheme.current
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
-    val exoPlayer = remember { ExoPlayer.Builder(context).build() }
+    val exoPlayer = remember {
+        runCatching { ExoPlayer.Builder(context).build() }.getOrNull()
+    }
+    var isPlaying by remember { mutableStateOf(false) }
 
     DisposableEffect(exoPlayer) {
-        onDispose { exoPlayer.release() }
+        val player = exoPlayer ?: return@DisposableEffect onDispose {}
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                isPlaying = false
+                onShowMessage("Unable to play lecture video: ${error.errorCodeName}")
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            runCatching { player.removeListener(listener) }
+            runCatching { player.release() }
+        }
     }
 
-    LaunchedEffect(currentVideo) {
+    LaunchedEffect(currentVideo, exoPlayer) {
         currentVideo?.let { v ->
-            buildMediaItem(v)?.let {
-                exoPlayer.setMediaItem(it)
-                exoPlayer.prepare()
-                exoPlayer.setPlaybackSpeed(speed)
+            runCatching { buildMediaItem(v) }.getOrNull()?.let {
+                runCatching {
+                    exoPlayer?.setMediaItem(it)
+                    exoPlayer?.prepare()
+                    exoPlayer?.setPlaybackSpeed(speed)
+                }.onFailure { err -> onShowMessage("Unable to load video: ${err.localizedMessage ?: "unknown error"}") }
             }
         }
     }
 
-    LaunchedEffect(currentVideo) {
-        while (true) {
-            currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+    LaunchedEffect(isPlaying, currentVideo, exoPlayer) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        currentPosMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+        while (isPlaying) {
+            currentPosMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
             delay(400)
         }
     }
@@ -1012,7 +1066,7 @@ fun VideoLecturePage(
                             verticalPadding = 4.dp,
                             onClick = {
                                 speed = s
-                                exoPlayer.setPlaybackSpeed(s)
+                                exoPlayer?.let { p -> runCatching { p.setPlaybackSpeed(s) } }
                             }
                         )
                     }
@@ -1032,7 +1086,7 @@ fun VideoLecturePage(
                     Button(
                         onClick = {
                             if (noteText.isNotBlank()) {
-                                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                val pos = exoPlayer?.let { p -> runCatching { p.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L) } ?: currentPosMs
                                 notesList.add(
                                     TimestampedStudyNote(
                                         id = "n_${System.currentTimeMillis()}",
@@ -1111,8 +1165,12 @@ fun VideoLecturePage(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                exoPlayer.seekTo(note.timestampMs)
-                                exoPlayer.play()
+                                exoPlayer?.let { p ->
+                                    runCatching {
+                                        p.seekTo(note.timestampMs)
+                                        p.play()
+                                    }
+                                }
                             }
                     ) {
                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {

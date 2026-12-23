@@ -20,9 +20,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FolderZip
@@ -118,7 +118,7 @@ fun ToolsScreen(
             ToolDefinitionItem("gallery", R.string.tool_photo_gallery, Icons.Default.Image, Color(0xFF10B981)),
             ToolDefinitionItem("app_lock", R.string.tool_app_lock, Icons.Default.Security, Color(0xFF1E40AF)),
             ToolDefinitionItem("linkup_share", R.string.tool_linkup_share, Icons.Default.Share, Color(0xFF2563EB)),
-            ToolDefinitionItem("documents_reader", R.string.tool_documents_reader, Icons.AutoMirrored.Filled.MenuBook, Color(0xFF0284C7)),
+            ToolDefinitionItem("quick_documents", R.string.home_shortcut_documents, Icons.Default.Description, Color(0xFF0284C7)),
             ToolDefinitionItem("compress_zip", R.string.tool_zip_archive, Icons.Default.FolderZip, Color(0xFF7C3AED)),
             ToolDefinitionItem("applications_manager", R.string.tool_applications, Icons.Default.Apps, Color(0xFF10B981)),
             ToolDefinitionItem("recent_files", R.string.tool_recent_files, Icons.Default.History, Color(0xFF06B6D4))

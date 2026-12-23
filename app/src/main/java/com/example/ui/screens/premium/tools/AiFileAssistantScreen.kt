@@ -201,9 +201,10 @@ fun AiFileAssistantScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (attachedFile != null) {
+                                val currentAttached = attachedFile
+                                if (currentAttached != null) {
                                     Text(
-                                        text = "${attachedFile!!.formattedSize} • ${attachedFile!!.extension.uppercase()}",
+                                        text = "${currentAttached.formattedSize} • ${currentAttached.extension.uppercase()}",
                                         fontSize = 10.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

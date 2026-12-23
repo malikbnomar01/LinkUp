@@ -272,7 +272,7 @@ fun LargeFilesDiscoveryPage(
 
             when {
                 isLoading -> DiscoveryLoadingView(stringResource(R.string.discovery_scanning_large), accent)
-                errorMessage != null -> DiscoveryErrorView(errorMessage!!) { reloadNonce++ }
+                errorMessage != null -> DiscoveryErrorView(errorMessage.orEmpty()) { reloadNonce++ }
                 displayedFiles.isEmpty() -> {
                     if (rawFiles.isNotEmpty() && (externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL)) {
                         Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -525,7 +525,7 @@ fun DuplicateFilesDiscoveryPage(
 
             when {
                 isScanning -> DiscoveryLoadingView(stringResource(R.string.discovery_comparing_hashes), accent)
-                errorMessage != null -> DiscoveryErrorView(errorMessage!!) { scanNonce++ }
+                errorMessage != null -> DiscoveryErrorView(errorMessage.orEmpty()) { scanNonce++ }
                 filteredGroups.isEmpty() -> {
                     if (groups.isNotEmpty() && (externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL)) {
                         Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -803,7 +803,7 @@ fun EmptyFoldersDiscoveryPage(
 
             when {
                 isLoading -> DiscoveryLoadingView(stringResource(R.string.discovery_checking_empty_folders), accent)
-                errorMessage != null -> DiscoveryErrorView(errorMessage!!) { reloadNonce++ }
+                errorMessage != null -> DiscoveryErrorView(errorMessage.orEmpty()) { reloadNonce++ }
                 displayedFolders.isEmpty() -> {
                     if (rawFolders.isNotEmpty() && externalSearchQuery.isNotBlank()) {
                         Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1134,7 +1134,7 @@ fun OldDownloadsDiscoveryPage(
 
             when {
                 isLoading -> DiscoveryLoadingView(stringResource(R.string.discovery_scanning_downloads), accent)
-                errorMessage != null -> DiscoveryErrorView(errorMessage!!) { reloadNonce++ }
+                errorMessage != null -> DiscoveryErrorView(errorMessage.orEmpty()) { reloadNonce++ }
                 displayedFiles.isEmpty() -> {
                     if (rawFiles.isNotEmpty() && (externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL)) {
                         Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1365,7 +1365,7 @@ fun RecentlyModifiedDiscoveryPage(
 
             when {
                 isLoading -> DiscoveryLoadingView(stringResource(R.string.discovery_loading_recent), accent)
-                errorMessage != null -> DiscoveryErrorView(errorMessage!!) { reloadNonce++ }
+                errorMessage != null -> DiscoveryErrorView(errorMessage.orEmpty()) { reloadNonce++ }
                 displayedFiles.isEmpty() -> {
                     if (rawFiles.isNotEmpty() && (externalSearchQuery.isNotBlank() || externalTypeFilter != UnifiedSearchTypeFilter.ALL)) {
                         Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {

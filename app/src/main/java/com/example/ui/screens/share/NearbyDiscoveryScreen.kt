@@ -382,7 +382,7 @@ fun NearbyDiscoveryScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = qrConnectionError!!,
+                    text = qrConnectionError.orEmpty(),
                     fontSize = 12.sp,
                     color = Color(0xFFEF4444),
                     modifier = Modifier.padding(10.dp)
@@ -472,7 +472,7 @@ fun NearbyDiscoveryScreen(
 
         if (!p2pStatus.isNullOrBlank()) {
             Text(
-                text = p2pStatus!!,
+                text = p2pStatus.orEmpty(),
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 2.dp)

@@ -550,7 +550,7 @@ fun GalleryModal(
                     Icon(Icons.Default.Image, contentDescription = null, tint = Color(0xFFF59E0B))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        if (selectedImage != null) selectedImage!!.name else stringResource(R.string.modal_gallery_title_fmt, allImages.size),
+                        selectedImage?.name ?: stringResource(R.string.modal_gallery_title_fmt, allImages.size),
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
                         maxLines = 1,
@@ -563,7 +563,8 @@ fun GalleryModal(
             }
         },
         text = {
-            if (selectedImage != null) {
+            val activeImage = selectedImage
+            if (activeImage != null) {
                 // Fullscreen viewer with controls
                 Column(
                     modifier = Modifier.fillMaxSize(),
@@ -592,8 +593,8 @@ fun GalleryModal(
                                 modifier = Modifier.size(64.dp)
                             )
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text(selectedImage!!.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, textAlign = TextAlign.Center)
-                            Text(selectedImage!!.formattedSize, color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
+                            Text(activeImage.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, textAlign = TextAlign.Center)
+                            Text(activeImage.formattedSize, color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
                         }
                     }
 
@@ -615,7 +616,7 @@ fun GalleryModal(
                         IconButton(onClick = { rotationAngle = (rotationAngle + 90f) % 360f }) {
                             Icon(Icons.Default.RotateRight, contentDescription = stringResource(R.string.modal_gallery_rotate_90))
                         }
-                        IconButton(onClick = { onShare(selectedImage!!) }) {
+                        IconButton(onClick = { onShare(activeImage) }) {
                             Icon(Icons.Default.Share, contentDescription = stringResource(R.string.documents_menu_share))
                         }
                     }
@@ -633,9 +634,8 @@ fun GalleryModal(
 
                         Button(
                             onClick = {
-                                val img = selectedImage!!
                                 selectedImage = null
-                                onDelete(img)
+                                onDelete(activeImage)
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                         ) {

@@ -13,22 +13,22 @@ import kotlinx.coroutines.launch
 class TaskReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        val appContext = context.applicationContext
+        val appContext = context.applicationContext ?: context
         val action = intent.action ?: return
 
-        val pendingResult = goAsync()
+        val pendingResult = runCatching { goAsync() }.getOrNull()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 when (action) {
                     TaskReminderScheduler.ACTION_TASK_REMINDER_TRIGGER -> {
-                        val taskId = intent.getLongExtra(TaskReminderScheduler.EXTRA_TASK_ID, -1L)
-                        val scheduledTrigger = intent.getLongExtra(TaskReminderScheduler.EXTRA_TRIGGER_MILLIS, -1L)
+                        val taskId = runCatching { intent.getLongExtra(TaskReminderScheduler.EXTRA_TASK_ID, -1L) }.getOrDefault(-1L)
+                        val scheduledTrigger = runCatching { intent.getLongExtra(TaskReminderScheduler.EXTRA_TRIGGER_MILLIS, -1L) }.getOrDefault(-1L)
                         if (taskId > 0L) {
                             handleReminderTrigger(appContext, taskId, scheduledTrigger)
                         }
                     }
                     ACTION_COMPLETE_TASK_FROM_NOTIFICATION -> {
-                        val taskId = intent.getLongExtra(TaskNotificationHelper.EXTRA_TASK_ID, -1L)
+                        val taskId = runCatching { intent.getLongExtra(TaskNotificationHelper.EXTRA_TASK_ID, -1L) }.getOrDefault(-1L)
                         if (taskId > 0L) {
                             TaskNotificationHelper.cancelTaskNotification(appContext, taskId)
                             TaskRepository.getInstance(appContext).markTaskCompleted(taskId)
@@ -44,8 +44,10 @@ class TaskReminderReceiver : BroadcastReceiver() {
                         TasksWidgetUpdater.updateAllWidgetsSync(appContext)
                     }
                 }
+            } catch (_: Throwable) {
+                // Prevent background receiver crash on DB/Alarm/Notification errors
             } finally {
-                pendingResult?.finish()
+                runCatching { pendingResult?.finish() }
             }
         }
     }

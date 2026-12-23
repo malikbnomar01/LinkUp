@@ -1,11 +1,31 @@
 package com.example
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.data.local.HideActionOutcome
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
@@ -80,7 +100,7 @@ internal fun ActiveToolRouteHost(
         "video_player", "quick_videos", "videos",
         "music_player", "quick_music",
         "gallery", "quick_photos",
-        "video_lecture", "documents_reader", "pdf_reader",
+        "video_lecture",
         "pdf_tools", "compress_zip", "extract_archive",
         "file_converter", "image_editor", "text_editor",
         "storage_analyzer",
@@ -161,7 +181,7 @@ internal fun ActiveToolRouteHost(
         "file_history", "file_integrity", "network_storage",
         "automation_center", "file_comparison", "dual_pane_explorer",
         "developer_tools", "quick_applications", "applications_manager",
-        "quick_downloads", "quick_documents", "documents",
+        "quick_downloads", "quick_documents", "documents", "documents_reader", "pdf_reader",
         "quick_trash", "trash", "quick_favorite", "favorites",
         "quick_cloud_storage", "recent_files" -> {
             QuickAccessAndUtilityToolRoute(
@@ -180,6 +200,7 @@ internal fun ActiveToolRouteHost(
 
         else -> {
             LaunchedEffect(toolId) {
+                viewModel.showSnackbar("This page is not available right now.")
                 onSetActiveToolId(null)
             }
         }
@@ -444,30 +465,6 @@ private fun CoreAndMediaToolRoute(
             )
         }
 
-        "documents_reader", "pdf_reader" -> {
-            val readerDocuments = remember(allIndexedOrLoadedFiles) {
-                allIndexedOrLoadedFiles.filter {
-                    com.example.data.model.DocumentClassifier.isDocument(it)
-                }
-            }
-            DocumentsReaderScreen(
-                allDocuments = readerDocuments,
-                hasStoragePermission = permissionStatus.hasAnyAccess,
-                favoritePaths = favoritePaths,
-                contentEngine = viewModel.documentContentEngine,
-                progressStore = viewModel.documentProgressStore,
-                onRequestStoragePermission = requestStorageAccess,
-                onRefreshDocuments = { viewModel.refreshDocumentsIfNeeded() },
-                onOpenDocument = { doc -> viewModel.openDocumentReader(doc) },
-                onBack = {
-                    viewModel.closeDocumentReader()
-                    onSetActiveToolId(null)
-                },
-                externalSearchQuery = searchQuery,
-                onClearExternalSearch = { viewModel.clearSearchQuery() }
-            )
-        }
-
         "pdf_tools" -> {
             val pdfs = allIndexedOrLoadedFiles.filter {
                 !it.isDirectory && (it.extension.equals("pdf", true) || it.category == FileCategory.PDF)
@@ -564,20 +561,101 @@ private fun CoreAndMediaToolRoute(
         }
 
         "text_editor" -> {
-            TextEditorPage(
-                fileItem = activeTextEditorFile,
-                initialContent = activeTextEditorFile?.let {
-                    File(it.path).takeIf { f -> f.exists() && f.canRead() }?.readText()
-                } ?: "",
-                onSave = { existing, name, content, conflictAction ->
-                    viewModel.saveTextDocumentOp(existing, name, content, conflictAction)
-                },
-                onBack = {
-                    viewModel.closeTextEditor()
-                    onSetActiveToolId(null)
-                },
-                onShowMessage = { msg -> viewModel.showSnackbar(msg) }
-            )
+            val targetFile = activeTextEditorFile
+            var loadedContent by remember(targetFile?.path) { mutableStateOf("") }
+            var isLoadingFile by remember(targetFile?.path) { mutableStateOf(targetFile != null) }
+            var loadError by remember(targetFile?.path) { mutableStateOf<String?>(null) }
+            var retryNonce by remember(targetFile?.path) { mutableIntStateOf(0) }
+
+            LaunchedEffect(targetFile?.path, retryNonce) {
+                if (targetFile == null) {
+                    loadedContent = ""
+                    loadError = null
+                    isLoadingFile = false
+                    return@LaunchedEffect
+                }
+                isLoadingFile = true
+                loadError = null
+                val readResult = withContext(Dispatchers.IO) {
+                    com.example.util.SafeTextLoader.readBoundedText(File(targetFile.path))
+                }
+                if (readResult.errorMessage != null) {
+                    loadError = readResult.errorMessage
+                } else {
+                    loadedContent = readResult.text
+                    if (readResult.truncated) {
+                        viewModel.showSnackbar("File truncated to 512 KB for safe editing.")
+                    }
+                }
+                isLoadingFile = false
+            }
+
+            when {
+                isLoadingFile -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator()
+                            Text("Opening file...", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                loadError != null -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Could not open file",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = loadError.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Button(onClick = { retryNonce++ }) {
+                                Text("Retry")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.closeTextEditor()
+                                    onSetActiveToolId(null)
+                                }
+                            ) {
+                                Text("Go Back")
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    TextEditorPage(
+                        fileItem = targetFile,
+                        initialContent = loadedContent,
+                        onSave = { existing, name, content, conflictAction ->
+                            viewModel.saveTextDocumentOp(existing, name, content, conflictAction)
+                        },
+                        onBack = {
+                            viewModel.closeTextEditor()
+                            onSetActiveToolId(null)
+                        },
+                        onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+                    )
+                }
+            }
         }
 
         "storage_analyzer" -> {
@@ -1336,7 +1414,7 @@ private fun QuickAccessAndUtilityToolRoute(
             )
         }
 
-        "quick_documents", "documents" -> {
+        "quick_documents", "documents", "documents_reader", "pdf_reader" -> {
             LaunchedEffect(permissionStatus.hasAnyAccess) {
                 viewModel.refreshDocumentsIfNeeded()
             }
@@ -1356,7 +1434,10 @@ private fun QuickAccessAndUtilityToolRoute(
                 onCreateFolder = { parent, name -> viewModel.createFolderForPicker(parent, name) },
                 favoritePaths = favoritePaths,
                 onToggleFavorite = { doc -> viewModel.toggleFavorite(doc) },
-                onBack = { onSetActiveToolId(null) },
+                onBack = {
+                    viewModel.closeDocumentReader()
+                    onSetActiveToolId(null)
+                },
                 externalSearchQuery = searchQuery,
                 onClearExternalSearch = { viewModel.clearSearchQuery() }
             )

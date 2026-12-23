@@ -26,8 +26,8 @@ class TasksWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
-        val appContext = context.applicationContext
-        val pendingResult = goAsync()
+        val appContext = context.applicationContext ?: context
+        val pendingResult = runCatching { goAsync() }.getOrNull()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 TasksWidgetUpdater.updateAllWidgetsSync(
@@ -35,8 +35,10 @@ class TasksWidgetProvider : AppWidgetProvider() {
                     appWidgetManager = appWidgetManager,
                     appWidgetIds = appWidgetIds
                 )
+            } catch (_: Throwable) {
+                // Prevent widget process crash on DB/RemoteViews errors
             } finally {
-                pendingResult?.finish()
+                runCatching { pendingResult?.finish() }
             }
         }
     }
@@ -48,8 +50,8 @@ class TasksWidgetProvider : AppWidgetProvider() {
         newOptions: Bundle
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        val appContext = context.applicationContext
-        val pendingResult = goAsync()
+        val appContext = context.applicationContext ?: context
+        val pendingResult = runCatching { goAsync() }.getOrNull()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 TasksWidgetUpdater.updateAllWidgetsSync(
@@ -57,32 +59,36 @@ class TasksWidgetProvider : AppWidgetProvider() {
                     appWidgetManager = appWidgetManager,
                     appWidgetIds = intArrayOf(appWidgetId)
                 )
+            } catch (_: Throwable) {
+                // Prevent widget process crash on DB/RemoteViews errors
             } finally {
-                pendingResult?.finish()
+                runCatching { pendingResult?.finish() }
             }
         }
     }
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
-        val appContext = context.applicationContext
+        val appContext = context.applicationContext ?: context
         appWidgetIds.forEach { widgetId ->
-            TasksWidgetPrefs.clearWidgetConfig(appContext, widgetId)
+            runCatching { TasksWidgetPrefs.clearWidgetConfig(appContext, widgetId) }
         }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        val appContext = context.applicationContext
-        val widgetId = intent.getIntExtra(
-            TasksWidgetUpdater.EXTRA_APPWIDGET_ID,
-            AppWidgetManager.INVALID_APPWIDGET_ID
-        )
+        runCatching { super.onReceive(context, intent) }
+        val appContext = context.applicationContext ?: context
+        val widgetId = runCatching {
+            intent.getIntExtra(
+                TasksWidgetUpdater.EXTRA_APPWIDGET_ID,
+                AppWidgetManager.INVALID_APPWIDGET_ID
+            )
+        }.getOrDefault(AppWidgetManager.INVALID_APPWIDGET_ID)
         when (intent.action) {
             TasksWidgetUpdater.ACTION_TOGGLE_TASK_FROM_WIDGET -> {
-                val taskId = intent.getLongExtra(TasksWidgetUpdater.EXTRA_TASK_ID, -1L)
+                val taskId = runCatching { intent.getLongExtra(TasksWidgetUpdater.EXTRA_TASK_ID, -1L) }.getOrDefault(-1L)
                 if (taskId > 0L) {
-                    val pendingResult = goAsync()
+                    val pendingResult = runCatching { goAsync() }.getOrNull()
                     CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                         try {
                             if (VaultManager(appContext).isPremiumActive()) {
@@ -90,15 +96,17 @@ class TasksWidgetProvider : AppWidgetProvider() {
                             } else {
                                 TasksWidgetUpdater.updateAllWidgetsSync(appContext)
                             }
+                        } catch (_: Throwable) {
+                            // Prevent widget process crash
                         } finally {
-                            pendingResult?.finish()
+                            runCatching { pendingResult?.finish() }
                         }
                     }
                 }
             }
             TasksWidgetUpdater.ACTION_WIDGET_ITEM_CLICK -> {
-                val taskId = intent.getLongExtra(TasksWidgetUpdater.EXTRA_TASK_ID, -1L)
-                val itemAction = intent.getStringExtra(TasksWidgetUpdater.EXTRA_ITEM_ACTION)
+                val taskId = runCatching { intent.getLongExtra(TasksWidgetUpdater.EXTRA_TASK_ID, -1L) }.getOrDefault(-1L)
+                val itemAction = runCatching { intent.getStringExtra(TasksWidgetUpdater.EXTRA_ITEM_ACTION) }.getOrNull()
                 if (!VaultManager(appContext).isPremiumActive()) {
                     runCatching {
                         appContext.startActivity(TasksWidgetUpdater.createOpenSubscriptionIntent(appContext))
@@ -107,12 +115,14 @@ class TasksWidgetProvider : AppWidgetProvider() {
                     return
                 }
                 if (itemAction == TasksWidgetUpdater.ITEM_ACTION_TOGGLE && taskId > 0L) {
-                    val pendingResult = goAsync()
+                    val pendingResult = runCatching { goAsync() }.getOrNull()
                     CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                         try {
                             TaskRepository.getInstance(appContext).toggleTaskCompletion(taskId)
+                        } catch (_: Throwable) {
+                            // Prevent widget process crash
                         } finally {
-                            pendingResult?.finish()
+                            runCatching { pendingResult?.finish() }
                         }
                     }
                 } else if (taskId > 0L) {
@@ -122,15 +132,15 @@ class TasksWidgetProvider : AppWidgetProvider() {
                 }
             }
             TasksWidgetUpdater.ACTION_WIDGET_PREV_DATE -> {
-                TasksWidgetPrefs.shiftSelectedDate(appContext, widgetId, -1L)
+                runCatching { TasksWidgetPrefs.shiftSelectedDate(appContext, widgetId, -1L) }
                 refreshAsync(appContext)
             }
             TasksWidgetUpdater.ACTION_WIDGET_NEXT_DATE -> {
-                TasksWidgetPrefs.shiftSelectedDate(appContext, widgetId, 1L)
+                runCatching { TasksWidgetPrefs.shiftSelectedDate(appContext, widgetId, 1L) }
                 refreshAsync(appContext)
             }
             TasksWidgetUpdater.ACTION_WIDGET_TODAY_DATE -> {
-                TasksWidgetPrefs.setSelectedDate(appContext, widgetId, LocalDate.now())
+                runCatching { TasksWidgetPrefs.setSelectedDate(appContext, widgetId, LocalDate.now()) }
                 refreshAsync(appContext)
             }
             TasksWidgetUpdater.ACTION_WIDGET_REFRESH -> {
@@ -149,13 +159,15 @@ class TasksWidgetProvider : AppWidgetProvider() {
     }
 
     private fun refreshAsync(context: Context) {
-        val appContext = context.applicationContext
-        val pendingResult = goAsync()
+        val appContext = context.applicationContext ?: context
+        val pendingResult = runCatching { goAsync() }.getOrNull()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 TasksWidgetUpdater.updateAllWidgetsSync(appContext)
+            } catch (_: Throwable) {
+                // Prevent widget process crash
             } finally {
-                pendingResult?.finish()
+                runCatching { pendingResult?.finish() }
             }
         }
     }

@@ -205,46 +205,72 @@ fun QuickAccessVideosPage(
     var selectedSpeed by remember { mutableFloatStateOf(1.0f) }
 
     val exoPlayer = remember(context) {
-        ExoPlayer.Builder(context).build()
+        runCatching { ExoPlayer.Builder(context).build() }.getOrNull()
     }
 
     DisposableEffect(exoPlayer) {
+        val player = exoPlayer ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                isPlaying = false
+                android.widget.Toast.makeText(
+                    context,
+                    "Unable to play video: ${error.errorCodeName}",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
         }
-        exoPlayer.addListener(listener)
+        player.addListener(listener)
         onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
+            runCatching { player.removeListener(listener) }
+            runCatching { player.release() }
         }
     }
 
-    LaunchedEffect(selectedVideo) {
+    LaunchedEffect(selectedVideo, exoPlayer) {
         val vid = selectedVideo
         if (vid != null) {
-            val uri = vid.contentUriString?.let { Uri.parse(it) } ?: Uri.fromFile(File(vid.path))
-            exoPlayer.setMediaItem(MediaItem.fromUri(uri))
-            exoPlayer.prepare()
-            exoPlayer.setPlaybackSpeed(selectedSpeed)
-            videoMeta = when (val res = mediaEngine.inspectVideo(File(vid.path))) {
-                is ToolResult.Success -> res.data
-                is ToolResult.Error -> null
+            runCatching {
+                val uri = vid.contentUriString?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                    ?: Uri.fromFile(File(vid.path))
+                exoPlayer?.setMediaItem(MediaItem.fromUri(uri))
+                exoPlayer?.prepare()
+                exoPlayer?.setPlaybackSpeed(selectedSpeed)
+            }.onFailure {
+                android.widget.Toast.makeText(
+                    context,
+                    "Unable to open video: ${it.localizedMessage ?: "unknown error"}",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
             }
+            videoMeta = runCatching {
+                when (val res = mediaEngine.inspectVideo(File(vid.path))) {
+                    is ToolResult.Success -> res.data
+                    is ToolResult.Error -> null
+                }
+            }.getOrNull()
         } else {
-            exoPlayer.stop()
-            exoPlayer.clearMediaItems()
+            runCatching {
+                exoPlayer?.stop()
+                exoPlayer?.clearMediaItems()
+            }
             videoMeta = null
             positionMs = 0L
             durationMs = 0L
         }
     }
 
-    LaunchedEffect(exoPlayer, selectedVideo) {
-        while (isActive) {
-            durationMs = exoPlayer.duration.coerceAtLeast(0L)
-            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+    LaunchedEffect(exoPlayer, selectedVideo, isPlaying) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        durationMs = runCatching { player.duration.coerceAtLeast(0L) }.getOrDefault(0L)
+        positionMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+        while (isActive && isPlaying) {
+            durationMs = runCatching { player.duration.coerceAtLeast(0L) }.getOrDefault(0L)
+            positionMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
             delay(300L)
         }
     }
@@ -365,7 +391,7 @@ fun QuickAccessVideosPage(
                                 value = (positionMs.toFloat() / effectiveDur.toFloat()).coerceIn(0f, 1f),
                                 onValueChange = { frac ->
                                     if (durationMs > 0L) {
-                                        exoPlayer.seekTo((frac * durationMs).toLong())
+                                        exoPlayer?.let { p -> runCatching { p.seekTo((frac * durationMs).toLong()) } }
                                     }
                                 },
                                 enabled = selectedVideo != null && durationMs > 0L,
@@ -395,7 +421,7 @@ fun QuickAccessVideosPage(
                                     .clip(CircleShape)
                                     .background(Color(0xFFEC4899))
                                     .clickable(enabled = selectedVideo != null) {
-                                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                        exoPlayer?.let { p -> runCatching { if (p.isPlaying) p.pause() else p.play() } }
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -415,7 +441,7 @@ fun QuickAccessVideosPage(
                                             .background(if (selectedSpeed == spd) Color(0xFFEC4899) else Color(0xFF1E293B))
                                             .clickable {
                                                 selectedSpeed = spd
-                                                exoPlayer.setPlaybackSpeed(spd)
+                                                exoPlayer?.let { p -> runCatching { p.setPlaybackSpeed(spd) } }
                                             }
                                             .padding(horizontal = 8.dp, vertical = 4.dp)
                                     ) {
@@ -586,11 +612,12 @@ fun QuickAccessDocumentsPage(
             }
         } else if (ext in listOf("txt", "md", "csv", "json", "xml", "log", "kt", "java", "html", "css", "js", "ini", "yaml", "yml")) {
             val pages = withContext(Dispatchers.IO) {
-                runCatching {
-                    val raw = f.readText()
-                    if (raw.isEmpty()) listOf(context.getString(R.string.qa_doc_empty_text))
-                    else raw.chunked(800).take(100)
-                }.getOrElse { listOf(context.getString(R.string.qa_doc_read_error, it.message ?: "")) }
+                val read = com.example.util.SafeTextLoader.readBoundedText(f, maxChars = 80_000)
+                when {
+                    read.errorMessage != null -> listOf(context.getString(R.string.qa_doc_read_error, read.errorMessage))
+                    read.text.isEmpty() -> listOf(context.getString(R.string.qa_doc_empty_text))
+                    else -> read.text.chunked(800).take(100)
+                }
             }
             totalPages = pages.size.coerceAtLeast(1)
             val clamped = activePage.coerceIn(1, totalPages)
@@ -871,45 +898,73 @@ fun QuickAccessMusicPage(
     var isShuffle by remember { mutableStateOf(false) }
     var isRepeat by remember { mutableStateOf(false) }
 
-    val exoPlayer = remember(context) { ExoPlayer.Builder(context).build() }
+    val exoPlayer = remember(context) {
+        runCatching { ExoPlayer.Builder(context).build() }.getOrNull()
+    }
 
     DisposableEffect(exoPlayer) {
+        val player = exoPlayer ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                isPlaying = false
+                android.widget.Toast.makeText(
+                    context,
+                    "Unable to play audio: ${error.errorCodeName}",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
         }
-        exoPlayer.addListener(listener)
+        player.addListener(listener)
         onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
+            runCatching { player.removeListener(listener) }
+            runCatching { player.release() }
         }
     }
 
-    LaunchedEffect(currentTrack) {
+    LaunchedEffect(currentTrack, exoPlayer) {
         val trk = currentTrack
         if (trk != null) {
-            val uri = trk.contentUriString?.let { Uri.parse(it) } ?: Uri.fromFile(File(trk.path))
-            exoPlayer.setMediaItem(MediaItem.fromUri(uri))
-            exoPlayer.repeatMode = if (isRepeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-            exoPlayer.prepare()
-            audioMeta = when (val res = mediaEngine.inspectAudio(File(trk.path))) {
-                is ToolResult.Success -> res.data
-                is ToolResult.Error -> null
+            runCatching {
+                val uri = trk.contentUriString?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                    ?: Uri.fromFile(File(trk.path))
+                exoPlayer?.setMediaItem(MediaItem.fromUri(uri))
+                exoPlayer?.repeatMode = if (isRepeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                exoPlayer?.prepare()
+            }.onFailure {
+                android.widget.Toast.makeText(
+                    context,
+                    "Unable to open audio: ${it.localizedMessage ?: "unknown error"}",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
             }
+            audioMeta = runCatching {
+                when (val res = mediaEngine.inspectAudio(File(trk.path))) {
+                    is ToolResult.Success -> res.data
+                    is ToolResult.Error -> null
+                }
+            }.getOrNull()
         } else {
-            exoPlayer.stop()
-            exoPlayer.clearMediaItems()
+            runCatching {
+                exoPlayer?.stop()
+                exoPlayer?.clearMediaItems()
+            }
             audioMeta = null
             positionMs = 0L
             durationMs = 0L
         }
     }
 
-    LaunchedEffect(exoPlayer, currentTrack) {
-        while (isActive) {
-            durationMs = exoPlayer.duration.coerceAtLeast(0L)
-            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+    LaunchedEffect(exoPlayer, currentTrack, isPlaying) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        durationMs = runCatching { player.duration.coerceAtLeast(0L) }.getOrDefault(0L)
+        positionMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+        while (isActive && isPlaying) {
+            durationMs = runCatching { player.duration.coerceAtLeast(0L) }.getOrDefault(0L)
+            positionMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
             delay(300L)
         }
     }
@@ -1029,7 +1084,7 @@ fun QuickAccessMusicPage(
                             Slider(
                                 value = (positionMs.toFloat() / effectiveDur.toFloat()).coerceIn(0f, 1f),
                                 onValueChange = { frac ->
-                                    if (durationMs > 0L) exoPlayer.seekTo((frac * durationMs).toLong())
+                                    if (durationMs > 0L) exoPlayer?.let { p -> runCatching { p.seekTo((frac * durationMs).toLong()) } }
                                 },
                                 enabled = currentTrack != null && durationMs > 0L,
                                 colors = SliderDefaults.colors(
@@ -1075,7 +1130,7 @@ fun QuickAccessMusicPage(
                                     .clip(CircleShape)
                                     .background(if (currentTrack != null) Color(0xFFF97316) else Color.Gray)
                                     .clickable(enabled = currentTrack != null) {
-                                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                        exoPlayer?.let { p -> runCatching { if (p.isPlaying) p.pause() else p.play() } }
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1098,7 +1153,7 @@ fun QuickAccessMusicPage(
                             IconButton(
                                 onClick = {
                                     isRepeat = !isRepeat
-                                    exoPlayer.repeatMode = if (isRepeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                                    exoPlayer?.let { p -> runCatching { p.repeatMode = if (isRepeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF } }
                                 }
                             ) {
                                 Icon(
@@ -1157,7 +1212,7 @@ fun QuickAccessMusicPage(
                         .fillMaxWidth()
                         .clickable {
                             currentIndex = idx
-                            exoPlayer.playWhenReady = true
+                            exoPlayer?.let { p -> runCatching { p.playWhenReady = true } }
                         }
                 ) {
                     Row(

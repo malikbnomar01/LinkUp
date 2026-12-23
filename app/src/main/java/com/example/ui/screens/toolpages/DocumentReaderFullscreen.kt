@@ -359,34 +359,37 @@ fun FullScreenDocumentReader(
             }
 
             loadState is DocumentLoadResult.PdfReady || loadState is DocumentLoadResult.TextSectionsReady -> {
-                DocumentReaderViewportHost(
-                    loadState = loadState!!,
-                    pageViewMode = pageViewMode,
-                    currentPageIndex = currentPageIndex,
-                    initialScrollOffsetPx = currentScrollOffsetPx,
-                    zoomScale = zoomScale,
-                    brightness = brightness,
-                    navigationCommand = navigationCommand,
-                    contentEngine = contentEngine,
-                    primaryAccent = primaryAccent,
-                    onPageChanged = { idx, offsetPx, scrolling ->
-                        currentPageIndex = idx
-                        currentScrollOffsetPx = offsetPx
-                        if (!scrolling && totalUnits > 0 && restoredPositionForPath == activeDoc.path) {
-                            persistCurrentProgress(idx, offsetPx)
-                        }
-                    },
-                    onZoomCommit = { updatedZoom ->
-                        zoomScale = updatedZoom
-                        fitToWidth = kotlin.math.abs(updatedZoom - 1f) < 0.02f
-                        markUserInteraction()
-                    },
-                    onToggleFullScreen = {
-                        isFullScreenReading = !isFullScreenReading
-                        markUserInteraction()
-                    },
-                    onUserInteraction = { markUserInteraction() }
-                )
+                val activeLoadState = loadState
+                if (activeLoadState != null) {
+                    DocumentReaderViewportHost(
+                        loadState = activeLoadState,
+                        pageViewMode = pageViewMode,
+                        currentPageIndex = currentPageIndex,
+                        initialScrollOffsetPx = currentScrollOffsetPx,
+                        zoomScale = zoomScale,
+                        brightness = brightness,
+                        navigationCommand = navigationCommand,
+                        contentEngine = contentEngine,
+                        primaryAccent = primaryAccent,
+                        onPageChanged = { idx, offsetPx, scrolling ->
+                            currentPageIndex = idx
+                            currentScrollOffsetPx = offsetPx
+                            if (!scrolling && totalUnits > 0 && restoredPositionForPath == activeDoc.path) {
+                                persistCurrentProgress(idx, offsetPx)
+                            }
+                        },
+                        onZoomCommit = { updatedZoom ->
+                            zoomScale = updatedZoom
+                            fitToWidth = kotlin.math.abs(updatedZoom - 1f) < 0.02f
+                            markUserInteraction()
+                        },
+                        onToggleFullScreen = {
+                            isFullScreenReading = !isFullScreenReading
+                            markUserInteraction()
+                        },
+                        onUserInteraction = { markUserInteraction() }
+                    )
+                }
             }
 
             loadState is DocumentLoadResult.UnsupportedOrError -> {

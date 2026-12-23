@@ -142,8 +142,13 @@ fun BlockNoteDrawingScreen(
         savedDrawings = allSaved
         if (!existingDrawingJsonPath.isNullOrBlank()) {
             val loaded = withContext(Dispatchers.IO) {
-                val f = File(existingDrawingJsonPath)
-                if (f.exists()) DrawingDocument.fromJson(f.readText())?.copy(jsonPath = f.absolutePath) else null
+                runCatching {
+                    val f = File(existingDrawingJsonPath)
+                    if (!f.exists()) return@runCatching null
+                    val read = com.example.util.SafeTextLoader.readBoundedText(f, maxChars = 2 * 1024 * 1024)
+                    if (read.errorMessage != null || read.text.isBlank()) null
+                    else DrawingDocument.fromJson(read.text)?.copy(jsonPath = f.absolutePath)
+                }.getOrNull()
             }
             if (loaded != null) loadDrawing(loaded)
         }

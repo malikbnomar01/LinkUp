@@ -857,19 +857,15 @@ class MusicLibraryStore(private val context: Context) {
             }
             val isUnknownCachedArtist = cached.artist.equals("Unknown Artist", ignoreCase = true) ||
                 cached.artist == unknownArtist
-            val resolvedArtist = if (isUnknownCachedArtist && !candidate?.mediaArtist.isNullOrBlank()) {
-                candidate!!.mediaArtist!!
-            } else if (isUnknownCachedArtist) {
-                unknownArtist
+            val resolvedArtist = if (isUnknownCachedArtist) {
+                candidate?.mediaArtist?.takeIf { it.isNotBlank() } ?: unknownArtist
             } else {
                 cached.artist
             }
             val isUnknownCachedAlbum = cached.album.equals("Unknown Album", ignoreCase = true) ||
                 cached.album == unknownAlbum
-            val resolvedAlbum = if (isUnknownCachedAlbum && !candidate?.mediaAlbum.isNullOrBlank()) {
-                candidate!!.mediaAlbum!!
-            } else if (isUnknownCachedAlbum) {
-                unknownAlbum
+            val resolvedAlbum = if (isUnknownCachedAlbum) {
+                candidate?.mediaAlbum?.takeIf { it.isNotBlank() } ?: unknownAlbum
             } else {
                 cached.album
             }

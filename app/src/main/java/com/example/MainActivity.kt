@@ -246,11 +246,13 @@ class MainActivity : FragmentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        val st = viewModel.videoController.playbackState.value
-        if (st.isPlayerOpen && st.currentVideo != null && st.isPlaying &&
-            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
-        ) {
-            enterVideoPipMode()
+        runCatching {
+            val st = viewModel.videoController.playbackState.value
+            if (st.isPlayerOpen && st.currentVideo != null && st.isPlaying &&
+                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
+            ) {
+                enterVideoPipMode()
+            }
         }
     }
 
@@ -269,11 +271,14 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleWidgetLaunchIntent(launchIntent: Intent?) {
-        val remoteShareUri = launchIntent?.data
-        if (launchIntent?.action == Intent.ACTION_VIEW &&
+        if (launchIntent == null) return
+        try {
+        val remoteShareUri = launchIntent.data
+        if (launchIntent.action == Intent.ACTION_VIEW &&
             remoteShareUri != null &&
             remoteShareUri.scheme.equals("linkup", ignoreCase = true) &&
-            remoteShareUri.host.equals("remote-share", ignoreCase = true)
+            remoteShareUri.host.equals("remote-share", ignoreCase = true) &&
+            remoteShareUri.isHierarchical
         ) {
             val token = remoteShareUri.getQueryParameter("token").orEmpty().trim()
             if (Regex("^[A-Za-z0-9_-]{32,128}$").matches(token)) {
@@ -399,6 +404,9 @@ class MainActivity : FragmentActivity() {
                 pendingIncomingImageMime.value = launchIntent?.type
                 incomingImageCounter.value++
             }
+        }
+        } catch (_: Throwable) {
+            // Ignore malformed external/widget intents so launch never crashes
         }
     }
 }
@@ -1659,10 +1667,12 @@ fun MainAppContent(
                     onShowMessage = { msg -> viewModel.showSnackbar(msg) },
                     onClose = { viewModel.closeDocumentReader() }
                 )
-            } else if (activeToolId != null) {
-                ActiveToolRouteHost(
-                    toolId = activeToolId!!,
-                    viewModel = viewModel,
+            } else {
+                val currentToolId = activeToolId
+                if (currentToolId != null) {
+                    ActiveToolRouteHost(
+                        toolId = currentToolId,
+                        viewModel = viewModel,
                     allIndexedOrLoadedFiles = allIndexedOrLoadedFiles,
                     isPremiumActive = isPremiumActive,
                     activeGalleryInitialPath = activeGalleryInitialPath,
@@ -1713,8 +1723,8 @@ fun MainAppContent(
                         restoreTreePickerLauncher.launch(null)
                     },
                     onFileMoreClick = { file -> sheetFileItem = file }
-                )
-            } else {
+                    )
+                } else {
                 val perfProfile = com.example.util.LocalDevicePerformanceProfile.current
                 val transitionDuration = if (perfProfile.enableComplexAnimations && appSettings.animationsEnabled) 180 else 0
                 AnimatedContent(
@@ -2189,6 +2199,7 @@ fun MainAppContent(
                         )
                     }
                 }
+            }
             }
         }
     }

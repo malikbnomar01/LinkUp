@@ -138,22 +138,28 @@ fun AudioVideoStudioScreen(
 
     // Real ExoPlayer instance
     val exoPlayer = remember {
-        ExoPlayer.Builder(context).build()
+        runCatching { ExoPlayer.Builder(context).build() }.getOrNull()
     }
     var isPlaying by remember { mutableStateOf(false) }
     var currentPosMs by remember { mutableLongStateOf(0L) }
     var playerDurationMs by remember { mutableLongStateOf(0L) }
 
     DisposableEffect(exoPlayer) {
+        val player = exoPlayer ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                isPlaying = false
+                errorMessage = "Unable to preview media: ${error.errorCodeName}"
+            }
         }
-        exoPlayer.addListener(listener)
+        player.addListener(listener)
         onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
+            runCatching { player.removeListener(listener) }
+            runCatching { player.release() }
         }
     }
 
@@ -164,12 +170,16 @@ fun AudioVideoStudioScreen(
         if (med != null) {
             val f = File(med.path)
             if (f.exists()) {
-                exoPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(f)))
-                exoPlayer.prepare()
+                runCatching {
+                    exoPlayer?.setMediaItem(MediaItem.fromUri(Uri.fromFile(f)))
+                    exoPlayer?.prepare()
+                }.onFailure { errorMessage = "Unable to load media file: ${it.localizedMessage ?: "unknown error"}" }
             } else {
                 med.contentUriString?.let {
-                    exoPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(it)))
-                    exoPlayer.prepare()
+                    runCatching {
+                        exoPlayer?.setMediaItem(MediaItem.fromUri(Uri.parse(it)))
+                        exoPlayer?.prepare()
+                    }.onFailure { err -> errorMessage = "Unable to load media URI: ${err.localizedMessage ?: "unknown error"}" }
                 }
             }
             if (med.category == FileCategory.AUDIO) {
@@ -192,10 +202,14 @@ fun AudioVideoStudioScreen(
         }
     }
 
-    LaunchedEffect(isPlaying, selectedMedia) {
-        while (true) {
-            currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val d = exoPlayer.duration
+    LaunchedEffect(isPlaying, selectedMedia, exoPlayer) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        currentPosMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+        val initialDur = runCatching { player.duration }.getOrDefault(0L)
+        if (initialDur > 0) playerDurationMs = initialDur
+        while (isPlaying) {
+            currentPosMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+            val d = runCatching { player.duration }.getOrDefault(0L)
             if (d > 0) playerDurationMs = d
             delay(350)
         }
@@ -313,10 +327,13 @@ fun AudioVideoStudioScreen(
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(selectedMedia?.name ?: "No file selected", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val curVideoInfo = videoInfo
+                                        val curAudioInfo = audioInfo
+                                        val curMedia = selectedMedia
                                         val metaText = when {
-                                            videoInfo != null -> "${videoInfo!!.width}×${videoInfo!!.height} • ${videoInfo!!.mimeType} • ${videoInfo!!.bitrateBps / 1000} kbps • ${selectedMedia?.formattedSize}"
-                                            audioInfo != null -> "${audioInfo!!.artist} • ${audioInfo!!.mimeType} • ${audioInfo!!.bitrateBps / 1000} kbps • ${selectedMedia?.formattedSize}"
-                                            selectedMedia != null -> "Size: ${selectedMedia!!.formattedSize}"
+                                            curVideoInfo != null -> "${curVideoInfo.width}×${curVideoInfo.height} • ${curVideoInfo.mimeType} • ${curVideoInfo.bitrateBps / 1000} kbps • ${curMedia?.formattedSize}"
+                                            curAudioInfo != null -> "${curAudioInfo.artist} • ${curAudioInfo.mimeType} • ${curAudioInfo.bitrateBps / 1000} kbps • ${curMedia?.formattedSize}"
+                                            curMedia != null -> "Size: ${curMedia.formattedSize}"
                                             else -> "Select a video or audio file"
                                         }
                                         Text(metaText, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -328,12 +345,14 @@ fun AudioVideoStudioScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    IconButton(onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - 5000).coerceAtLeast(0)) }) {
+                                    IconButton(onClick = { exoPlayer?.let { p -> p.seekTo((p.currentPosition - 5000).coerceAtLeast(0)) } }) {
                                         Icon(Icons.Default.FastRewind, contentDescription = "Rewind 5s", tint = primaryColor)
                                     }
                                     IconButton(
                                         onClick = {
-                                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                            exoPlayer?.let { p ->
+                                                runCatching { if (p.isPlaying) p.pause() else p.play() }
+                                            }
                                         },
                                         modifier = Modifier
                                             .size(36.dp)
@@ -342,7 +361,7 @@ fun AudioVideoStudioScreen(
                                     ) {
                                         Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play/Pause", tint = Color.White)
                                     }
-                                    IconButton(onClick = { exoPlayer.seekTo(exoPlayer.currentPosition + 5000) }) {
+                                    IconButton(onClick = { exoPlayer?.let { p -> runCatching { p.seekTo(p.currentPosition + 5000) } } }) {
                                         Icon(Icons.Default.FastForward, contentDescription = "Forward 5s", tint = primaryColor)
                                     }
                                 }

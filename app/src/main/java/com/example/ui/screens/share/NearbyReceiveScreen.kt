@@ -200,7 +200,7 @@ fun NearbyReceiveScreen(
                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(22.dp))
                     Column {
                         Text("CONNECTED SUCCESSFULLY", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF10B981))
-                        Text("Paired with ${connectedPeer!!.deviceName}. Waiting for files…", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Paired with ${connectedPeer?.deviceName.orEmpty()}. Waiting for files…", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -412,23 +412,24 @@ fun NearbyReceiveScreen(
                     Text("Mobile Hotspot Mode", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 }
 
-                if (activeHotspot != null) {
+                val currentHotspot = activeHotspot
+                if (currentHotspot != null) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFF10B981).copy(alpha = 0.14f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("SSID: ${activeHotspot!!.ssid}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF10B981))
+                            Text("SSID: ${currentHotspot.ssid}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF10B981))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "Password: ${activeHotspot!!.passphrase.ifBlank { "(Open)" }}",
+                                    "Password: ${currentHotspot.passphrase.ifBlank { "(Open)" }}",
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
-                                    onClick = { clipboard.setText(AnnotatedString(activeHotspot!!.passphrase)) },
+                                    onClick = { clipboard.setText(AnnotatedString(currentHotspot.passphrase)) },
                                     modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(Icons.Default.ContentCopy, contentDescription = "Copy hotspot password", modifier = Modifier.size(16.dp))
@@ -457,14 +458,15 @@ fun NearbyReceiveScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 15.sp
                     )
-                    if (!hotspotError.isNullOrBlank()) {
+                    val curHotspotErr = hotspotError
+                    if (!curHotspotErr.isNullOrBlank()) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = Color(0xFFEF4444).copy(alpha = 0.12f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = hotspotError!!,
+                                text = curHotspotErr,
                                 fontSize = 11.sp,
                                 color = Color(0xFFEF4444),
                                 modifier = Modifier.padding(10.dp)
@@ -593,9 +595,10 @@ fun NearbyReceiveScreen(
     }
 
     // Explicit User Acceptance Modal with per-file selection & storage space check
-    if (pendingManifest != null) {
+    val activeManifest = pendingManifest
+    if (activeManifest != null) {
         IncomingManifestAcceptanceModal(
-            manifest = pendingManifest!!,
+            manifest = activeManifest,
             availableStorageBytes = availableBytes,
             isStorageInsufficient = storageInsufficient,
             isDark = isDark,

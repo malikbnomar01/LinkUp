@@ -303,12 +303,14 @@ fun PdfReaderPage(
                                 }
                             }
                             renderedBitmap != null -> {
-                                Image(
-                                    bitmap = renderedBitmap!!.asImageBitmap(),
-                                    contentDescription = stringResource(R.string.pdf_page_alt_fmt, currentPage),
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize().padding(4.dp)
-                                )
+                                renderedBitmap?.let { bmp ->
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = stringResource(R.string.pdf_page_alt_fmt, currentPage),
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize().padding(4.dp)
+                                    )
+                                }
                             }
                             else -> {
                                 Text(stringResource(R.string.pdf_select_below), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

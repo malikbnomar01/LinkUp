@@ -24,8 +24,8 @@ class BlockNoteWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
-        val appContext = context.applicationContext
-        val pendingResult = goAsync()
+        val appContext = context.applicationContext ?: context
+        val pendingResult = runCatching { goAsync() }.getOrNull()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 BlockNoteWidgetUpdater.updateAllWidgetsSync(
@@ -33,8 +33,10 @@ class BlockNoteWidgetProvider : AppWidgetProvider() {
                     appWidgetManager = appWidgetManager,
                     appWidgetIds = appWidgetIds
                 )
+            } catch (_: Throwable) {
+                // Prevent widget process crash on DB/RemoteViews errors
             } finally {
-                pendingResult?.finish()
+                runCatching { pendingResult?.finish() }
             }
         }
     }
@@ -46,8 +48,8 @@ class BlockNoteWidgetProvider : AppWidgetProvider() {
         newOptions: Bundle
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        val appContext = context.applicationContext
-        val pendingResult = goAsync()
+        val appContext = context.applicationContext ?: context
+        val pendingResult = runCatching { goAsync() }.getOrNull()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 BlockNoteWidgetUpdater.updateAllWidgetsSync(
@@ -55,26 +57,28 @@ class BlockNoteWidgetProvider : AppWidgetProvider() {
                     appWidgetManager = appWidgetManager,
                     appWidgetIds = intArrayOf(appWidgetId)
                 )
+            } catch (_: Throwable) {
+                // Prevent widget process crash on DB/RemoteViews errors
             } finally {
-                pendingResult?.finish()
+                runCatching { pendingResult?.finish() }
             }
         }
     }
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
-        val appContext = context.applicationContext
+        val appContext = context.applicationContext ?: context
         appWidgetIds.forEach { widgetId ->
-            BlockNoteWidgetPrefs.clearWidgetConfig(appContext, widgetId)
+            runCatching { BlockNoteWidgetPrefs.clearWidgetConfig(appContext, widgetId) }
         }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        val appContext = context.applicationContext
+        runCatching { super.onReceive(context, intent) }
+        val appContext = context.applicationContext ?: context
         when (intent.action) {
             BlockNoteWidgetUpdater.ACTION_BLOCK_NOTE_WIDGET_ITEM_CLICK -> {
-                val noteId = intent.getLongExtra(BlockNoteWidgetUpdater.EXTRA_BLOCK_NOTE_ID, -1L)
+                val noteId = runCatching { intent.getLongExtra(BlockNoteWidgetUpdater.EXTRA_BLOCK_NOTE_ID, -1L) }.getOrDefault(-1L)
                 if (!VaultManager(appContext).isPremiumActive()) {
                     runCatching {
                         appContext.startActivity(TasksWidgetUpdater.createOpenSubscriptionIntent(appContext))
@@ -104,13 +108,15 @@ class BlockNoteWidgetProvider : AppWidgetProvider() {
     }
 
     private fun refreshAsync(context: Context) {
-        val appContext = context.applicationContext
-        val pendingResult = goAsync()
+        val appContext = context.applicationContext ?: context
+        val pendingResult = runCatching { goAsync() }.getOrNull()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 BlockNoteWidgetUpdater.updateAllWidgetsSync(appContext)
+            } catch (_: Throwable) {
+                // Prevent widget process crash
             } finally {
-                pendingResult?.finish()
+                runCatching { pendingResult?.finish() }
             }
         }
     }

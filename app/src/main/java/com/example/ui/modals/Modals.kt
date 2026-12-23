@@ -601,9 +601,10 @@ fun PrivateVaultDialog(
                         modifier = Modifier.width(140.dp)
                     )
 
-                    if (errorMessage != null) {
+                    val curError = errorMessage
+                    if (curError != null) {
                         Spacer(modifier = Modifier.height(6.dp))
-                        Text(errorMessage!!, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                        Text(curError, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
                     }
 
                     if (vaultManager.isBiometricsEnabled()) {
@@ -699,8 +700,8 @@ fun TextEditorModal(
 ) {
     var fileName by remember { mutableStateOf(fileItem?.name ?: "New_Note.txt") }
     var content by remember {
-        val initialText = if (fileItem != null && File(fileItem.path).exists()) {
-            try { File(fileItem.path).readText() } catch (_: Exception) { "" }
+        val initialText = if (fileItem != null) {
+            com.example.util.SafeTextLoader.readBoundedText(File(fileItem.path), maxChars = 256 * 1024).text
         } else ""
         mutableStateOf(initialText)
     }
