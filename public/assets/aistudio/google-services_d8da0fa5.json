@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "923973625054",
+    "project_id": "linkup-78801",
+    "storage_bucket": "linkup-78801.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:923973625054:android:8b2abdaee8bdd628338e4f",
+        "android_client_info": {
+          "package_name": "malik.linkup"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBG6kvD2Ou6sm2ZxlIfMq7GxYJiIeomCK4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
