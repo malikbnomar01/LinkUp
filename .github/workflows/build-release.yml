@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Release APK (ARMv8 / arm64-v8a)
+    name: Build Release APK (arm64-v8a, armeabi-v7a, x86_64)
     runs-on: ubuntu-latest
 
     steps:
@@ -75,33 +75,65 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "Decoding release keystore from repository secret..."
             printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_FILE"
-            echo "STORE_PASSWORD=${SECRET_STORE_PASSWORD:-android}" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=${SECRET_KEY_PASSWORD:-android}" >> "$GITHUB_ENV"
-          elif [ -f "$KEYSTORE_FILE" ] && keytool -list -keystore "$KEYSTORE_FILE" -alias upload -storepass "${SECRET_STORE_PASSWORD:-android}" >/dev/null 2>&1; then
+            STORE_PW="${SECRET_STORE_PASSWORD:-android}"
+            KEY_PW="${SECRET_KEY_PASSWORD:-android}"
+            keytool -list -keystore "$KEYSTORE_FILE" -alias upload -storepass "$STORE_PW" >/dev/null
+            echo "STORE_PASSWORD=$STORE_PW" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KEY_PW" >> "$GITHUB_ENV"
+          elif [ -f "$KEYSTORE_FILE" ]; then
+            STORE_PW="${SECRET_STORE_PASSWORD:-android}"
+            KEY_PW="${SECRET_KEY_PASSWORD:-android}"
+            if ! keytool -list -keystore "$KEYSTORE_FILE" -alias upload -storepass "$STORE_PW" >/dev/null 2>&1; then
+              echo "::error::Existing release keystore '$KEYSTORE_FILE' failed verification for alias 'upload'. Check STORE_PASSWORD or KEYSTORE_BASE64 instead of generating a conflicting key."
+              exit 1
+            fi
             echo "Existing valid release keystore found with alias 'upload'; reusing it..."
-            echo "STORE_PASSWORD=${SECRET_STORE_PASSWORD:-android}" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=${SECRET_KEY_PASSWORD:-android}" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$STORE_PW" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KEY_PW" >> "$GITHUB_ENV"
           else
-            echo "Generating release keystore for CI build..."
-            rm -f "$KEYSTORE_FILE"
+            echo "::warning::No release keystore found; generating a new keystore for this build."
+            STORE_PW="android"
+            KEY_PW="android"
             keytool -genkeypair -v \
               -keystore "$KEYSTORE_FILE" \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -alias upload \
-              -storepass android -keypass android \
+              -storepass "$STORE_PW" -keypass "$KEY_PW" \
               -dname "CN=Android, OU=Android, O=Android, L=Mountain View, ST=California, C=US"
-            echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$STORE_PW" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KEY_PW" >> "$GITHUB_ENV"
           fi
+          echo "Release keystore fingerprints:"
+          keytool -list -v -keystore "$KEYSTORE_FILE" -alias upload -storepass "$STORE_PW" | grep -E "SHA1:|SHA256:" || true
           echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
 
-      - name: Build Release APK (arm64-v8a)
-        run: ./gradlew assembleRelease --stacktrace
+      - name: Build Release APK (Universal ABIs)
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Sign (v1+v2+v3) & Verify Release APK
+        run: |
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          BUILD_TOOLS_DIR="$(ls -d "${ANDROID_SDK_ROOT}/build-tools/"* | sort -V | tail -n 1)"
+          echo "Using build-tools: $BUILD_TOOLS_DIR"
+          test -f "$APK_PATH"
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-key-alias upload \
+            --ks-pass "pass:${STORE_PASSWORD}" \
+            --key-pass "pass:${KEY_PASSWORD}" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            "$APK_PATH"
+          "$BUILD_TOOLS_DIR/zipalign" -c -P 16 4 "$APK_PATH"
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs --min-sdk-version 24 --max-sdk-version 36 "$APK_PATH"
+          unzip -tq "$APK_PATH"
+          "$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_PATH" | grep -E "package:|sdkVersion:|targetSdkVersion:|launchable-activity:|native-code:"
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v5
         with:
-          name: LinkUp-Release-ARMv8
+          name: LinkUp-Release-APK
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30
@@ -116,6 +148,6 @@ jobs:
         with:
           tag_name: release-${{ steps.commit.outputs.sha }}
           name: "LinkUp Release (${{ steps.commit.outputs.sha }})"
-          body: "Automated ARMv8 (arm64-v8a) Release APK built from commit ${{ github.sha }} on ${{ github.ref_name }}."
+          body: "Automated Release APK (arm64-v8a, armeabi-v7a, x86_64) built and signed (v1+v2+v3) from commit ${{ github.sha }} on ${{ github.ref_name }}."
           files: app/build/outputs/apk/release/app-release.apk
           generate_release_notes: true

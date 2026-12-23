@@ -28,7 +28,11 @@
 -keep class com.example.widget.** { *; }
 -keep class com.example.music.MusicPlaybackService { *; }
 -keep class com.example.video.VideoPlaybackService { *; }
--keep class com.example.data.video.LinkUpCastOptionsProvider { *; }
+-keep class com.example.video.LinkUpCastOptionsProvider { *; }
+-keep class com.example.tasks.TaskReminderReceiver { *; }
+-keep class com.example.tasks.TaskQuickAddActivity { *; }
+-keep class com.example.share.service.LinkUpShareTransferService { *; }
+-keep class com.example.share.service.RemoteShareTransferService { *; }
 
 # Kotlin Coroutines & FastStartup
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
