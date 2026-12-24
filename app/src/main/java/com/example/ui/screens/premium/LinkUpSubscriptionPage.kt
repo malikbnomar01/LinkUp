@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shortcut
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.TaskAlt
@@ -383,7 +384,7 @@ fun LinkUpSubscriptionPage(
                         )
 
                         Text(
-                            text = "Unlock all 6 VIP Tools, Background Video Playback, Video Casting to TV, Golden VIP Theme, extended music playlists, and up to 5 Google Drive accounts.",
+                            text = "Unlock all 7 VIP Tools, Background Video Playback, Video Casting to TV, Golden VIP Theme, extended music playlists, and up to 5 Google Drive accounts.",
                             fontSize = 13.sp,
                             color = Color(0xFFE2E8F0),
                             textAlign = TextAlign.Center,
@@ -634,10 +635,10 @@ fun LinkUpSubscriptionPage(
                 }
             }
 
-            // Official 6 VIP Tools
+            // Official 7 VIP Tools
             item {
                 Text(
-                    text = "6 Official VIP Tools",
+                    text = "7 Official VIP Tools",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -647,6 +648,7 @@ fun LinkUpSubscriptionPage(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     VipBenefitRow("Tasks", "Plan reminders, widgets & recurring tasks", Icons.Default.TaskAlt, isVip)
                     VipBenefitRow("Hidden Items", "Protect private files & folders safely", Icons.Default.VisibilityOff, isVip)
+                    VipBenefitRow("App Lock", "Protect LinkUp with fingerprint & face biometrics", Icons.Default.Security, isVip)
                     VipBenefitRow("Files Converter", "Multi-format image, audio & document conversion", Icons.Default.Sync, isVip)
                     VipBenefitRow("Remote Share", "Internet file sharing with access controls", Icons.Default.Public, isVip)
                     VipBenefitRow("Block Note", "Rich notebooks, mind maps, sketches & backups", Icons.Default.EditNote, isVip)

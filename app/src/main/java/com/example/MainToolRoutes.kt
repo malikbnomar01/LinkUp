@@ -812,7 +812,13 @@ private fun CoreAndMediaToolRoute(
             }
         }
 
-        "app_lock" -> {
+        "app_lock" -> if (!isPremiumActive) {
+            LinkUpSubscriptionPage(
+                vaultManager = viewModel.vaultManager,
+                onBack = { onSetActiveToolId(null) },
+                onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+            )
+        } else {
             AppLockPage(
                 isAppLockEnabled = appSettings.appLockEnabled,
                 isFingerprintEnabled = appSettings.fingerprintEnabled,

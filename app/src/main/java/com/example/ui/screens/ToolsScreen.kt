@@ -116,7 +116,6 @@ fun ToolsScreen(
             ToolDefinitionItem("music_player", R.string.tool_music_player, Icons.Default.MusicNote, Color(0xFFF97316)),
             ToolDefinitionItem("video_player", R.string.tool_video_player, Icons.Default.PlayArrow, Color(0xFF8B5CF6)),
             ToolDefinitionItem("gallery", R.string.tool_photo_gallery, Icons.Default.Image, Color(0xFF10B981)),
-            ToolDefinitionItem("app_lock", R.string.tool_app_lock, Icons.Default.Security, Color(0xFF1E40AF)),
             ToolDefinitionItem("linkup_share", R.string.tool_linkup_share, Icons.Default.Share, Color(0xFF2563EB)),
             ToolDefinitionItem("quick_documents", R.string.home_shortcut_documents, Icons.Default.Description, Color(0xFF0284C7)),
             ToolDefinitionItem("compress_zip", R.string.tool_zip_archive, Icons.Default.FolderZip, Color(0xFF7C3AED)),
@@ -129,6 +128,7 @@ fun ToolsScreen(
         listOf(
             ToolDefinitionItem("tasks_tool", R.string.tool_tasks, Icons.Default.TaskAlt, Color(0xFF0284C7)),
             ToolDefinitionItem("hidden_files", R.string.tool_hidden_items, Icons.Default.VisibilityOff, Color(0xFF64748B)),
+            ToolDefinitionItem("app_lock", R.string.tool_app_lock, Icons.Default.Security, Color(0xFF1E40AF)),
             ToolDefinitionItem("premium_converter", R.string.tool_files_converter, Icons.Default.Sync, Color(0xFFF59E0B)),
             ToolDefinitionItem("remote_sharing", R.string.tool_remote_share, Icons.Default.Public, Color(0xFF3B82F6)),
             ToolDefinitionItem("block_note", R.string.tool_block_note, Icons.Default.EditNote, Color(0xFF10B981)),

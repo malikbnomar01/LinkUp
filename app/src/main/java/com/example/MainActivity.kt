@@ -1785,7 +1785,7 @@ fun MainAppContent(
                                 viewModel.openSecondaryRoute("storage_analyzer")
                             },
                             onOpenTool = { toolId ->
-                                if ((toolId == "tasks_tool" || toolId == "hidden_files" || toolId in setOf("block_note", "digital_notes", "notes")) && !viewModel.vaultManager.isPremiumActive()) {
+                                if ((toolId == "tasks_tool" || toolId == "hidden_files" || toolId == "app_lock" || toolId in setOf("block_note", "digital_notes", "notes")) && !viewModel.vaultManager.isPremiumActive()) {
                                     viewModel.openSecondaryRoute("subscription_page")
                                 } else {
                                     viewModel.openSecondaryRoute(toolId)
@@ -2062,7 +2062,7 @@ fun MainAppContent(
 
                         3 -> ToolsScreen(
                             onToolClick = { toolId ->
-                                if ((toolId == "tasks_tool" || toolId == "hidden_files" || toolId in setOf("block_note", "digital_notes", "notes")) && !viewModel.vaultManager.isPremiumActive()) {
+                                if ((toolId == "tasks_tool" || toolId == "hidden_files" || toolId == "app_lock" || toolId in setOf("block_note", "digital_notes", "notes")) && !viewModel.vaultManager.isPremiumActive()) {
                                     viewModel.openSecondaryRoute("subscription_page")
                                 } else {
                                     if (toolId == "storage_analyzer") {
@@ -2092,8 +2092,12 @@ fun MainAppContent(
                                 viewModel.showSnackbar(if (enabled) "Biometrics enabled" else "Biometrics disabled")
                             },
                             onToggleAppLock = { enabled ->
-                                viewModel.setAppLockEnabled(enabled)
-                                viewModel.showSnackbar(if (enabled) "App Lock enabled" else "App Lock disabled")
+                                if (enabled && !viewModel.vaultManager.isPremiumActive()) {
+                                    viewModel.openSecondaryRoute("subscription_page")
+                                } else {
+                                    viewModel.setAppLockEnabled(enabled)
+                                    viewModel.showSnackbar(if (enabled) "App Lock enabled" else "App Lock disabled")
+                                }
                             },
                             onOpenVaultPinChange = { viewModel.openSecondaryRoute("private_vault") },
                             onCleanCache = { viewModel.cleanJunkCache() },

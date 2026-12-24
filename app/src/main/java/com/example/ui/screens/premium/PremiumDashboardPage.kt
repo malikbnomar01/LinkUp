@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shortcut
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.TaskAlt
@@ -89,6 +90,7 @@ fun PremiumDashboardPage(
     val officialTools = listOf(
         OfficialVipToolRow("tasks_tool", "Tasks", "Smart reminders, recurrence & interactive widget", Icons.Default.TaskAlt, Color(0xFF0284C7)),
         OfficialVipToolRow("hidden_files", "Hidden Items", "Protect private files & folders safely", Icons.Default.VisibilityOff, Color(0xFF64748B)),
+        OfficialVipToolRow("app_lock", "App Lock", "Protect LinkUp with fingerprint & face biometrics", Icons.Default.Security, Color(0xFF1E40AF)),
         OfficialVipToolRow("premium_converter", "Files Converter", "Multi-format image, audio & document converter", Icons.Default.Sync, Color(0xFFF59E0B)),
         OfficialVipToolRow("remote_sharing", "Remote Share", "Internet file sharing with access controls", Icons.Default.Public, Color(0xFF3B82F6)),
         OfficialVipToolRow("block_note", "Block Note", "Rich notebooks, mind maps, sketches & backups", Icons.Default.EditNote, Color(0xFF10B981)),
@@ -97,7 +99,7 @@ fun PremiumDashboardPage(
 
     ToolPageLayout(
         title = "VIP Tools Dashboard",
-        subtitle = "6 official LinkUp VIP tools & benefits",
+        subtitle = "7 official LinkUp VIP tools & benefits",
         icon = Icons.Default.WorkspacePremium,
         iconBg = VipGold,
         onBack = onBack

@@ -98,6 +98,7 @@ class VipMembershipSystemTest {
             setOf(
                 "tasks_tool",
                 "hidden_files",
+                "app_lock",
                 "premium_converter",
                 "remote_sharing",
                 "block_note",
@@ -105,7 +106,7 @@ class VipMembershipSystemTest {
             ),
             VipConstants.OFFICIAL_VIP_TOOL_IDS
         )
-        assertEquals(6, VipConstants.OFFICIAL_VIP_TOOL_IDS.size)
+        assertEquals(7, VipConstants.OFFICIAL_VIP_TOOL_IDS.size)
         VipConstants.OFFICIAL_VIP_TOOL_IDS.forEach { id ->
             assertTrue(vaultManager.isVipTool(id))
             assertFalse(vaultManager.canAccessVipTool(id))

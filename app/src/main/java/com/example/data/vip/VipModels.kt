@@ -159,10 +159,11 @@ data class VipMembershipSnapshot(
 }
 
 object VipConstants {
-    /** Exact official 6 VIP tools shown in the VIP tab of ToolsScreen. */
+    /** Exact official 7 VIP tools shown in the VIP tab of ToolsScreen. */
     val OFFICIAL_VIP_TOOL_IDS: Set<String> = linkedSetOf(
         "tasks_tool",
         "hidden_files",
+        "app_lock",
         "premium_converter",
         "remote_sharing",
         "block_note",

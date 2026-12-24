@@ -558,7 +558,7 @@ fun AccountProfilePage(
                             }
                         } else {
                             Text(
-                                text = "Become a VIP Member to unlock all 6 VIP Tools, Background Video Playback, Video Casting to TV, Golden VIP Theme, extended playlists, and up to ${VipConstants.VIP_MAX_GOOGLE_DRIVE_ACCOUNTS} Google Drive accounts.",
+                                text = "Become a VIP Member to unlock all 7 VIP Tools, Background Video Playback, Video Casting to TV, Golden VIP Theme, extended playlists, and up to ${VipConstants.VIP_MAX_GOOGLE_DRIVE_ACCOUNTS} Google Drive accounts.",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -582,7 +582,7 @@ fun AccountProfilePage(
                         // Official VIP Benefits Summary
                         Text("VIP Benefits", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PremiumSituationRow("6 VIP Tools", "Tasks, Hidden Items, Files Converter, Remote Share, Block Note, Scan & Convert", isPremiumActive)
+                            PremiumSituationRow("7 VIP Tools", "Tasks, Hidden Items, App Lock, Files Converter, Remote Share, Block Note, Scan & Convert", isPremiumActive)
                             PremiumSituationRow("Background Video", "Continue playing video in background / screen-off", isPremiumActive)
                             PremiumSituationRow("Video Casting to TV", "Cast local videos to Google Cast & Android TV over Wi-Fi", isPremiumActive)
                             PremiumSituationRow("Golden VIP Theme", "Deep black & metallic gold theme in Appearance", isPremiumActive)
