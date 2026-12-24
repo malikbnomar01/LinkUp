@@ -67,6 +67,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.share.LinkUpShareManager
 import com.example.share.engine.RemoteReceiveUiState
 import com.example.share.engine.RemoteShareEngine
@@ -156,7 +158,7 @@ fun RemoteShareReceiveScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.ContentPaste,
-                                        contentDescription = "Paste link"
+                                        contentDescription = stringResource(R.string.share_paste_link_desc)
                                     )
                                 }
                             },
@@ -207,7 +209,7 @@ fun RemoteShareReceiveScreen(
                                 .height(52.dp)
                                 .testTag("remote_receive_continue_btn")
                         ) {
-                            Text("Continue", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.action_continue), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -306,7 +308,7 @@ fun RemoteShareReceiveScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Schedule,
-                                    contentDescription = "Remaining validity",
+                                    contentDescription = stringResource(R.string.share_remaining_validity_desc),
                                     tint = Color(0xFFF59E0B),
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -338,7 +340,7 @@ fun RemoteShareReceiveScreen(
                                     tint = Color(0xFFEF4444)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Deny", fontWeight = FontWeight.Bold, color = Color(0xFFEF4444))
+                                Text(stringResource(R.string.share_deny_btn), fontWeight = FontWeight.Bold, color = Color(0xFFEF4444))
                             }
                             Button(
                                 onClick = { shareManager.remoteEngine.acceptAndDownloadIncomingShare(onFilesChanged) },
@@ -358,7 +360,7 @@ fun RemoteShareReceiveScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Accept", fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.share_accept_btn), fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -437,7 +439,7 @@ fun RemoteShareReceiveScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Cancel", fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.action_cancel), fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -445,7 +447,11 @@ fun RemoteShareReceiveScreen(
 
             // Step 8: Receive – Completion
             is RemoteReceiveUiState.Completed -> {
-                val countLabel = if (state.files.size == 1) "1 item" else "${state.files.size} items"
+                val countLabel = if (state.files.size == 1) {
+                    stringResource(R.string.share_one_item)
+                } else {
+                    stringResource(R.string.share_items_count_fmt, state.files.size)
+                }
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = cardColor),
@@ -478,7 +484,7 @@ fun RemoteShareReceiveScreen(
                         }
 
                         Text(
-                            text = "Files received",
+                            text = stringResource(R.string.share_files_received_title),
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -528,7 +534,7 @@ fun RemoteShareReceiveScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Open Files", fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.share_open_files_btn), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -557,7 +563,7 @@ fun RemoteShareReceiveScreen(
                             modifier = Modifier.size(36.dp)
                         )
                         Text(
-                            text = "Declined",
+                            text = stringResource(R.string.share_declined_title),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -576,7 +582,7 @@ fun RemoteShareReceiveScreen(
                                 .fillMaxWidth()
                                 .height(48.dp)
                         ) {
-                            Text("OK", fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.action_ok), fontWeight = FontWeight.Bold)
                         }
                     }
                 }

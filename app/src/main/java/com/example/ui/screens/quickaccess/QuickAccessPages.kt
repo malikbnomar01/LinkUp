@@ -582,7 +582,7 @@ fun QuickAccessDocumentsPage(
     var selectedReadingMode by remember { mutableStateOf("Day") }
     var activePage by remember { mutableIntStateOf(1) }
     var totalPages by remember { mutableIntStateOf(1) }
-    var previewText by remember { mutableStateOf(context.getString(R.string.qa_doc_preview_default)) }
+    var previewText by remember(appPrefs.languageTag) { mutableStateOf(context.getString(R.string.qa_doc_preview_default)) }
 
     LaunchedEffect(selectedDoc, activePage, appPrefs.languageTag) {
         val doc = selectedDoc

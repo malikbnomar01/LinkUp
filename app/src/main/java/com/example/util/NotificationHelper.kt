@@ -48,6 +48,7 @@ object NotificationHelper {
 
     fun ensureChannels(context: Context, sound: TaskNotificationSound = TaskNotificationSound.AURORA_PING) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val localizedContext = LocaleHelper.withPersistedLocale(context)
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val soundUri = TaskSoundPlayer.soundUri(context, sound)
         val audioAttrs = AudioAttributes.Builder()
@@ -58,66 +59,66 @@ object NotificationHelper {
         val channels = listOf(
             NotificationChannel(
                 CHANNEL_TASKS,
-                context.getString(R.string.notif_channel_tasks),
+                localizedContext.getString(R.string.notif_channel_tasks),
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = context.getString(R.string.notif_channel_tasks_desc)
+                description = localizedContext.getString(R.string.notif_channel_tasks_desc)
                 if (soundUri != null) setSound(soundUri, audioAttrs)
             },
             NotificationChannel(
                 CHANNEL_TRANSFERS,
-                context.getString(R.string.notif_channel_transfers),
+                localizedContext.getString(R.string.notif_channel_transfers),
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = context.getString(R.string.notif_channel_transfers_desc)
+                description = localizedContext.getString(R.string.notif_channel_transfers_desc)
                 if (soundUri != null) setSound(soundUri, audioAttrs)
             },
             NotificationChannel(
                 CHANNEL_REMOTE_SHARE,
-                context.getString(R.string.notif_channel_remote_share),
+                localizedContext.getString(R.string.notif_channel_remote_share),
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = context.getString(R.string.notif_channel_remote_share_desc)
+                description = localizedContext.getString(R.string.notif_channel_remote_share_desc)
                 if (soundUri != null) setSound(soundUri, audioAttrs)
             },
             NotificationChannel(
                 CHANNEL_STORAGE,
-                context.getString(R.string.notif_channel_storage),
+                localizedContext.getString(R.string.notif_channel_storage),
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = context.getString(R.string.notif_channel_storage_desc)
+                description = localizedContext.getString(R.string.notif_channel_storage_desc)
                 if (soundUri != null) setSound(soundUri, audioAttrs)
             },
             NotificationChannel(
                 CHANNEL_SUBSCRIPTION,
-                context.getString(R.string.notif_channel_subscription),
+                localizedContext.getString(R.string.notif_channel_subscription),
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = context.getString(R.string.notif_channel_subscription_desc)
+                description = localizedContext.getString(R.string.notif_channel_subscription_desc)
                 if (soundUri != null) setSound(soundUri, audioAttrs)
             },
             NotificationChannel(
                 CHANNEL_UPDATES,
-                context.getString(R.string.notif_channel_updates),
+                localizedContext.getString(R.string.notif_channel_updates),
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = context.getString(R.string.notif_channel_updates_desc)
+                description = localizedContext.getString(R.string.notif_channel_updates_desc)
                 if (soundUri != null) setSound(soundUri, audioAttrs)
             },
             NotificationChannel(
                 CHANNEL_SECURITY,
-                context.getString(R.string.notif_channel_security),
+                localizedContext.getString(R.string.notif_channel_security),
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = context.getString(R.string.notif_channel_security_desc)
+                description = localizedContext.getString(R.string.notif_channel_security_desc)
                 if (soundUri != null) setSound(soundUri, audioAttrs)
             },
             NotificationChannel(
                 CHANNEL_GENERAL,
-                context.getString(R.string.notif_channel_general),
+                localizedContext.getString(R.string.notif_channel_general),
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = context.getString(R.string.notif_channel_general_desc)
+                description = localizedContext.getString(R.string.notif_channel_general_desc)
                 if (soundUri != null) setSound(soundUri, audioAttrs)
             }
         )

@@ -10,6 +10,7 @@ import android.os.Looper
 import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.gallery.GalleryController
 import com.example.data.gallery.GalleryDeletePromptRequest
 import com.example.data.gallery.GalleryImage
@@ -942,13 +943,13 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch {
                 settingsRepository.setThemeMode(AppThemeMode.BLACK)
             }
-            showSnackbar("VIP Membership expired. Returned to default theme.")
+            showSnackbar(localizedContext().getString(R.string.theme_golden_vip_expired))
         }
     }
 
     fun setThemeMode(mode: AppThemeMode) {
         if (mode == AppThemeMode.GOLDEN && !vaultManager.isVipActive()) {
-            showSnackbar("Golden Theme is exclusive to LinkUp VIP members.")
+            showSnackbar(localizedContext().getString(R.string.theme_golden_vip_only))
             return
         }
         _themeMode.value = mode
@@ -1027,7 +1028,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             recentFilesRepository.clearAll()
             _recentFiles.value = emptyList()
-            showSnackbar("Recent files history cleared")
+            showSnackbar(localizedContext().getString(R.string.vm_recent_cleared))
         }
     }
 
@@ -1108,7 +1109,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             _scanState.value = _scanState.value.copy(
                 isScanning = true,
                 progressFraction = 0.05f,
-                statusMessage = "Scanning device storage...",
+                statusMessage = localizedContext().getString(R.string.vm_scanning_storage),
                 errorMessage = null
             )
             try {
@@ -1144,20 +1145,26 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 if (!quiet) {
-                    showSnackbar("Indexed ${result.dashboardStats.totalFilesCount} files in ${result.dashboardStats.totalFoldersCount} folders")
+                    showSnackbar(
+                        localizedContext().getString(
+                            R.string.vm_indexed_summary_fmt,
+                            result.dashboardStats.totalFilesCount,
+                            result.dashboardStats.totalFoldersCount
+                        )
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: SecurityException) {
                 _scanState.value = _scanState.value.copy(
                     isScanning = false,
-                    statusMessage = "Storage permission required",
+                    statusMessage = localizedContext().getString(R.string.downloads_perm_desc),
                     errorMessage = e.message
                 )
             } catch (e: Exception) {
                 _scanState.value = _scanState.value.copy(
                     isScanning = false,
-                    statusMessage = "Scan interrupted",
+                    statusMessage = localizedContext().getString(R.string.vm_scan_interrupted),
                     errorMessage = e.message
                 )
             }
@@ -1174,7 +1181,11 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         loadDirectory(_currentPath.value)
         refreshDownloadsDirectory()
         refreshRecentFiles()
-        showSnackbar(if (next) "Showing hidden files & folders" else "Hidden files excluded from browser")
+        showSnackbar(
+            localizedContext().getString(
+                if (next) R.string.vm_showing_hidden else R.string.vm_hiding_hidden
+            )
+        )
     }
 
     fun getHiddenFiles(): List<FileItem> {
@@ -1269,7 +1280,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     _currentPath.value = "/SD Card (Not Mounted)"
                     _filesInCurrentDir.value = emptyList()
-                    showSnackbar("No accessible SD Card mounted")
+                    showSnackbar(localizedContext().getString(R.string.vm_no_sd_card))
                 }
             }
             StorageSource.USB -> {
@@ -1279,7 +1290,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     _currentPath.value = "/USB OTG (Not Connected)"
                     _filesInCurrentDir.value = emptyList()
-                    showSnackbar("No USB / OTG storage connected")
+                    showSnackbar(localizedContext().getString(R.string.vm_no_usb_otg))
                 }
             }
             StorageSource.GOOGLE_DRIVE -> {
@@ -1288,7 +1299,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 _filesInCurrentDir.value = gd?.files ?: emptyList()
             }
             StorageSource.ADD_STORAGE -> {
-                showSnackbar("Open Cloud Storage in Quick Access to connect Google Drive")
+                showSnackbar(localizedContext().getString(R.string.vm_open_cloud_quick_access))
             }
         }
     }
@@ -1443,7 +1454,11 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             galleryController.syncFavoriteFlagsFromStore()
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
-            showSnackbar(if (nowFav) "Added to Favorites" else "Removed from Favorites")
+            showSnackbar(
+                localizedContext().getString(
+                    if (nowFav) R.string.vm_added_favorites else R.string.vm_removed_favorites
+                )
+            )
         }
     }
 
@@ -1500,9 +1515,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             val success = repository.createFolder(_currentPath.value, folderName.trim())
             if (success) {
                 loadDirectory(_currentPath.value)
-                showSnackbar("Folder created")
+                showSnackbar(localizedContext().getString(R.string.vm_folder_created))
             } else {
-                showSnackbar("Could not create folder (permission or duplicate)")
+                showSnackbar(localizedContext().getString(R.string.vm_folder_create_failed))
             }
         }
     }
@@ -1514,9 +1529,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             if (success) {
                 loadDirectory(_currentPath.value)
                 refreshRecentFiles()
-                showSnackbar("Saved $finalName")
+                showSnackbar(localizedContext().getString(R.string.vm_saved_name_fmt, finalName))
             } else {
-                showSnackbar("Could not create file")
+                showSnackbar(localizedContext().getString(R.string.vm_file_create_failed))
             }
         }
     }
@@ -1535,9 +1550,9 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 loadDirectory(_currentPath.value)
                 refreshDownloadsDirectory()
                 refreshRecentFiles()
-                showSnackbar("Renamed to ${destFile.name}")
+                showSnackbar(localizedContext().getString(R.string.vm_renamed_to_fmt, destFile.name))
             } else {
-                showSnackbar("Rename failed")
+                showSnackbar(localizedContext().getString(R.string.vm_rename_failed))
             }
         }
     }
@@ -1723,7 +1738,10 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             val success = repository.compressFiles(items, outPath)
             clearSelection()
             loadDirectory(_currentPath.value)
-            showSnackbar(if (success) "Created $zipName" else "Compression failed")
+            showSnackbar(
+                if (success) localizedContext().getString(R.string.vm_created_zip_fmt, zipName)
+                else localizedContext().getString(R.string.vm_compression_failed)
+            )
         }
     }
 
@@ -1734,7 +1752,11 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             val success = repository.extractZip(fileItem.path, targetDir)
             if (success) triggerFullStorageScan(quiet = true)
             loadDirectory(_currentPath.value)
-            showSnackbar(if (success) "Extracted successfully" else "Extraction failed")
+            showSnackbar(
+                localizedContext().getString(
+                    if (success) R.string.vm_extracted_ok else R.string.vm_extraction_failed
+                )
+            )
         }
     }
 
@@ -1757,7 +1779,10 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 refreshDownloadsDirectory()
             }
             loadDirectory(_currentPath.value)
-            showSnackbar(if (ok) "Copied ${fileItem.name} to ${targetDir.name}" else "Copy failed")
+            showSnackbar(
+                if (ok) localizedContext().getString(R.string.vm_copied_to_fmt, fileItem.name, targetDir.name)
+                else localizedContext().getString(R.string.vm_copy_failed)
+            )
         }
     }
 
@@ -1788,7 +1813,10 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             loadDirectory(_currentPath.value)
             refreshDownloadsDirectory()
             refreshRecentFiles()
-            showSnackbar(if (destFile != null) "Moved ${fileItem.name} to ${targetDir.name}" else "Move failed")
+            showSnackbar(
+                if (destFile != null) localizedContext().getString(R.string.vm_moved_to_fmt, fileItem.name, targetDir.name)
+                else localizedContext().getString(R.string.vm_move_failed)
+            )
         }
     }
 
@@ -2194,7 +2222,11 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             favoriteRepository.setFavorite(track.toFileItem(), nowFav)
             loadDirectory(_currentPath.value)
             refreshRecentFiles()
-            showSnackbar(if (nowFav) "Added to Favorites" else "Removed from Favorites")
+            showSnackbar(
+                localizedContext().getString(
+                    if (nowFav) R.string.vm_added_favorites else R.string.vm_removed_favorites
+                )
+            )
         }
     }
 
@@ -2206,14 +2238,14 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     fun addNote(title: String, content: String, category: String = "NOTES") {
         viewModelScope.launch {
             noteRepository.insertNote(Note(title = title, content = content, category = category))
-            showSnackbar("Note saved")
+            showSnackbar(localizedContext().getString(R.string.vm_note_saved))
         }
     }
 
     fun deleteNote(note: Note) {
         viewModelScope.launch {
             noteRepository.deleteNote(note)
-            showSnackbar("Note deleted")
+            showSnackbar(localizedContext().getString(R.string.vm_note_deleted))
         }
     }
 
@@ -2255,21 +2287,21 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 repeatIntervalDays = repeatIntervalDays,
                 customSoundId = customSoundId
             )
-            showSnackbar("Task saved")
+            showSnackbar(localizedContext().getString(R.string.vm_task_saved))
         }
     }
 
     fun updateTask(task: TaskItem) {
         viewModelScope.launch {
             taskRepository.updateTask(task)
-            showSnackbar("Task updated")
+            showSnackbar(localizedContext().getString(R.string.vm_task_updated))
         }
     }
 
     fun moveTaskToDate(taskId: Long, targetDate: java.time.LocalDate) {
         viewModelScope.launch {
             taskRepository.moveTaskToDate(taskId, targetDate)
-            showSnackbar("Task moved")
+            showSnackbar(localizedContext().getString(R.string.vm_task_moved))
         }
     }
 
@@ -2282,7 +2314,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteTask(task: TaskItem) {
         viewModelScope.launch {
             taskRepository.deleteTask(task.id)
-            showSnackbar("Task deleted")
+            showSnackbar(localizedContext().getString(R.string.vm_task_deleted))
         }
     }
 
@@ -3174,12 +3206,12 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     fun scanHiddenItems(customRoots: List<File>? = null) {
         if (!vaultManager.isPremiumActive()) {
             hiddenRepository.clearScannedHiddenItems()
-            showSnackbar("VIP Membership required to scan Hidden Items.")
+            showSnackbar(localizedContext().getString(R.string.vm_hidden_vip_scan))
             return
         }
         if (customRoots == null && !hasStoragePermission()) {
             hiddenRepository.clearScannedHiddenItems()
-            showSnackbar("Storage permission required to scan hidden files and folders.")
+            showSnackbar(localizedContext().getString(R.string.vm_hidden_perm_scan))
             return
         }
         if (_isScanningHiddenItems.value) return
@@ -3886,8 +3918,10 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             settingsRepository.setLanguageTag(normalized)
             val localizedApp = LocaleHelper.withPersistedLocale(getApplication())
+            com.example.util.NotificationHelper.ensureChannels(localizedApp)
             com.example.shortcuts.LinkUpShortcutManager.registerDynamicShortcuts(localizedApp)
             com.example.widget.TasksWidgetUpdater.refreshAllWidgetsAsync(getApplication())
+            com.example.widget.BlockNoteWidgetUpdater.refreshAllWidgetsAsync(getApplication())
             com.example.widget.LinkUpHomeWidgetUpdater.refreshAllWidgetsAsync(getApplication())
             com.example.widget.MusicWidgetUpdater.updateAllWidgets(
                 getApplication(),

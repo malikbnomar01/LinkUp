@@ -62,6 +62,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.data.local.RemoteShareSessionEntity
 import com.example.share.LinkUpShareManager
 import com.example.share.engine.RemoteShareEngine
@@ -211,7 +213,7 @@ fun RemoteShareConfigScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Cancel", fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.action_cancel), fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -257,7 +259,7 @@ fun RemoteShareConfigScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Schedule,
-                                contentDescription = "Expiration time",
+                                contentDescription = stringResource(R.string.share_expiration_time_desc),
                                 tint = Color(0xFFF59E0B),
                                 modifier = Modifier.size(18.dp)
                             )
@@ -302,17 +304,22 @@ fun RemoteShareConfigScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (copiedFeedbackId == readyInvitation.invitationId) "Copied" else "Copy Link",
+                                    text = if (copiedFeedbackId == readyInvitation.invitationId) {
+                                        stringResource(R.string.share_copied)
+                                    } else {
+                                        stringResource(R.string.share_copy_link)
+                                    },
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1
                                 )
                             }
 
+                            val sharedFilesFallback = stringResource(R.string.share_shared_files_fallback)
                             Button(
                                 onClick = {
                                     shareManager.shareLinkWithSystemSheet(
                                         readyInvitation.shareUrl,
-                                        readyInvitation.fileManifest.items.firstOrNull()?.fileName ?: "Shared files"
+                                        readyInvitation.fileManifest.items.firstOrNull()?.fileName ?: sharedFilesFallback
                                     )
                                 },
                                 colors = ButtonDefaults.buttonColors(
@@ -331,7 +338,7 @@ fun RemoteShareConfigScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Share", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text(stringResource(R.string.favorites_share), fontWeight = FontWeight.SemiBold, maxLines = 1)
                             }
                         }
                     }
@@ -410,7 +417,7 @@ fun RemoteShareConfigScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Close,
-                                            contentDescription = "Remove ${file.fileName}",
+                                            contentDescription = stringResource(R.string.pdf_remove_file_desc, file.fileName),
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -442,7 +449,7 @@ fun RemoteShareConfigScreen(
                     ) {
                         Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Send", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.sec_nearby_send_btn), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -491,7 +498,7 @@ fun RemoteShareConfigScreen(
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Send", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.sec_nearby_send_btn), fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
 
                     OutlinedButton(
@@ -511,7 +518,7 @@ fun RemoteShareConfigScreen(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "Receive",
+                            text = stringResource(R.string.share_receive_btn),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface

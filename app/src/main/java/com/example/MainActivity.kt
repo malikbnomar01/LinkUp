@@ -55,6 +55,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -117,6 +118,7 @@ import com.example.ui.search.UnifiedSearchContext
 import com.example.ui.navigation.LinkUpNavigationState
 import com.example.ui.theme.LinkUpTheme
 import com.example.ui.viewmodel.LinkUpViewModel
+import com.example.util.LocaleHelper
 import com.example.data.local.AuthSessionState
 import com.example.data.local.canAccessApp
 import com.example.ui.screens.auth.AuthContainerPage
@@ -161,6 +163,10 @@ class MainActivity : FragmentActivity() {
     private val pendingCreateNewBlockNote = mutableStateOf(false)
     private val openSubscriptionCounter = mutableStateOf(0)
     private val openRemoteShareCounter = mutableStateOf(0)
+
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.example.util.LocaleHelper.withPersistedLocale(newBase))
+    }
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -240,7 +246,8 @@ class MainActivity : FragmentActivity() {
                 viewModel.videoController.setPipMode(true)
             }
         } else {
-            viewModel.showSnackbar(getString(R.string.msg_pip_requires_oreo))
+            val localized = com.example.util.LocaleHelper.applyLocaleToContext(this, viewModel.appSettings.value.languageTag)
+            viewModel.showSnackbar(localized.getString(R.string.msg_pip_requires_oreo))
         }
     }
 
@@ -2566,7 +2573,12 @@ fun MainAppContent(
             onAddTrackToPlaylist = { pid, path -> viewModel.musicController.addTrackToPlaylist(pid, path) },
             onCreatePlaylistAndAdd = { name, path ->
                 if (!viewModel.musicController.canCreatePlaylist()) {
-                    viewModel.showSnackbar("Free accounts can have up to ${com.example.data.vip.VipConstants.FREE_MAX_MUSIC_PLAYLISTS} playlists. Become a VIP Member for extended playlists.")
+                    viewModel.showSnackbar(
+                        LocaleHelper.applyLocaleToContext(context, appSettings.languageTag).getString(
+                            R.string.vip_playlist_limit_msg,
+                            com.example.data.vip.VipConstants.FREE_MAX_MUSIC_PLAYLISTS
+                        )
+                    )
                 } else {
                     viewModel.musicController.createPlaylist(name, listOf(path))
                 }
@@ -3121,7 +3133,7 @@ internal fun AppLockGateOverlay(
                         .testTag("app_lock_gate_retry_button"),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Retry Biometric Check", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.app_lock_retry_biometric), fontWeight = FontWeight.Bold)
                 }
             }
         }

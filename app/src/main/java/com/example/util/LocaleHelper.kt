@@ -56,16 +56,16 @@ object LocaleHelper {
     fun persistLanguageTagSync(context: Context, languageTag: String) {
         val normalized = normalizeLanguageTag(languageTag)
         Locale.setDefault(toLocale(normalized))
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val target = context.applicationContext ?: context
+        target.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_LANGUAGE_TAG, normalized)
             .apply()
     }
 
     fun getPersistedLanguageTag(context: Context): String {
-        val prefs = context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val target = context.applicationContext ?: context
+        val prefs = target.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val stored = prefs.getString(KEY_LANGUAGE_TAG, "en")
         val normalized = normalizeLanguageTag(stored)
         if (!stored.isNullOrBlank() && !stored.equals(normalized, ignoreCase = true)) {

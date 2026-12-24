@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LinkUp</string>
-
-    <!-- Navigation & Top Bar -->
     <string name="nav_explore">Explore</string>
     <string name="nav_files">Files</string>
     <string name="nav_home">Home</string>
@@ -10,8 +8,6 @@
     <string name="nav_settings">Settings</string>
     <string name="action_search">Search</string>
     <string name="action_premium">VIP</string>
-
-    <!-- Common Actions & Dialogs -->
     <string name="action_cancel">Cancel</string>
     <string name="action_save">Save</string>
     <string name="action_delete">Delete</string>
@@ -27,8 +23,6 @@
     <string name="open_with_no_apps">No other compatible image viewer apps found on this device.</string>
     <string name="open_with_default_settings">Default app settings</string>
     <string name="open_with_default_settings_desc">Change Android default viewer settings if desired</string>
-
-    <!-- Settings Main Hub -->
     <string name="settings_title">Settings</string>
     <string name="settings_subtitle">Manage your account, privacy and app preferences.</string>
     <string name="settings_row_account">Account</string>
@@ -48,8 +42,6 @@
     <string name="settings_row_about">About</string>
     <string name="settings_logout">Log Out</string>
     <string name="settings_logout_confirm">Are you sure you want to log out of your LinkUp account?</string>
-
-    <!-- Settings Subpage Titles -->
     <string name="subpage_privacy_title">Privacy &amp; Security</string>
     <string name="subpage_notifications_title">Notifications</string>
     <string name="subpage_appearance_title">Appearance</string>
@@ -58,27 +50,19 @@
     <string name="subpage_help_title">Help &amp; Support</string>
     <string name="subpage_about_title">About LinkUp</string>
     <string name="subpage_account_title">Account &amp; Profile</string>
-
-    <!-- Language & Region Strings -->
     <string name="lang_select_header">Select Application Language</string>
     <string name="lang_time_date_header">Time &amp; Date Formatting</string>
     <string name="lang_24_hour">24-Hour Time Format</string>
     <string name="lang_date_pattern">Date Pattern</string>
-
-    <!-- Appearance Strings -->
     <string name="appearance_theme_selection">Theme Selection</string>
     <string name="appearance_accent_highlights">Accent Color Highlights</string>
     <string name="appearance_visual_effects">Visual &amp; Glassmorphic Effects</string>
-
-    <!-- Notifications Strings -->
     <string name="notif_allow_push">Allow Push Notifications</string>
     <string name="notif_triggers">Notification Triggers</string>
     <string name="notif_sound_vibration">Sound &amp; Vibration</string>
     <string name="notif_send_test">Send Test Notification</string>
     <string name="notif_test_title">LinkUp Alert</string>
     <string name="notif_test_body">Notifications are active and ready for file events.</string>
-
-    <!-- Files & Home Screens -->
     <string name="files_folder_empty">This folder is empty</string>
     <string name="files_new_folder">New Folder</string>
     <string name="files_new_file">New Text File</string>
@@ -86,9 +70,6 @@
     <string name="files_delete_confirm_title">Delete Confirmation</string>
     <string name="tools_title">Tools</string>
     <string name="home_recent_files">Recent Files</string>
-    <string name="home_device_storage">Device Storage</string>
-
-    <!-- Trash & Recycle Bin -->
     <string name="trash_title">Trash</string>
     <string name="trash_empty_title">Trash is empty</string>
     <string name="trash_empty_message">Deleted files and folders will appear here.</string>
@@ -99,8 +80,6 @@
     <string name="trash_select_all">Select All</string>
     <string name="trash_restore_selected">Restore selected</string>
     <string name="trash_delete_selected">Delete permanently</string>
-
-    <!-- Favorites -->
     <string name="favorites_title">Favorites</string>
     <string name="favorites_empty_title">No favorites yet</string>
     <string name="favorites_empty_message">Add files or folders to Favorites from the file manager to see them here.</string>
@@ -110,8 +89,6 @@
     <string name="favorites_details">Details</string>
     <string name="favorites_select_all">Select All</string>
     <string name="favorites_remove_selected">Remove from Favorites</string>
-
-    <!-- Music Home Screen Widget -->
     <string name="music_widget_name">LinkUp Music</string>
     <string name="music_widget_description">Control music playback and see the current song right from your home screen.</string>
     <string name="music_widget_status_playing">NOW PLAYING</string>
@@ -125,12 +102,7 @@
     <string name="music_widget_next_desc">Next track</string>
     <string name="music_notif_channel_name">Music Playback</string>
     <string name="music_notif_channel_desc">Playback controls for active music sessions</string>
-
-    <!-- Videos Section -->
     <string name="videos_title">Videos</string>
-    <string name="videos_tab_films">Films</string>
-    <string name="videos_tab_videos">Videos</string>
-    <string name="videos_tab_shorts">Shorts</string>
     <string name="video_play_in_background">Play in Background</string>
     <string name="video_cast_to_tv">Cast to TV</string>
     <string name="video_no_subtitles">No subtitles available</string>
@@ -139,8 +111,6 @@
     <string name="video_start_from_beginning">Start from the beginning</string>
     <string name="video_notif_channel_name">Video Background Playback</string>
     <string name="video_notif_channel_desc">Controls for video audio playing in the background</string>
-
-    <!-- Documents Page -->
     <string name="documents_title">Documents</string>
     <string name="documents_empty_title">No documents found</string>
     <string name="documents_empty_message">Documents on your device will appear here.</string>
@@ -158,8 +128,6 @@
     <string name="documents_rename_title">Rename Document</string>
     <string name="documents_move_title">Move Document</string>
     <string name="documents_copy_title">Copy Document</string>
-
-    <!-- Documents Reader -->
     <string name="documents_reader_title">Documents Reader</string>
     <string name="documents_reader_empty_title">No documents found</string>
     <string name="documents_reader_empty_message">Supported documents on your device (PDF, DOC, DOCX, TXT, RTF) will appear here.</string>
@@ -171,7 +139,6 @@
     <string name="documents_reader_menu_open_external">Open with another application</string>
     <string name="documents_reader_menu_info">View document information</string>
     <string name="documents_reader_info_title">Document Information</string>
-    <string name="documents_reader_fit_width">Fit to width</string>
     <string name="documents_reader_contents">Contents</string>
     <string name="documents_reader_settings">Settings</string>
     <string name="documents_reader_thumbnail_title">Thumbnail</string>
@@ -183,21 +150,14 @@
     <string name="documents_reader_zoom">Zoom</string>
     <string name="documents_reader_zoom_default">Default</string>
     <string name="documents_reader_brightness">Brightness</string>
-
-    <!-- Cloud Storage (Google Drive) -->
     <string name="cloud_storage_title">Google Drive</string>
-    <string name="cloud_add_storage_button">Add Gmail Account</string>
     <string name="cloud_choose_provider_title">Connect Google Drive</string>
     <string name="cloud_connect_your_account">Connect Google Drive</string>
     <string name="cloud_sign_in_securely">Sign in with Gmail</string>
     <string name="cloud_allow_access">Allow LinkUp to access your Google Drive files</string>
-    <string name="cloud_connected_success">Connected to Google Drive</string>
     <string name="cloud_session_expired">Your Google session has expired. Please reconnect.</string>
-    <string name="cloud_unable_to_connect">Unable to connect to Google Drive. Check your internet connection and try again.</string>
     <string name="cloud_disconnect_confirm_title">Disconnect Google Drive?</string>
     <string name="cloud_disconnect_confirm_message">Disconnecting removes your LinkUp session tokens from this device. Files stored in your Google Drive will not be deleted.</string>
-
-    <!-- Android Launcher Home Screen Shortcuts -->
     <string name="settings_row_home_shortcuts">Home Screen Shortcuts</string>
     <string name="settings_row_home_shortcuts_desc">Add Music, Videos, Images, Documents, Downloads, Favorites &amp; Cloud Storage icons to Android Home</string>
     <string name="subpage_home_shortcuts_title">Home Screen Shortcuts</string>
@@ -215,18 +175,12 @@
     <string name="shortcut_favorites_long">Open LinkUp Favorites</string>
     <string name="shortcut_cloud_storage_short">Cloud Storage</string>
     <string name="shortcut_cloud_storage_long">Open LinkUp Cloud Storage</string>
-
-    <!-- LinkUp 4x3 Time, Date & Wisdom Widget -->
-    <string name="linkup_home_widget_name">LinkUp Clock &amp; Wisdom</string>
     <string name="linkup_home_widget_description">Live animated digital clock, local date, and 8-hour wisdom quote with one-tap access to LinkUp Home.</string>
     <string name="linkup_home_widget_badge">LINKUP</string>
-    <string name="linkup_home_widget_tap_hint">Tap to open</string>
     <string name="linkup_home_widget_tap_desc">Open LinkUp Home screen</string>
     <string name="linkup_home_widget_sparkle_desc">Wisdom quote sparkle</string>
     <string name="linkup_home_widget_default_date">Wednesday, November 25, 2026</string>
     <string name="linkup_home_widget_default_wisdom">Every new day is a new opportunity.</string>
-
-    <!-- LinkUp Tasks & Android Home-Screen Widget -->
     <string name="tasks_title">Tasks</string>
     <string name="tasks_add_task">Add Task</string>
     <string name="tasks_edit_task">Edit Task</string>
@@ -243,8 +197,6 @@
     <string name="tasks_notif_channel_name">Task Reminders</string>
     <string name="tasks_notif_channel_desc">Scheduled notifications for upcoming and repeating tasks</string>
     <string name="tasks_notif_action_done">Mark Done</string>
-
-    <!-- LinkUp Bloc Note Home-Screen Widget -->
     <string name="blocknote_widget_name">LinkUp Bloc Note</string>
     <string name="blocknote_widget_description">View pinned, recent, or selected notes and create new notes directly from your home screen.</string>
     <string name="blocknote_widget_zero_notes">0 notes</string>
@@ -260,8 +212,6 @@
     <string name="blocknote_widget_mode_selected">Selected notes</string>
     <string name="blocknote_widget_locked_preview">Locked note • Tap to verify</string>
     <string name="blocknote_widget_expired_preview">VIP Membership Expired • Renew to view</string>
-
-    <!-- Multilingual Onboarding & Language Settings -->
     <string name="action_continue">Continue</string>
     <string name="action_next">Next</string>
     <string name="action_done">Done</string>
@@ -275,8 +225,6 @@
     <string name="lang_onboarding_default_hint">Default: English</string>
     <string name="lang_24_hour_desc">e.g., 14:30 instead of 2:30 PM</string>
     <string name="lang_settings_subtitle">Display language, time format &amp; regional units</string>
-
-    <!-- Intro Walkthrough -->
     <string name="intro_step_of">Step %1$d of %2$d</string>
     <string name="intro_skip">Skip Intro</string>
     <string name="intro_get_started">Get Started with LinkUp</string>
@@ -306,8 +254,6 @@
     <string name="intro_slide4_p1">VIP Monthly — $3.99 / €3.99</string>
     <string name="intro_slide4_p2">VIP 6 Months — $19.99 / €19.99 (POPULAR)</string>
     <string name="intro_slide4_p3">VIP Yearly — $34.99 / €34.99 (BEST VALUE)</string>
-
-    <!-- Auth Screens -->
     <string name="auth_logo_desc">LinkUp Logo</string>
     <string name="auth_email_subtitle">Welcome to LinkUp. Enter your Gmail address to sign in or create an account.</string>
     <string name="auth_email_label">Email Address</string>
@@ -329,8 +275,6 @@
     <string name="auth_resend_countdown">Resend Code (%1$ds)</string>
     <string name="auth_resend_code">Resend Code</string>
     <string name="auth_verifying_session">Verifying your session…</string>
-
-    <!-- Top Bar & Unified Search -->
     <string name="topbar_emblem_desc">LinkUp Ribbon Emblem</string>
     <string name="topbar_light_theme_desc">Switch to Light Theme</string>
     <string name="topbar_dark_theme_desc">Switch to Dark Theme</string>
@@ -382,8 +326,6 @@
     <string name="search_hint_home_tab">Search recent files, quick access &amp; storage</string>
     <string name="search_hint_tools_tab">Search tools</string>
     <string name="search_hint_settings_tab">Search settings</string>
-
-    <!-- Home Screen -->
     <string name="home_shortcut_music">Music</string>
     <string name="home_shortcut_videos">Videos</string>
     <string name="home_shortcut_images">Images</string>
@@ -400,12 +342,9 @@
     <string name="home_recent_files_count">Recent files (%1$d)</string>
     <string name="home_files_folders_count">%1$d files • %2$d folders</string>
     <string name="home_rescan_storage">Rescan Storage</string>
-    <string name="home_manage">Manage</string>
     <string name="home_no_readable_storage">No readable local storage available</string>
     <string name="home_see_all">See all</string>
     <string name="home_no_recent_files">No recent files</string>
-
-    <!-- Tools Screen -->
     <string name="tools_tab_free">Free</string>
     <string name="tools_tab_premium">VIP</string>
     <string name="tools_locked">Locked</string>
@@ -416,7 +355,6 @@
     <string name="tool_photo_gallery">Photo Gallery</string>
     <string name="tool_app_lock">App Lock</string>
     <string name="tool_linkup_share">LinkUp Share</string>
-    <string name="tool_documents_reader">Documents Reader</string>
     <string name="tool_zip_archive">ZIP &amp; Archive</string>
     <string name="tool_tasks">Tasks</string>
     <string name="tool_hidden_items">Hidden Items</string>
@@ -424,16 +362,12 @@
     <string name="tool_remote_share">Remote Share</string>
     <string name="tool_block_note">Block Note</string>
     <string name="tool_scan_convert">Scan &amp; Convert</string>
-
-    <!-- Settings Main Hub Extras -->
     <string name="settings_guest_user">Guest User</string>
     <string name="settings_tap_sign_in">Tap to sign in</string>
     <string name="settings_row_about_desc">Version %1$s (Build %2$d), changelog, legal</string>
     <string name="settings_sign_in">Sign In</string>
     <string name="settings_profile_details_desc">Profile Details</string>
     <string name="settings_logged_out_msg">Logged out of LinkUp</string>
-
-    <!-- Explore Screen -->
     <string name="explore_no_track_playing">No Track Playing</string>
     <string name="explore_tap_browse_songs">Tap to browse songs</string>
     <string name="explore_large_files_title">Large Files</string>
@@ -453,7 +387,6 @@
     <string name="explore_pro_expired_tasks">VIP Membership expired • Renew to manage tasks</string>
     <string name="explore_upgrade">Become VIP</string>
     <string name="explore_renew">Renew</string>
-    <string name="explore_today">Today</string>
     <string name="explore_all_tasks_completed">All tasks completed</string>
     <string name="explore_no_tasks_today">No tasks scheduled for today</string>
     <string name="explore_mark_task_incomplete">Mark task incomplete</string>
@@ -462,11 +395,6 @@
     <string name="explore_upcoming">Upcoming</string>
     <string name="explore_open_upcoming_tasks">Open Upcoming Tasks</string>
     <string name="explore_no_upcoming_tasks">No upcoming tasks</string>
-    <string name="explore_my_shortcuts">My Shortcuts</string>
-    <string name="explore_manage_shortcuts">Manage Shortcuts</string>
-    <string name="explore_manage_shortcuts_desc">Add or remove tools from My Shortcuts</string>
-    <string name="explore_add_shortcut_desc">Add shortcut</string>
-    <string name="explore_add_tool_multiline">Add\nTool</string>
     <string name="explore_music_playing">Playing</string>
     <string name="explore_music_idle">Music Idle</string>
     <string name="explore_prev_track">Previous Track</string>
@@ -477,8 +405,6 @@
     <string name="explore_smart_discovery_subtitle">Dedicated deep scanners for storage cleanup</string>
     <string name="explore_open_tool_desc">Open %1$s</string>
     <string name="explore_locked_badge">LOCKED</string>
-    <string name="explore_pro_active_badge">PRO ACTIVE</string>
-    <string name="explore_pro_badge">PRO</string>
     <string name="action_remove">Remove</string>
     <string name="action_add">Add</string>
     <string name="explore_storage_insights_title">Storage Insights</string>
@@ -501,21 +427,8 @@
     <string name="explore_no_cloud_accounts">No Google Drive accounts connected. Tap to connect.</string>
     <string name="explore_free_quota_bytes">Free: %1$s • Quota: %2$s</string>
     <string name="explore_connected_no_quota">Connected • Quota metadata unavailable</string>
-    <string name="explore_shortcut_storage_analyzer">Storage\nAnalyzer</string>
-    <string name="explore_shortcut_compress_zip">ZIP\nArchive</string>
-    <string name="explore_shortcut_linkup_share">LinkUp\nShare</string>
-    <string name="explore_shortcut_tasks">Tasks</string>
-    <string name="explore_shortcut_hidden_items">Hidden\nItems</string>
-    <string name="explore_shortcut_files_converter">Files\nConverter</string>
-    <string name="explore_shortcut_batch_rename">Batch\nRename</string>
-    <string name="explore_shortcut_block_note">Block\nNote</string>
-    <string name="explore_shortcut_ai_assistant">AI File\nAssistant</string>
-    <string name="time_just_now">Just now</string>
-    <string name="time_minutes_ago">%1$dm ago</string>
     <string name="time_today_at">Today, %1$s</string>
     <string name="time_yesterday">Yesterday</string>
-
-    <!-- Files Screen & File List Screen -->
     <string name="files_perm_required_title">Storage Permission Required</string>
     <string name="files_perm_required_desc">Grant full storage access to manage all files and folders on your phone.</string>
     <string name="files_access_required_title">Storage Access Required</string>
@@ -535,8 +448,6 @@
     <string name="files_cloud_connect_btn">Connect Google Drive</string>
     <string name="files_nav_up_desc">Navigate Up</string>
     <string name="files_breadcrumb_storage">Storage</string>
-    <string name="files_hide_hidden">Hide Hidden Files</string>
-    <string name="files_show_hidden">Show Hidden Files</string>
     <string name="files_sort_files">Sort Files</string>
     <string name="files_sort_name">Name</string>
     <string name="files_sort_date">Date Modified</string>
@@ -550,13 +461,9 @@
     <string name="files_compress_zip">Compress to ZIP</string>
     <string name="files_extract_zip">Extract ZIP</string>
     <string name="files_hide">Hide</string>
-    <string name="files_root_storage">Root Storage</string>
-    <string name="files_folders_files_count">%1$d folders, %2$d files</string>
     <string name="files_empty_directory_desc">Empty Directory</string>
     <string name="files_no_subdirs">No files or subdirectories found in current path</string>
     <string name="files_folder_badge">Folder</string>
-
-    <!-- Services, Notifications & Widgets -->
     <string name="media_action_previous">Previous</string>
     <string name="media_action_pause">Pause</string>
     <string name="media_action_play">Play</string>
@@ -571,7 +478,6 @@
     <string name="tasks_notif_due_prefix">Due </string>
     <string name="tasks_widget_all_done">All done</string>
     <string name="tasks_widget_done_left">%1$d done • %2$d left</string>
-    <string name="tasks_widget_more_open">+%1$d more • Open Tasks</string>
     <string name="tasks_widget_upcoming_open">Upcoming: %1$d • Open Tasks</string>
     <string name="tasks_quick_add_pro_expired">VIP Membership Expired</string>
     <string name="tasks_quick_add_pro_expired_desc">Renew your LinkUp VIP Subscription to add or manage tasks from the home-screen widget.</string>
@@ -585,20 +491,13 @@
     <string name="tasks_priority_low">Low</string>
     <string name="tasks_priority_medium">Medium</string>
     <string name="tasks_priority_high">High</string>
-    <string name="tasks_widget_config_count_label">Number of tasks displayed</string>
-    <string name="tasks_widget_config_count_chip">%1$d tasks</string>
     <string name="tasks_widget_config_show_progress">Show progress bar</string>
     <string name="action_apply">Apply</string>
-
-    <!-- Settings SubPages & Account Profile -->
     <string name="account_subtitle">Personal details, subscription &amp; storage analysis</string>
     <string name="account_avatar_picker_msg">Avatar picker launched</string>
     <string name="account_not_signed_in">Not signed in</string>
     <string name="account_not_registered">Not registered</string>
     <string name="account_verified_desc">Verified</string>
-    <string name="account_uid_label">@%1$s • UID: %2$s</string>
-    <string name="account_pro_active">PRO ACTIVE</string>
-    <string name="account_free_tier">FREE TIER</string>
     <string name="account_joined_date">Joined %1$s</string>
     <string name="account_sign_in_or_create">Sign in or create account</string>
     <string name="action_edit">Edit</string>
@@ -616,64 +515,9 @@
     <string name="account_metric_2fa_off">2FA Off</string>
     <string name="account_metric_storage">Storage</string>
     <string name="account_metric_sources">%1$d Sources</string>
-    <string name="account_sub_status">Subscription Status</string>
-    <string name="account_expired_plan">Expired Plan</string>
-    <string name="account_pro_suite">LinkUp VIP Membership</string>
-    <string name="account_free_plan">Free Member</string>
-    <string name="account_badge_expired">EXPIRED</string>
     <string name="account_badge_active">VIP ACTIVE</string>
-    <string name="account_badge_free">FREE</string>
-    <string name="account_trial_active_fmt">VIP Membership Active • %1$s</string>
-    <string name="account_offer_expired_reopened">VIP Membership Expired • All VIP offers available</string>
-    <string name="account_current_active_plan">Selected VIP Offer</string>
-    <string name="account_sub_price">VIP Price</string>
-    <string name="account_time_remaining">Time Remaining</string>
-    <string name="account_next_expiry">Expiration Date</string>
-    <string name="account_other_offers_status">Membership Status</string>
-    <string name="account_locked_until_expiry">All 6 VIP Tools &amp; Benefits unlocked</string>
-    <string name="account_reopened_available">Choose a VIP offer to activate</string>
-    <string name="account_subscription_plans">VIP Subscription Offers</string>
-    <string name="account_active_offer_running">VIP active</string>
-    <string name="account_offers_reopened">3 offers available</string>
-    <string name="account_first_7_days_free">VIP Benefits Included</string>
     <string name="account_unavailable_until_expiry">Active VIP Membership</string>
-    <string name="account_other_offers_locked_msg">All three VIP offers unlock the exact same VIP tools and benefits.</string>
-    <string name="account_plan_1m_title">VIP Monthly</string>
-    <string name="account_plan_1m_desc">1 Month • $3.99 / €3.99</string>
-    <string name="account_plan_1m_activated">VIP Monthly activated.</string>
-    <string name="account_plan_1m_active_msg">VIP Monthly is your active offer (%1$s).</string>
-    <string name="account_plan_3m_title">VIP 6 Months</string>
-    <string name="account_plan_3m_desc">6 Months • $19.99 / €19.99</string>
-    <string name="account_plan_3m_badge">POPULAR</string>
-    <string name="account_plan_3m_activated">VIP 6 Months activated.</string>
-    <string name="account_plan_3m_active_msg">VIP 6 Months is your active offer (%1$s).</string>
-    <string name="account_plan_6m_title">VIP 6 Months</string>
-    <string name="account_plan_6m_desc">6 Months • $19.99 / €19.99</string>
-    <string name="account_plan_6m_badge">POPULAR</string>
-    <string name="account_plan_6m_activated">VIP 6 Months activated.</string>
-    <string name="account_plan_6m_active_msg">VIP 6 Months is your active offer (%1$s).</string>
-    <string name="account_plan_1y_title">VIP Yearly</string>
-    <string name="account_plan_1y_desc">12 Months • $34.99 / €34.99</string>
-    <string name="account_plan_1y_badge">BEST VALUE</string>
-    <string name="account_plan_1y_activated">VIP Yearly activated.</string>
-    <string name="account_plan_1y_active_msg">VIP Yearly is your active offer (%1$s).</string>
-    <string name="account_plan_multi_title">Google Drive Accounts</string>
-    <string name="account_plan_multi_desc">Free: 1 account • VIP: up to 5 active accounts</string>
-    <string name="account_plan_multi_note">Included with VIP</string>
     <string name="account_plan_multi_badge">VIP BENEFIT</string>
-    <string name="account_plan_multi_msg">Connect up to %1$d active Google Drive accounts.</string>
-    <string name="account_active_premium_features">VIP Tools &amp; Benefits</string>
-    <string name="account_feat_scan">Scan &amp; Convert</string>
-    <string name="account_feat_scan_desc">OCR paper documents &amp; export to PDF/DOCX</string>
-    <string name="account_feat_vault">Hidden Items</string>
-    <string name="account_feat_vault_desc">Securely protect private files &amp; folders</string>
-    <string name="account_feat_remote">Remote Share</string>
-    <string name="account_feat_remote_desc">Internet file exchange with access controls</string>
-    <string name="account_feat_studio">Files Converter</string>
-    <string name="account_feat_studio_desc">Multi-format media &amp; document conversion</string>
-    <string name="account_feat_blocknote">Block Note</string>
-    <string name="account_feat_blocknote_desc">Rich notebooks, mind maps, sketches &amp; backups</string>
-    <string name="account_open_pro_page">Manage VIP Membership</string>
     <string name="account_general_storage_analysis">General Storage Analysis</string>
     <string name="account_internal_disk_dist">Internal disk &amp; category distribution</string>
     <string name="account_used_percent">%1$d%% Used</string>
@@ -692,16 +536,11 @@
     <string name="account_two_factor_desc">Secure login verification on new devices</string>
     <string name="account_2fa_enabled_msg">2FA security enabled</string>
     <string name="account_2fa_disabled_msg">2FA security disabled</string>
-    <string name="account_multi_device_license">Multi-Device License ($24.99/device)</string>
-    <string name="account_multi_device_slots">Open account on different devices (%1$d slots authorized)</string>
-    <string name="account_added_device_slot_msg">Added device slot! Account can now be opened on %1$d devices ($24.99).</string>
-    <string name="account_add_price_btn">Add ($24.99)</string>
     <string name="account_this_device_fmt">%1$s (This device)</string>
     <string name="account_device_details_fmt">Active now • Android %1$s (SDK %2$d) • %3$d slot(s) licensed</string>
     <string name="account_logged_out_success">Logged out successfully.</string>
     <string name="account_unlocked_badge">UNLOCKED</string>
     <string name="account_current_active_offer_fmt">• CURRENT ACTIVE OFFER (%1$s)</string>
-
     <string name="privacy_subtitle">Biometrics, master PIN &amp; hardware encryption</string>
     <string name="privacy_aes_active">AES-256-GCM Keystore Active</string>
     <string name="privacy_aes_desc">Zero-knowledge hardware encrypted Room DB table</string>
@@ -758,7 +597,6 @@
     <string name="privacy_perm_biometric">Biometric Sensor</string>
     <string name="privacy_perm_network">Network Connectivity</string>
     <string name="privacy_perm_notifications">Notifications</string>
-
     <string name="notif_subtitle">Push notifications, alert sounds &amp; storage triggers</string>
     <string name="notif_turned_on">Notifications turned ON</string>
     <string name="notif_denied_msg">Notification permission denied in Android settings</string>
@@ -778,7 +616,6 @@
     <string name="notif_chime_desc">Play audio alert chime on incoming file events</string>
     <string name="notif_vibrate_title">Haptic Vibration</string>
     <string name="notif_vibrate_desc">Vibrate device on transfer completion</string>
-
     <string name="appearance_subtitle">Theme, accent colors, glassmorphic styling</string>
     <string name="appearance_theme_dark">Black / Dark Cyber Theme</string>
     <string name="appearance_theme_dark_desc">OLED deep black (#000000) with neon electric blue waves</string>
@@ -802,7 +639,6 @@
     <string name="appearance_scale_large">Large</string>
     <string name="appearance_font_set_msg">Font size set to %1$s</string>
     <string name="appearance_selected_desc">Selected</string>
-
     <string name="data_storage_subtitle">Disk overview, file manager defaults, indexing &amp; behavior</string>
     <string name="data_loc_root">Root</string>
     <string name="data_loc_pictures">Pictures</string>
@@ -865,7 +701,6 @@
     <string name="data_reset_all_btn">Reset All Settings to Defaults</string>
     <string name="data_reset_all_title">Reset All Settings?</string>
     <string name="data_reset_all_msg">Restore theme, language, file manager sorting, notification and privacy preferences back to defaults?</string>
-
     <string name="help_subtitle">Frequently asked questions, real diagnostics &amp; support</string>
     <string name="help_faq_header">Frequently Asked Questions</string>
     <string name="help_faq_1_q">How does the Encrypted Vault secure my files?</string>
@@ -890,7 +725,6 @@
     <string name="help_send_email_chooser">Send Support Email</string>
     <string name="help_no_email_app">No email app installed. Write to support@linkup.io</string>
     <string name="help_send_to_team">Send Message to Team</string>
-
     <string name="about_subtitle">App version, changelog and legal notices</string>
     <string name="about_app_title">LinkUp File Manager</string>
     <string name="about_version_display">Version %1$s (Build %2$d)</string>
@@ -905,7 +739,7 @@
     <string name="about_cap_3_title">PDF, Media &amp; Archive Engines</string>
     <string name="about_cap_3_desc">Real PDF merging/splitting, image resizing, audio/video metadata &amp; ZIP compression.</string>
     <string name="about_cap_4_title">Persistent Settings &amp; Localization</string>
-    <string name="about_cap_4_desc">Instant dark/light themes, 30-language UI, app lock &amp; granular notification control.</string>
+    <string name="about_cap_4_desc">Instant dark/light themes, 8-language UI, app lock &amp; granular notification control.</string>
     <string name="about_walkthrough_header">Walkthrough &amp; App Tour</string>
     <string name="about_replay_intro">Replay Intro Walkthrough Pages</string>
     <string name="about_legal_header">Legal &amp; Privacy Policy</string>
@@ -923,7 +757,6 @@
     <string name="about_play_unavailable">Play Store is unavailable on this device</string>
     <string name="about_play_error">Unable to open Play Store</string>
     <string name="about_view_badge">VIEW</string>
-
     <string name="home_shortcuts_subtitle">Pin separate icons to your phone\'s Android Home screen</string>
     <string name="home_shortcuts_added_msg">%1$s added to your Android Home screen.</string>
     <string name="home_shortcuts_confirm_title">System Confirmation Required</string>
@@ -936,8 +769,6 @@
     <string name="home_shortcuts_unsupported_msg">Your launcher does not support pinning shortcuts automatically. Long-press the LinkUp icon or check your launcher shortcuts tray.</string>
     <string name="home_shortcuts_unsupported_short">Launcher pinning is not supported on this Home screen.</string>
     <string name="home_shortcuts_fallback_label">Shortcut</string>
-
-    <!-- Additional Account & Settings SubPages Strings -->
     <string name="account_android_device">Android Device</string>
     <string name="account_settings_subtitle">Personal identity and verified Gmail session</string>
     <string name="account_badge_signed_out">SIGNED OUT</string>
@@ -959,12 +790,9 @@
     <string name="account_no_external_paths">No external paths mounted yet</string>
     <string name="account_active_count_fmt">%1$d ACTIVE</string>
     <string name="account_local_only_badge">LOCAL ONLY</string>
-    <string name="privacy_no_biometrics_msg">Biometrics cannot be used on this device.</string>
     <string name="about_oss_body">LinkUp File Manager uses open-source libraries under permissive licenses:\n\n• AndroidX (Core KTX, Activity Compose, Lifecycle, DataStore, WorkManager, Biometric, Room) — Apache License 2.0\n• Jetpack Compose &amp; Material 3 — Apache License 2.0\n• Kotlin Coroutines — Apache License 2.0\n• PDFBox-Android — Apache License 2.0\n• Zip4j — Apache License 2.0\n• Coil Compose — Apache License 2.0\n• Retrofit, OkHttp, Moshi — Apache License 2.0\n• Media3 ExoPlayer — Apache License 2.0</string>
     <string name="about_privacy_body">Your privacy is central to LinkUp:\n\n1. Local File Indexing: Directory scans run locally on your device. LinkUp does not upload your personal files to external servers unless you explicitly initiate a share or transfer action.\n2. Private Vault Security: Confidential vault entries are encrypted using AES-256-GCM keys protected by Android Keystore.\n3. Incognito Mode: When Incognito Browsing is enabled, LinkUp suspends recent file tracking and search query history storage.\n4. Permissions: Storage, Biometric, and Notification permissions are requested solely for user-initiated features and can be audited or revoked at any time in Privacy &amp; Security or Android Settings.</string>
     <string name="about_terms_body">By using LinkUp File Manager (v%1$s):\n\n• You retain full ownership and responsibility for all files processed, converted, compressed, or shared through the application.\n• File deletions (including permanent Trash removal) act directly on accessible device storage.\n• Always keep backups of critical data before batch move or deletion operations.</string>
-
-    <!-- MainActivity Messages & App Lock Gate -->
     <string name="msg_pip_requires_oreo">Picture-in-Picture requires Android 8.0 or higher</string>
     <string name="msg_hidden_permission_retry">Permission granted. Retry hiding the selected item.</string>
     <string name="msg_unable_open_external_uri">Unable to open image from external URI</string>
@@ -978,13 +806,6 @@
     <string name="msg_face_enabled">Face ID unlock enabled</string>
     <string name="msg_face_disabled">Face ID unlock disabled</string>
     <string name="msg_folders_cannot_share">Folders cannot be shared directly. ZIP or unhide first.</string>
-    <string name="msg_folder_cannot_share">Folders cannot be shared directly.</string>
-    <string name="msg_file_unavailable_favorites">\"%1$s\" is no longer available on this device. Remove it from Favorites or restore it first.</string>
-    <string name="msg_file_unavailable_share">\"%1$s\" is unavailable on disk and cannot be shared.</string>
-    <string name="msg_biometrics_enabled">Biometrics enabled</string>
-    <string name="msg_biometrics_disabled">Biometrics disabled</string>
-    <string name="msg_applock_enabled">App Lock enabled</string>
-    <string name="msg_applock_disabled">App Lock disabled</string>
     <string name="msg_connect_cloud_first">Connect a cloud storage account first</string>
     <string name="msg_upload_to_title">Upload \"%1$s\" to…</string>
     <string name="msg_storage_access_title">Storage Access (%1$s)</string>
@@ -995,9 +816,7 @@
     <string name="msg_media_settings">Media / Settings</string>
     <string name="msg_unable_media_consent">Unable to launch Android media consent dialog.</string>
     <string name="msg_unable_share_external">Unable to share image URI for external viewer</string>
-    <string name="msg_moved_files_to">Moved %1$d file(s) to %2$s</string>
     <string name="msg_open_chooser">Open %1$s</string>
-    <string name="msg_share_chooser">Share %1$s</string>
     <string name="applock_unlock_title">Unlock LinkUp</string>
     <string name="applock_unlock_subtitle">Confirm with Fingerprint or Face ID to open LinkUp</string>
     <string name="applock_cancel_error">Authentication cancelled. Use Fingerprint or Face ID to unlock.</string>
@@ -1007,9 +826,6 @@
     <string name="applock_btn_face">Unlock with Face ID</string>
     <string name="applock_btn_biometric">Unlock with Biometrics</string>
     <string name="applock_btn_enroll">Enroll Fingerprint or Face ID</string>
-    <string name="applock_btn_retry">Retry Biometric Check</string>
-
-    <!-- Tasks Screen & Task Models -->
     <string name="tasks_tab_all">All Tasks</string>
     <string name="tasks_tab_today">Today</string>
     <string name="tasks_tab_upcoming">Upcoming</string>
@@ -1050,7 +866,6 @@
     <string name="tasks_repeat_label">Repeat</string>
     <string name="tasks_create_task_btn">Create Task</string>
     <string name="tasks_home_widget_settings_title">Home Widget Settings</string>
-    <string name="tasks_displayed_home_widget">Tasks displayed on home widget</string>
     <string name="tasks_repeat_custom">Custom</string>
     <string name="tasks_repeat_custom_every_fmt">Every %1$d days</string>
     <string name="tasks_repeat_interval_days_label">Repeat every (days)</string>
@@ -1105,8 +920,6 @@
     <string name="tasks_notif_overdue_channel_desc">Alerts for overdue and escalated tasks</string>
     <string name="tasks_task_sound_override">Reminder Sound</string>
     <string name="tasks_task_sound_default">Use default</string>
-
-    <!-- Data Models & Categories -->
     <string name="storage_source_add">Add Storage</string>
     <string name="category_all_files">All Files</string>
     <string name="category_audio">Audio</string>
@@ -1144,8 +957,6 @@
     <string name="doc_type_generic">Document</string>
     <string name="doc_type_with_ext_fmt">%1$s (.%2$s)</string>
     <string name="fav_filter_other">Other files</string>
-
-    <!-- Shortcut Descriptions & Errors -->
     <string name="shortcut_music_desc">Opens your existing Music library and player</string>
     <string name="shortcut_videos_desc">Opens Films, Videos &amp; Shorts directly</string>
     <string name="shortcut_images_desc">Opens the Gallery images &amp; Favorites grid</string>
@@ -1155,8 +966,6 @@
     <string name="shortcut_cloud_storage_desc">Opens Google Drive Cloud Storage accounts &amp; files</string>
     <string name="shortcut_pin_declined">Your launcher declined the pin shortcut request.</string>
     <string name="shortcut_pin_unable">Unable to request shortcut pinning.</string>
-
-    <!-- ToolPageLayout & Cleaner Utility -->
     <string name="tool_page_back_desc">Back</string>
     <string name="cleaner_title">Storage Cleaner Utility</string>
     <string name="cleaner_subtitle">Real large files &amp; SHA-256 exact duplicate scan</string>
@@ -1181,8 +990,6 @@
     <string name="cleaner_delete_n_free_fmt">Delete %1$d Files (Free %2$s)</string>
     <string name="cleaner_move_trash_title">Move Selected Files to Trash?</string>
     <string name="cleaner_move_trash_msg_fmt">%1$d item(s) (%2$s) will be moved to Trash. You can restore or permanently delete them later.</string>
-
-    <!-- Smart File Discovery Pages -->
     <string name="discovery_failed_large_files">Failed to scan large files</string>
     <string name="discovery_files_size_sub">%1$d files (%2$s)</string>
     <string name="discovery_refresh_large">Refresh Large Files</string>
@@ -1254,8 +1061,6 @@
     <string name="discovery_age_months_ago">%1$d mo ago</string>
     <string name="discovery_age_years_ago">%1$d yr ago</string>
     <string name="discovery_unknown">Unknown</string>
-
-    <!-- QuickAccess Screens -->
     <string name="documents_filtered_empty_title">No %1$s files found</string>
     <string name="documents_filtered_empty_msg">Try selecting another filter to view documents.</string>
     <string name="documents_move_trash_msg">Move \"%1$s\" to Trash? You can restore it anytime from Trash.</string>
@@ -1281,7 +1086,6 @@
     <string name="documents_detail_date_created">Date created</string>
     <string name="documents_detail_date_modified">Date modified</string>
     <string name="documents_size_bytes_fmt">%1$s (%2$d bytes)</string>
-
     <string name="downloads_title">Downloads</string>
     <string name="downloads_subtitle_rel">Downloads / %1$s</string>
     <string name="downloads_refresh_desc">Refresh Downloads</string>
@@ -1297,11 +1101,9 @@
     <string name="downloads_rename_item_title">Rename Item</string>
     <string name="downloads_folder_date_fmt">Folder • %1$s</string>
     <string name="downloads_more_options_desc">More options for %1$s</string>
-    <string name="downloads_filter_media">Media</string>
     <string name="downloads_filter_apk_apps">APK / Applications</string>
     <string name="downloads_filter_other">Other files</string>
     <string name="downloads_location_root">Downloads</string>
-
     <string name="items_count_fmt">%1$d item(s)</string>
     <string name="favorites_select_desc">Select favorites</string>
     <string name="favorites_sort_desc">Sort favorites</string>
@@ -1315,7 +1117,6 @@
     <string name="detail_status">Status</string>
     <string name="favorites_unavailable_msg">File or folder is no longer available on device</string>
     <string name="favorites_unavailable_badge">Unavailable</string>
-
     <string name="trash_biometric_subtitle">Confirm with Fingerprint or Face ID to permanently delete from Trash</string>
     <string name="trash_biometric_required_msg">Fingerprint or Face ID authentication is required to permanently delete items from Trash.</string>
     <string name="trash_items_total_fmt">%1$d item(s) • %2$s</string>
@@ -1345,21 +1146,8 @@
     <string name="trash_restore_safe_default_btn">Restore to Safe Default</string>
     <string name="trash_original_prefix_fmt">Original: %1$s</string>
     <string name="trash_deleted_prefix_fmt">Deleted: %1$s</string>
-
     <string name="qa_downloads_title">Downloads Center</string>
-    <string name="qa_downloads_subtitle">Indexed files in Downloads and cache utilities</string>
-    <string name="qa_browse_files">Browse Files</string>
-    <string name="qa_total_downloads">Total Downloads</string>
     <string name="qa_files_count_fmt">%1$d files</string>
-    <string name="qa_active_filter">Active Filter</string>
-    <string name="qa_shown_count_fmt">%1$d shown</string>
-    <string name="qa_category_fmt">Category: %1$s</string>
-    <string name="qa_save_summary_pdf">Save Summary PDF</string>
-    <string name="qa_clear_cache">Clear Cache</string>
-    <string name="qa_downloaded_files_fmt">Downloaded Files (%1$d)</string>
-    <string name="qa_no_files_in_filter">No files in %1$s</string>
-    <string name="qa_downloads_auto_msg">Files saved to your device Downloads folder will appear here automatically.</string>
-    <string name="qa_more_options_desc">More options</string>
     <string name="qa_videos_title">Videos Studio &amp; Player</string>
     <string name="qa_videos_subtitle">Hardware ExoPlayer playback, metadata &amp; audio extraction</string>
     <string name="qa_full_player">Full Player</string>
@@ -1449,8 +1237,6 @@
     <string name="qa_connect_path_btn">Connect Path</string>
     <string name="qa_stage_file_title">Stage File to %1$s</string>
     <string name="qa_select_file_indexed">Select a file from indexed storage:</string>
-
-    <!-- Batch 2B: Components -->
     <string name="comp_zip_dest_folder_title">ZIP Destination Folder</string>
     <string name="comp_create_zip_title">Create ZIP Archive</string>
     <string name="comp_zip_selected_fmt">Selected: %1$s</string>
@@ -1558,8 +1344,6 @@
     <string name="comp_path_label">Path</string>
     <string name="comp_copy_path_desc">Copy path</string>
     <string name="comp_path_copied_msg">Output path copied</string>
-
-    <!-- Batch 2B: Modals -->
     <string name="modal_notif_center_title">Notification Center</string>
     <string name="modal_notif_empty">No notifications right now.</string>
     <string name="modal_account_sub_title">Account &amp; Subscription</string>
@@ -1580,25 +1364,8 @@
     <string name="modal_storage_usage">Storage Usage</string>
     <string name="modal_manage_storage_link">Manage Storage &gt;</string>
     <string name="modal_storage_usage_fmt">15.2 GB / 40 GB (38%% Used)</string>
-    <string name="modal_plan_1m_title">VIP Monthly</string>
-    <string name="modal_plan_1m_desc">1 Month • $3.99 / €3.99</string>
-    <string name="modal_plan_free_trial_7d">VIP Membership</string>
-    <string name="modal_plan_3m_title">VIP 6 Months</string>
-    <string name="modal_plan_3m_desc">6 Months • $19.99 / €19.99</string>
-    <string name="modal_plan_3m_badge">POPULAR</string>
-    <string name="modal_plan_6m_title">VIP 6 Months</string>
-    <string name="modal_plan_6m_desc">6 Months • $19.99 / €19.99</string>
-    <string name="modal_plan_6m_badge">POPULAR</string>
-    <string name="modal_plan_1y_title">VIP Yearly</string>
-    <string name="modal_plan_1y_desc">12 Months • $34.99 / €34.99</string>
-    <string name="modal_plan_1y_badge">BEST VALUE</string>
-    <string name="modal_plan_multi_title">Google Drive Accounts</string>
-    <string name="modal_plan_multi_desc">Connect up to 5 active Google Drive accounts</string>
-    <string name="modal_plan_multi_note">VIP Benefit</string>
-    <string name="modal_plan_multi_badge">INCLUDED</string>
     <string name="modal_pro_sub_title">LinkUp VIP Subscription</string>
     <string name="modal_pro_sub_subtitle">All 3 plans unlock identical VIP tools &amp; benefits</string>
-    <string name="modal_pro_trial_banner">Become a VIP Member to unlock all 6 VIP Tools and exclusive benefits.</string>
     <string name="modal_select_plan">Choose Your VIP Offer</string>
     <string name="modal_included_benefits">Included VIP Benefits</string>
     <string name="modal_benefit_scan">Scan &amp; Convert: OCR documents to PDF/DOCX</string>
@@ -1607,10 +1374,8 @@
     <string name="modal_benefit_studio">Files Converter: Multi-format conversion</string>
     <string name="modal_benefit_blocknote">Block Note: Rich notebooks, sketches, mind maps &amp; backups</string>
     <string name="modal_benefit_multidevice">Up to 5 active Google Drive accounts, background video &amp; extended playlists</string>
-    <string name="modal_buy_device_pass_fmt">Become a VIP Member (%1$s)</string>
     <string name="modal_start_free_trial">Become a VIP Member</string>
     <string name="modal_later">Later</string>
-    <string name="modal_multi_device_slot_fmt">Multi-Device Slot (%1$s)</string>
     <string name="modal_vault_unlocked">Private Vault (Unlocked)</string>
     <string name="modal_vault_security">Private Vault Security</string>
     <string name="modal_vault_enter_pin">Enter your 4-digit PIN to access private vault</string>
@@ -1770,13 +1535,10 @@
     <string name="modal_hub_rename_btn">Batch Rename Matching Files</string>
     <string name="modal_hub_checksum_title">Cryptographic File Checksum</string>
     <string name="modal_hub_checksum_desc">Verify file integrity via SHA-256 and MD5 hashes.</string>
-
-    <!-- Applications Manager Tool -->
     <string name="home_shortcut_applications">Applications</string>
     <string name="tool_applications">Applications</string>
     <string name="search_hint_applications">Search installed applications…</string>
     <string name="apps_subtitle_fmt">%1$d of %2$d installed apps</string>
-    <string name="apps_search_placeholder">Search by app or package name…</string>
     <string name="apps_filter_all">All Applications</string>
     <string name="apps_filter_user">User Applications</string>
     <string name="apps_filter_system">System Applications</string>
@@ -1835,8 +1597,6 @@
     <string name="apps_permission_runtime_tag">Runtime</string>
     <string name="apps_protected_notice">System application — uninstall is restricted by Android.</string>
     <string name="apps_self_notice">Currently running application — uninstall from Android Settings if needed.</string>
-
-    <!-- Wave C1: Cloud Storage, Document Reader, Zip Tool, Tool Pages, Notification Channels -->
     <string name="cloud_reconnect_drive">Reconnect Google Drive</string>
     <string name="cloud_google_drive_name">Google Drive</string>
     <string name="cloud_gmail_signin_subtitle">Simple sign-in with your Gmail account</string>
@@ -1850,7 +1610,6 @@
     <string name="cloud_invalid_gmail_error">Enter a valid Gmail address or leave blank to choose on Google</string>
     <string name="cloud_sign_in_google">Sign in with Google</string>
     <string name="cloud_accounts_subtitle_empty">Sign in with Gmail to access your Drive</string>
-    <string name="cloud_accounts_subtitle_count_fmt">%1$d Gmail account(s) connected</string>
     <string name="cloud_add_gmail_chip">+ Add Gmail</string>
     <string name="cloud_transfers_heading_fmt">Transfers (%1$d)</string>
     <string name="cloud_empty_desc">Sign in with your Gmail account to browse, upload, download, and manage your Google Drive files directly inside LinkUp.</string>
@@ -1898,7 +1657,6 @@
     <string name="cloud_no_subfolders">No subfolders here</string>
     <string name="cloud_copy_here">Copy Here</string>
     <string name="cloud_move_here">Move Here</string>
-
     <string name="doc_reader_count_fmt">%1$d document(s)</string>
     <string name="doc_reader_sort_desc">Sort documents</string>
     <string name="doc_reader_sort_asc">Ascending</string>
@@ -1932,324 +1690,96 @@
     <string name="doc_reader_sort_date">Date modified</string>
     <string name="doc_reader_sort_size">Size</string>
     <string name="doc_reader_filter_all">All</string>
-
     <string name="zip_tool_title">ZIP Tool</string>
     <string name="zip_tool_subtitle">Create, browse &amp; extract ZIP archives</string>
-    <string name="zip_dest_picker_title">ZIP Destination Folder</string>
-    <string name="zip_password_optional_label">Password (if encrypted)</string>
-    <string name="zip_open_btn">Open</string>
-    <string name="zip_info_summary_fmt">%1$d entries • %2$s uncompressed</string>
-    <string name="zip_info_encrypted_suffix"> • Encrypted</string>
-    <string name="zip_extract_btn">Extract</string>
     <string name="zip_rename_dialog_title">Rename ZIP Archive</string>
     <string name="zip_archive_name_label">Archive Name</string>
     <string name="zip_delete_dialog_title">Delete ZIP Archive?</string>
-    <string name="zip_delete_dialog_msg_fmt">Delete \'%1$s\' from %2$s?</string>
     <string name="zip_tab_create">Create ZIP</string>
     <string name="zip_tab_files_fmt">ZIP Files (%1$d)</string>
     <string name="zip_parent_folder_desc">Parent folder</string>
-    <string name="zip_storage_label">Storage</string>
-    <string name="zip_clear_count_fmt">Clear (%1$d)</string>
-    <string name="zip_folder_empty">This folder is empty</string>
     <string name="zip_folder_tap_open">Folder • Tap to open</string>
-    <string name="zip_destination_folder_label">Destination Folder</string>
-    <string name="zip_choose_action">Choose</string>
     <string name="zip_filename_label">ZIP Filename</string>
     <string name="zip_policy_rename">Rename</string>
     <string name="zip_policy_overwrite">Overwrite</string>
     <string name="zip_policy_error">Error</string>
     <string name="zip_aes_chip">AES</string>
-    <string name="zip_aes_password_label">Optional AES-256 Password</string>
-    <string name="zip_err_invalid_filename">Enter a valid ZIP filename.</string>
-    <string name="zip_err_missing_password">Enter a password or disable AES encryption.</string>
-    <string name="zip_create_count_fmt">ZIP (%1$d selected)</string>
     <string name="zip_no_files_found">No ZIP files found</string>
-    <string name="zip_extract_item_desc_fmt">Extract %1$s</string>
-    <string name="zip_menu_share">Share</string>
-
-    <string name="tool_pdf_reader_title">PDF Reader</string>
-    <string name="tool_pdf_reader_select_hint">Select a real PDF file</string>
-    <string name="tool_pdf_share_desc">Share PDF</string>
-    <string name="tool_pdf_tab_page_view">Page View</string>
-    <string name="tool_pdf_tab_extracted_text">Extracted Text</string>
-    <string name="tool_pdf_none_found">No PDF documents found in indexed storage.</string>
-    <string name="tool_pdf_render_err">Unable to render PDF</string>
-    <string name="tool_pdf_no_embedded_text_fmt">No embedded text found on page %1$d (image-based or scanned PDF).</string>
-    <string name="tool_pdf_select_below">Select a PDF file below to view.</string>
-    <string name="tool_pdf_prev_btn">Prev</string>
-    <string name="tool_pdf_next_btn">Next</string>
-    <string name="tool_pdf_files_count_fmt">PDF Files (%1$d)</string>
-    <string name="tool_pdf_tools_title">PDF Tools</string>
-    <string name="tool_pdf_tools_subtitle">Merge, Split &amp; Compress real PDFs</string>
-    <string name="tool_pdf_tab_merge">Merge</string>
-    <string name="tool_pdf_tab_split">Split</string>
-    <string name="tool_pdf_tab_compress">Compress</string>
-    <string name="tool_pdf_merged_output_label">Merged Output File Name</string>
-    <string name="tool_pdf_split_output_label">Split Output Prefix / Name</string>
-    <string name="tool_pdf_split_range_label">Page range (e.g. 1-3,5 — blank splits every page)</string>
-    <string name="tool_pdf_select_docs_fmt">Select PDF Documents (%1$d available):</string>
-    <string name="tool_pdf_none_indexed">No PDF files indexed in storage.</string>
-    <string name="tool_pdf_err_select_one">Select at least one PDF document.</string>
-    <string name="tool_pdf_err_select_two">Select at least 2 PDF files to merge.</string>
-    <string name="tool_pdf_processing">Processing PDF…</string>
-    <string name="tool_pdf_merge_btn">Merge Selected PDFs</string>
-    <string name="tool_pdf_split_btn">Split / Extract Pages</string>
-    <string name="tool_pdf_compress_btn">Compress PDF</string>
-    <string name="tool_zip_compress_title">Compress to ZIP</string>
-    <string name="tool_zip_compress_subtitle">Real DEFLATE + optional AES-256 encryption</string>
-    <string name="tool_zip_archive_name_dot_zip">Archive Name (.zip)</string>
-    <string name="tool_zip_protect_aes">Protect with Password (AES-256)</string>
-    <string name="tool_zip_password_label">ZIP Password</string>
-    <string name="tool_zip_select_files_fmt">Select Files to Include (%1$d selected):</string>
-    <string name="tool_zip_err_password_blank">Enter a ZIP password or disable password protection.</string>
-    <string name="tool_zip_compressing">Compressing…</string>
-    <string name="tool_zip_create_btn">Create ZIP Archive</string>
-    <string name="tool_zip_extract_title">Extract ZIP Archive</string>
-    <string name="tool_zip_extract_subtitle">Inspect entries &amp; extract ZIP archives safely</string>
-    <string name="tool_zip_select_archive_fmt">Select a ZIP Archive to Extract (%1$d):</string>
-    <string name="tool_zip_none_indexed">No .zip archives found in indexed storage.</string>
-    <string name="tool_zip_target_folder_fmt">Target folder: %1$s/</string>
-    <string name="tool_zip_entries_info_fmt">%1$d entries • Uncompressed: %2$s</string>
-    <string name="tool_zip_password_protected_suffix"> • Password Protected</string>
-    <string name="tool_zip_archive_password_label">Archive Password</string>
-    <string name="tool_zip_extracting">Extracting…</string>
-    <string name="tool_zip_extract_now_btn">Extract Files Now</string>
-    <string name="tool_converter_title">File Converter</string>
-    <string name="tool_converter_subtitle">Images (PNG/JPG/WEBP), PDF, TXT &amp; ZIP conversion</string>
-    <string name="tool_converter_step1_fmt">1. Select Source File (%1$d):</string>
-    <string name="tool_converter_step2">2. Supported Target Format:</string>
-    <string name="tool_converter_task_label">Conversion Task:</string>
-    <string name="tool_converter_converting">Converting…</string>
-    <string name="tool_converter_start_btn">Start Real Conversion</string>
-    <string name="tool_image_editor_title">Image Editor</string>
-    <string name="tool_image_editor_subtitle">Real Bitmap rotate, ColorMatrix filter, brightness &amp; contrast</string>
-    <string name="tool_image_none_found">No images found in indexed storage</string>
-    <string name="tool_image_rotate_fmt">Rotate (%1$d°)</string>
-    <string name="tool_image_filters_label">Filters:</string>
-    <string name="tool_image_filter_none">None</string>
-    <string name="tool_image_filter_vivid">Vivid</string>
-    <string name="tool_image_filter_mono">Mono</string>
-    <string name="tool_image_filter_warm">Warm</string>
-    <string name="tool_image_filter_cyber">Cyber</string>
-    <string name="tool_image_output_label">Output:</string>
-    <string name="tool_image_processing">Processing Image…</string>
-    <string name="tool_image_save_btn">Save Edited Image</string>
-    <string name="tool_text_editor_title">Text Editor</string>
-    <string name="tool_text_editor_save_desc">Save File</string>
-    <string name="tool_text_editor_file_name_label">File Name</string>
-    <string name="tool_text_editor_err_name">Enter a valid file name.</string>
-    <string name="tool_text_editor_saving">Saving…</string>
-    <string name="tool_text_editor_save_btn">Save Document</string>
-
-    <string name="tool_video_player_title">Video Player</string>
-    <string name="tool_video_none_selected">No video files selected</string>
-    <string name="tool_video_share_desc">Share Video</string>
-    <string name="tool_video_none_indexed">No video files indexed in storage.</string>
-    <string name="tool_video_previous_desc">Previous Video</string>
-    <string name="tool_video_play_pause_desc">Play/Pause</string>
-    <string name="tool_video_next_desc">Next Video</string>
-    <string name="tool_video_playlist_fmt">Playlist (%1$d Videos)</string>
-    <string name="tool_video_none_detected">No video files detected in indexed storage.</string>
-    <string name="tool_media_playing">Playing</string>
-    <string name="tool_media_loaded">Loaded</string>
-    <string name="tool_music_player_title">Music Player</string>
-    <string name="tool_music_none">No audio tracks</string>
-    <string name="tool_music_share_desc">Share Audio</string>
-    <string name="tool_music_none_loaded">No Audio Track Loaded</string>
-    <string name="tool_music_shuffle_desc">Shuffle</string>
-    <string name="tool_music_repeat_desc">Repeat</string>
-    <string name="tool_music_playlist_fmt">Playlist (%1$d Tracks)</string>
-    <string name="tool_music_none_detected">No audio files detected in indexed storage.</string>
-    <string name="tool_music_now_playing">Now Playing</string>
-    <string name="tool_gallery_title">Media Gallery</string>
-    <string name="tool_gallery_indexed_fmt">%1$d Images indexed</string>
-    <string name="tool_gallery_filter_all">All</string>
-    <string name="tool_gallery_filter_photos">Photos</string>
-    <string name="tool_gallery_filter_screenshots">Screenshots</string>
-    <string name="tool_gallery_filter_edited">Edited</string>
-    <string name="tool_gallery_rotate_desc">Rotate Preview</string>
-    <string name="tool_gallery_items_fmt">Gallery Items (%1$d)</string>
-    <string name="tool_gallery_empty_filter_fmt">No images found for filter \"%1$s\".</string>
-    <string name="tool_lecture_title">Video Lecture</string>
-    <string name="tool_lecture_subtitle_hint">Select a video file for timestamped notes</string>
-    <string name="tool_lecture_none_found">No video files found in storage.</string>
-    <string name="tool_lecture_note_at_fmt">Note at %1$s…</string>
-    <string name="tool_lecture_add_bookmark_desc">Add Bookmark</string>
-    <string name="tool_lecture_bookmarks_fmt">Study Bookmarks (%1$d)</string>
-    <string name="tool_lecture_export_txt">Export TXT</string>
-    <string name="tool_lecture_empty_hint">Tap the add button while watching to create clickable timestamp bookmarks.</string>
-
     <string name="sec_share_anything_title">Share Anything</string>
     <string name="sec_share_anything_subtitle">Android Share Sheet via FileProvider &amp; Nearby P2P</string>
-    <string name="sec_share_select_files_fmt">Select Files to Share (%1$d):</string>
-    <string name="sec_share_hide_qr">Hide QR</string>
-    <string name="sec_share_manifest_qr">Manifest QR</string>
-    <string name="sec_share_summary_fmt">%1$d file(s) • %2$s</string>
-    <string name="sec_share_nearby_wifi">Nearby Wi-Fi</string>
-    <string name="sec_share_encrypt_share">Encrypt &amp; Share</string>
     <string name="sec_share_via_sheet_fmt">Share %1$d File(s) via System Sheet</string>
     <string name="sec_nearby_title">Nearby Devices</string>
     <string name="sec_nearby_subtitle">Real mDNS (_linkupshare._tcp) local network discovery</string>
     <string name="sec_nearby_perm_denied">Nearby Wi-Fi / Location permission denied. System Share Sheet remains available.</string>
     <string name="sec_nearby_perm_needed">Wi-Fi Discovery Permission Needed</string>
-    <string name="sec_nearby_scanning">Scanning LAN via NSD (_linkupshare._tcp)…</string>
-    <string name="sec_nearby_paused">Discovery Paused</string>
     <string name="sec_nearby_device_name_fmt">Device Name: %1$s</string>
     <string name="sec_nearby_ready_send_fmt">Ready to send: %1$s (%2$s)</string>
     <string name="sec_nearby_peers_fmt">Discovered Nearby Peers (%1$d):</string>
-    <string name="sec_nearby_empty_peers">No LinkUp peers found on the same Wi-Fi network yet. Open Receive Nearby on another device, or use Android System Share Sheet below.</string>
     <string name="sec_nearby_no_readable_file">No readable local file selected to send.</string>
     <string name="sec_nearby_sending_fmt">Sending %1$s to %2$s…</string>
     <string name="sec_nearby_send_btn">Send</string>
     <string name="sec_nearby_no_file_share">No file available to share.</string>
     <string name="sec_nearby_system_share">System Share</string>
-    <string name="sec_nearby_grant_perm">Grant Wi-Fi Perm</string>
     <string name="sec_nearby_stop_scan">Stop Scan</string>
     <string name="sec_nearby_scan_lan">Scan LAN</string>
     <string name="sec_vault_auth_title">Hardware Vault Authentication</string>
-    <string name="sec_vault_auth_subtitle">Authenticate to decrypt sensitive files &amp; notes in encrypted Room table</string>
     <string name="sec_vault_note_dialog_title">Secure Confidential Note</string>
-    <string name="sec_vault_note_dialog_desc">Stored in encrypted Room table secured_vault_items using AES-256-GCM.</string>
     <string name="sec_vault_note_title_label">Note Title</string>
     <string name="sec_vault_note_body_label">Confidential Body / Credentials</string>
-    <string name="sec_vault_encrypt_save_btn">Encrypt &amp; Save</string>
-    <string name="sec_vault_decrypted_record">Decrypted Record</string>
-    <string name="sec_vault_aes_verified">AES-256-GCM Verified</string>
     <string name="sec_vault_decrypting">Decrypting payload with AES-256 key…</string>
     <string name="sec_vault_no_payload">No payload content</string>
     <string name="sec_vault_title">Private Vault</string>
     <string name="sec_vault_subtitle">Encrypted Room Table • AES-256-GCM</string>
-    <string name="sec_vault_locked_heading">Encrypted Room Database Table</string>
-    <string name="sec_vault_locked_desc">Secured with AES-256-GCM encryption &amp; local authentication prompt flow</string>
-    <string name="sec_vault_unlock_btn">Authenticate to Unlock</string>
-    <string name="sec_vault_unlocked_title">Database Decrypted &amp; Active</string>
-    <string name="sec_vault_unlocked_count_fmt">Room Table: secured_vault_items (%1$d items)</string>
     <string name="sec_vault_lock_desc">Lock Vault</string>
     <string name="sec_vault_filter_all_fmt">All (%1$d)</string>
     <string name="sec_vault_filter_notes_fmt">Notes (%1$d)</string>
     <string name="sec_vault_filter_files_fmt">Files (%1$d)</string>
     <string name="sec_vault_add_note">Add Note</string>
     <string name="sec_vault_empty_cat">No encrypted records in this category</string>
-    <string name="sec_vault_create_note_btn">Create Encrypted Note</string>
     <string name="sec_vault_decrypt_btn">Decrypt</string>
     <string name="sec_vault_restore_desc">Restore</string>
     <string name="sec_applock_title">App Lock</string>
     <string name="sec_applock_subtitle">Fingerprint &amp; Face ID Biometric Lock</string>
-    <string name="sec_applock_activate">Activate App Lock</string>
-    <string name="sec_applock_state_locked">LinkUp is locked with Fingerprint or Face ID</string>
-    <string name="sec_applock_state_ready">Require Fingerprint or Face ID to open LinkUp</string>
-    <string name="sec_applock_state_enroll">Enroll Fingerprint or Face ID in Android Settings first</string>
-    <string name="sec_applock_state_no_hw">Requires a device with Fingerprint or Face ID hardware</string>
     <string name="sec_applock_err_enroll">Enroll Fingerprint or Face ID in Android Settings first.</string>
-    <string name="sec_applock_err_no_hw">Fingerprint or Face ID hardware is required to enable App Lock.</string>
     <string name="sec_applock_deactivate_title">Deactivate App Lock</string>
-    <string name="sec_applock_deactivate_subtitle">Confirm Fingerprint or Face ID to turn off App Lock</string>
-    <string name="sec_applock_deactivated_msg">App Lock deactivated</string>
     <string name="sec_applock_cancelled_msg">Authentication cancelled. App Lock remains active.</string>
-    <string name="sec_applock_enroll_settings_msg">Open Android Security Settings to enroll biometrics.</string>
     <string name="sec_applock_enroll_btn">Enroll Fingerprint or Face ID</string>
-    <string name="sec_applock_bio_section">Biometric Unlock</string>
     <string name="sec_applock_fp_title">Fingerprint Authentication</string>
-    <string name="sec_applock_fp_desc">Unlock with device fingerprint</string>
-    <string name="sec_applock_fp_enroll_desc">Enroll a fingerprint in device settings first</string>
-    <string name="sec_applock_keep_bio_msg">Keep Fingerprint or Face ID enabled while App Lock is active.</string>
-    <string name="sec_applock_fp_settings_msg">Open Android Security Settings to enroll a fingerprint.</string>
-    <string name="sec_applock_enroll_short">Enroll</string>
     <string name="sec_applock_face_title">Face ID Authentication</string>
-    <string name="sec_applock_face_desc">Unlock with device Face ID</string>
-    <string name="sec_applock_face_enroll_desc">Enroll face unlock in device settings first</string>
-    <string name="sec_applock_face_settings_msg">Open Android Security Settings to enroll Face ID.</string>
-    <string name="sec_applock_no_sensor">This device has no fingerprint or face biometric sensor available.</string>
-    <string name="sec_applock_delay_title">Auto-Lock Delay</string>
-    <string name="sec_applock_timeout_immediate">Immediate</string>
-    <string name="sec_applock_timeout_15min">15 min</string>
     <string name="sec_transfer_title">Secure Transfer</string>
     <string name="sec_transfer_subtitle">AES-256 Encrypted ZIP + SHA-256 Verification</string>
     <string name="sec_transfer_passphrase_label">Encryption Passphrase (min 4 chars)</string>
     <string name="sec_transfer_sha_label">Source SHA-256 Checksum:</string>
-    <string name="sec_transfer_select_files_fmt">Select File to Encrypt &amp; Package (%1$d):</string>
-    <string name="sec_transfer_ready">Ready</string>
-    <string name="sec_transfer_err_passphrase">Enter an encryption passphrase of at least 4 characters.</string>
-    <string name="sec_transfer_err_unconfigured">Encrypted packager is not configured.</string>
     <string name="sec_transfer_created_fmt">Created AES-256 protected archive %1$s</string>
     <string name="sec_transfer_encrypting">Encrypting…</string>
-    <string name="sec_transfer_encrypt_share_btn">Encrypt &amp; Ready to Share</string>
     <string name="sec_hidden_title">Hidden Items</string>
     <string name="sec_hidden_pro_required">VIP Membership required</string>
     <string name="sec_hidden_scanning">Scanning hidden files &amp; folders…</string>
-    <string name="sec_hidden_count_singular">%1$d hidden item</string>
-    <string name="sec_hidden_count_plural">%1$d hidden items</string>
     <string name="sec_hidden_scan_desc">Scan Hidden Items</string>
-    <string name="sec_hidden_pro_title">VIP Membership Required</string>
-    <string name="sec_hidden_pro_desc">VIP Membership inactive. Become a VIP Member or renew to scan and manage hidden files and folders.</string>
-    <string name="sec_hidden_upgrade_btn">Become VIP</string>
     <string name="sec_hidden_perm_title">Storage Permission Required</string>
     <string name="sec_hidden_perm_desc">Grant Android storage access to scan hidden files and folders on your device.</string>
-    <string name="sec_hidden_orig_path_fmt">Original path: %1$s</string>
     <string name="sec_hidden_folder_empty">This hidden folder is empty.</string>
     <string name="sec_hidden_unhide_btn">Unhide</string>
     <string name="sec_hidden_rename_title">Rename Hidden Item</string>
-    <string name="sec_hidden_name_label">Name</string>
-    <string name="sec_hidden_choose_target_title">Choose Target Folder</string>
     <string name="sec_hidden_move_title_fmt">Move \'%1$s\'</string>
-    <string name="sec_hidden_move_desc">Choose how to move this hidden item:</string>
     <string name="sec_hidden_keep_hidden">Keep hidden &amp; update restore location</string>
-    <string name="sec_hidden_choose_folder_btn">Choose Folder</string>
-    <string name="sec_hidden_delete_title">Delete Permanently?</string>
-    <string name="sec_hidden_delete_msg_fmt">Permanently delete \'%1$s\'? This cannot be undone.</string>
     <string name="sec_hidden_filter_files">Files</string>
     <string name="sec_hidden_filter_folders">Folders</string>
-    <string name="sec_hidden_filter_images">Images</string>
-    <string name="sec_hidden_filter_videos">Videos</string>
-    <string name="sec_hidden_filter_documents">Documents</string>
-    <string name="sec_hidden_empty">No hidden items</string>
-    <string name="sec_hidden_empty_match">No matching hidden items</string>
-    <string name="sec_hidden_scan_storage_btn">Scan Device Storage</string>
-    <string name="sec_hidden_unhide_item_desc_fmt">Unhide %1$s</string>
     <string name="sec_hidden_reveal_unhide">Reveal / Unhide</string>
-    <string name="sec_hidden_delete_permanently">Delete Permanently</string>
-    <string name="sec_storage_title">Storage Dashboard</string>
-    <string name="sec_storage_subtitle">Capacity, Indexed Files &amp; Category Usage</string>
     <string name="sec_storage_rescan_desc">Rescan Storage</string>
-    <string name="sec_storage_scan_counts_fmt">%1$d files • %2$d folders</string>
-    <string name="sec_storage_by_category">Storage Usage by Category</string>
-    <string name="sec_storage_rescan_btn">Rescan</string>
-    <string name="sec_storage_clean_cache_btn">Clean Cache</string>
-    <string name="sec_large_title">Large Files Cleaner</string>
-    <string name="sec_large_subtitle">Free space by removing large items</string>
-    <string name="sec_large_count_fmt">Large files (%1$d found):</string>
-    <string name="sec_large_empty">No large files consuming extra space.</string>
     <string name="sec_all_tools_title">All Files Tools</string>
-    <string name="sec_all_tools_subtitle">System utilities &amp; file maintenance</string>
-    <string name="sec_all_tools_dup_title">Duplicate File Finder</string>
-    <string name="sec_all_tools_dup_desc">Scan SHA-256 hashes across storage to locate exact duplicates</string>
-    <string name="sec_all_tools_empty_title">Clean Empty Folders</string>
-    <string name="sec_all_tools_empty_desc">Remove empty directories in accessible storage</string>
-    <string name="sec_all_tools_batch_title">Batch File Studio</string>
-    <string name="sec_all_tools_batch_desc">Preview &amp; apply bulk renames, moves, and category organization</string>
-    <string name="sec_all_tools_checksum_title">File Checksum &amp; Integrity Inspector</string>
-    <string name="sec_all_tools_checksum_desc">Compute SHA-256, SHA-1 &amp; MD5 cryptographic digests</string>
     <string name="sec_adv_transfer_title">Advanced Transfer</string>
-    <string name="sec_adv_transfer_subtitle">Launch functional local P2P, encrypted packaging &amp; share tools</string>
     <string name="sec_adv_wifi_title">LinkUp Wi-Fi / LAN Transfer</string>
     <string name="sec_adv_wifi_desc">Send &amp; receive files over local TCP sockets + mDNS peer discovery</string>
     <string name="sec_adv_radar_title">Nearby LAN Device Radar</string>
     <string name="sec_adv_radar_desc">Scan _linkupshare._tcp peers on your current Wi-Fi network</string>
-    <string name="sec_adv_enc_title">Encrypted ZIP Share &amp; QR</string>
-    <string name="sec_adv_enc_desc">Bundle files with AES-256 encryption and share via Android Share Sheet</string>
-    <string name="sec_adv_sys_title">Android System Share Sheet</string>
-    <string name="sec_adv_sys_desc">Share individual or multiple files via FileProvider URIs</string>
     <string name="sec_batch_ops_title">Batch Operations</string>
-    <string name="sec_batch_ops_subtitle">Execute real multi-file rename, move, ZIP &amp; cleanup tasks</string>
     <string name="sec_batch_rename_title">Batch Rename, Move &amp; Organize</string>
     <string name="sec_batch_rename_desc">Pattern rename, sequential numbering, batch copy/move, and category sort</string>
-    <string name="sec_batch_zip_title">Batch Archive Bundler</string>
-    <string name="sec_batch_zip_desc">Compress multiple files or folders into a DEFLATE / AES-256 ZIP archive</string>
     <string name="sec_batch_dup_title">Batch Exact Duplicate Cleaner</string>
     <string name="sec_batch_dup_desc">Identify SHA-256 duplicate groups and delete selected copies safely</string>
     <string name="sec_batch_empty_title">Clean Empty Directories</string>
     <string name="sec_batch_empty_desc">Scan and remove empty directories across accessible shared storage</string>
-
     <string name="notif_channel_transfers">File Transfers &amp; Operations</string>
     <string name="notif_channel_transfers_desc">Alerts when file transfers, compressions, or conversions complete</string>
     <string name="notif_channel_storage">Storage Alerts &amp; Cleanup</string>
@@ -2259,8 +1789,6 @@
     <string name="notif_channel_general">General Alerts</string>
     <string name="notif_channel_general_desc">General LinkUp status notifications</string>
     <string name="notif_time_just_now">Just now</string>
-
-    <!-- Restored Tool, Gallery, Music & Security Strings -->
     <string name="action_choose">Choose</string>
     <string name="action_clear">Clear</string>
     <string name="action_deselect_all">Deselect All</string>
@@ -2647,7 +2175,6 @@
     <string name="pdf_reader_subtitle_fallback">Select a real PDF file</string>
     <string name="pdf_reader_title">PDF Reader</string>
     <string name="pdf_select_below">Select a PDF file below to view.</string>
-    <string name="pdf_select_docs_fmt">Select PDF Documents (%1$d available):</string>
     <string name="pdf_share_desc">Share PDF</string>
     <string name="pdf_split_action">Split / Extract Pages</string>
     <string name="pdf_split_output_label">Split Output Prefix / Name</string>
@@ -2721,7 +2248,6 @@
     <string name="sec_storage_clean_cache">Clean Cache</string>
     <string name="sec_storage_count_fmt">%1$s (%2$d)</string>
     <string name="sec_storage_dashboard_sub">Capacity, Indexed Files &amp; Category Usage</string>
-    <string name="sec_storage_dashboard_title">Storage Dashboard</string>
     <string name="sec_storage_usage_cat">Storage Usage by Category</string>
     <string name="sec_tool_batch_studio_desc">Preview &amp; apply bulk renames, moves, and category organization</string>
     <string name="sec_tool_batch_studio_title">Batch File Studio</string>
@@ -2800,8 +2326,6 @@
     <string name="zip_select_extract_fmt">Select a ZIP Archive to Extract (%1$d):</string>
     <string name="zip_select_files_count_fmt">Select Files to Include (%1$d selected):</string>
     <string name="zip_target_folder_fmt">Target folder: %1$s/</string>
-
-    <!-- Open by Path, Unified Share, PDF Selection, Recent Files -->
     <string name="action_open_by_path">Open by Path</string>
     <string name="action_change">Change</string>
     <string name="sort_type">Type</string>
@@ -2845,8 +2369,6 @@
     <string name="recent_filter_pdfs">PDFs</string>
     <string name="recent_sort_accessed">Most recently accessed</string>
     <string name="recent_sort_modified">Recently modified</string>
-
-    <!-- Notification Center & Settings Upgrade -->
     <string name="topbar_notifications_desc">Notifications</string>
     <string name="notif_center_unread_fmt">%1$d unread</string>
     <string name="notif_center_all_caught_up">All caught up</string>
@@ -2882,8 +2404,6 @@
     <string name="notif_channel_subscription_desc">Plan and subscription status notifications</string>
     <string name="notif_channel_updates">App Updates</string>
     <string name="notif_channel_updates_desc">LinkUp feature and version updates</string>
-
-    <!-- Storage Management Upgrade -->
     <string name="storage_mgmt_files_folders_header">Files &amp; Folders</string>
     <string name="storage_mgmt_new_folder">New Folder</string>
     <string name="storage_mgmt_up_folder">Up</string>
@@ -2895,14 +2415,11 @@
     <string name="storage_mgmt_open_full_browser">Full Browser</string>
     <string name="storage_mgmt_quota_syncing">Connected • Quota info syncing</string>
     <string name="storage_mgmt_cloud_used_fmt">%1$s used</string>
-
-    <!-- Account ID & Single-Device Login Policy -->
     <string name="account_id_label">Account ID</string>
     <string name="account_id_copy_desc">Copy Account ID</string>
     <string name="account_id_copied_msg">Account ID copied!</string>
     <string name="account_id_unavailable">Sign in to view your Account ID</string>
     <string name="account_handle_fmt">@%1$s</string>
-    <string name="account_single_device_policy_badge">1 Device Only</string>
     <string name="auth_device_conflict_title">Device Limit Reached</string>
     <string name="auth_device_conflict_desc">Your account can only be active on one device at a time. Lost your previous device or reinstalled LinkUp? Recover access using your registered email.</string>
     <string name="auth_recover_device_button">Recover Account via Email</string>
@@ -2910,8 +2427,6 @@
     <string name="auth_recovery_title">Account Recovery</string>
     <string name="auth_enter_recovery_code_prompt">Enter the 8-digit recovery code sent to your email.</string>
     <string name="auth_verify_recovery_button">Verify &amp; Switch Device</string>
-
-    <!-- Firebase Authentication & Cloud Sync -->
     <string name="auth_google_signin_button">Sign in with Google</string>
     <string name="auth_or_divider">or</string>
     <string name="firebase_cloud_sync_title">Cloud Backup &amp; Sync</string>
@@ -2933,8 +2448,6 @@
     <string name="firebase_note_title_label">Title</string>
     <string name="firebase_note_content_label">Notes or backup details</string>
     <string name="firebase_note_tag_label">Optional tag</string>
-
-    <!-- Explore Advertisement Widget (Non-VIP Only) -->
     <string name="explore_ad_badge">AD</string>
     <string name="explore_ad_sponsored">Sponsored</string>
     <string name="explore_ad_default_cta">Learn More</string>
@@ -2945,4 +2458,83 @@
     <string name="explore_ad_next_desc">Next advertisement</string>
     <string name="explore_ad_prev_desc">Previous advertisement</string>
     <string name="explore_ad_position_fmt">%1$d / %2$d</string>
+    <string name="app_lock_retry_biometric">Retry Biometric Check</string>
+    <string name="vip_playlist_limit_msg">Free accounts can have up to %1$d playlists. Become a VIP Member for extended playlists.</string>
+    <string name="theme_golden_title">Golden Theme</string>
+    <string name="theme_golden_desc_active">Luxurious obsidian &amp; metallic gold across LinkUp</string>
+    <string name="theme_golden_desc_locked">Exclusive gold-and-black theme for VIP members</string>
+    <string name="theme_golden_locked_desc">Locked for VIP members</string>
+    <string name="vip_crown_desc">VIP Crown</string>
+    <string name="theme_golden_unlock_title">Unlock Golden Theme</string>
+    <string name="theme_golden_vip_expired">VIP Membership expired. Returned to default theme.</string>
+    <string name="theme_golden_vip_only">Golden Theme is exclusive to LinkUp VIP members.</string>
+    <string name="share_receive_btn">Receive</string>
+    <string name="share_copy_link">Copy Link</string>
+    <string name="share_copied">Copied</string>
+    <string name="share_expiration_time_desc">Expiration time</string>
+    <string name="share_remaining_validity_desc">Remaining validity</string>
+    <string name="share_paste_link_desc">Paste link</string>
+    <string name="share_deny_btn">Deny</string>
+    <string name="share_accept_btn">Accept</string>
+    <string name="share_files_received_title">Files received</string>
+    <string name="share_open_files_btn">Open Files</string>
+    <string name="share_declined_title">Declined</string>
+    <string name="share_one_item">1 item</string>
+    <string name="share_items_count_fmt">%1$d items</string>
+    <string name="share_show_qr_desc">Show Receive QR Code</string>
+    <string name="share_enable_wifi">Enable Wi-Fi</string>
+    <string name="share_hotspot">Hotspot</string>
+    <string name="share_paused_ready_resume">Paused transfer ready to resume</string>
+    <string name="share_resume_btn">Resume</string>
+    <string name="share_hero_send_title">SEND</string>
+    <string name="share_hero_send_subtitle">Files, apps &amp; folders</string>
+    <string name="share_hero_receive_title">RECEIVE</string>
+    <string name="share_hero_receive_subtitle">QR code, Wi-Fi &amp; Hotspot</string>
+    <string name="share_connection_methods">Connection Methods</string>
+    <string name="share_aes_encrypted_badge">AES-256 Encrypted</string>
+    <string name="share_method_qr_title">QR Code Connection</string>
+    <string name="share_method_qr_subtitle">Pair instantly with expiring QR &amp; optional hotspot</string>
+    <string name="share_method_nearby_subtitle">Discover phones via Wi-Fi Direct &amp; local beacon</string>
+    <string name="share_method_wifi_title">Same Wi-Fi Network</string>
+    <string name="share_method_wifi_subtitle">High-speed offline transfer over shared Wi-Fi</string>
+    <string name="share_received_storage_title">Linkup/Received Storage</string>
+    <string name="share_received_storage_fmt">Saved to %1$s/Received • Folders preserved • SHA-256 verified</string>
+    <string name="share_recent_transfers">Recent Transfers</string>
+    <string name="share_view_all_fmt">View All (%1$d)</string>
+    <string name="share_shared_files_fallback">Shared files</string>
+    <string name="vm_recent_cleared">Recent files history cleared</string>
+    <string name="vm_scanning_storage">Scanning device storage…</string>
+    <string name="vm_indexed_summary_fmt">Indexed %1$d files in %2$d folders</string>
+    <string name="vm_scan_interrupted">Scan interrupted</string>
+    <string name="vm_showing_hidden">Showing hidden files &amp; folders</string>
+    <string name="vm_hiding_hidden">Hidden files excluded from browser</string>
+    <string name="vm_added_favorites">Added to Favorites</string>
+    <string name="vm_removed_favorites">Removed from Favorites</string>
+    <string name="vm_folder_created">Folder created</string>
+    <string name="vm_folder_create_failed">Could not create folder (permission or duplicate)</string>
+    <string name="vm_file_create_failed">Could not create file</string>
+    <string name="vm_saved_name_fmt">Saved %1$s</string>
+    <string name="vm_renamed_to_fmt">Renamed to %1$s</string>
+    <string name="vm_rename_failed">Rename failed</string>
+    <string name="vm_copy_failed">Copy failed</string>
+    <string name="vm_move_failed">Move failed</string>
+    <string name="vm_copied_to_fmt">Copied %1$s to %2$s</string>
+    <string name="vm_moved_to_fmt">Moved %1$s to %2$s</string>
+    <string name="vm_item_already_in_trash">Item is already in Trash</string>
+    <string name="vm_note_saved">Note saved</string>
+    <string name="vm_note_deleted">Note deleted</string>
+    <string name="vm_task_saved">Task saved</string>
+    <string name="vm_task_updated">Task updated</string>
+    <string name="vm_task_moved">Task moved</string>
+    <string name="vm_task_deleted">Task deleted</string>
+    <string name="vm_created_zip_fmt">Created %1$s</string>
+    <string name="vm_compression_failed">Compression failed</string>
+    <string name="vm_extracted_ok">Extracted successfully</string>
+    <string name="vm_extraction_failed">Extraction failed</string>
+    <string name="vm_hidden_vip_scan">VIP Membership required to scan Hidden Items.</string>
+    <string name="vm_hidden_perm_scan">Storage permission required to scan hidden files and folders.</string>
+    <string name="vm_no_sd_card">No accessible SD Card mounted</string>
+    <string name="vm_no_usb_otg">No USB / OTG storage connected</string>
+    <string name="vm_open_cloud_quick_access">Open Cloud Storage in Quick Access to connect Google Drive</string>
+    <string name="linkup_home_widget_name">LinkUp Clock &amp; Wisdom</string>
 </resources>

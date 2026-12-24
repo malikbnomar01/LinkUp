@@ -248,6 +248,14 @@ fun LinkUpTheme(
                 val controller = WindowCompat.getInsetsController(window, view)
                 controller.isAppearanceLightStatusBars = !isDark
                 controller.isAppearanceLightNavigationBars = !isDark
+                val targetDir = if (layoutDir == LayoutDirection.Rtl) {
+                    android.view.View.LAYOUT_DIRECTION_RTL
+                } else {
+                    android.view.View.LAYOUT_DIRECTION_LTR
+                }
+                if (window.decorView.layoutDirection != targetDir) {
+                    window.decorView.layoutDirection = targetDir
+                }
             }
         }
     }

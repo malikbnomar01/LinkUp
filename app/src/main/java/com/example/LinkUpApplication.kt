@@ -2,12 +2,14 @@ package com.example
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.content.Context
 import android.content.res.Configuration
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.util.DevicePerformanceManager
+import com.example.util.LocaleHelper
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -33,6 +35,10 @@ class LinkUpApplication : Application(), ImageLoaderFactory {
 
     @Volatile
     private var sharedImageLoader: ImageLoader? = null
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(LocaleHelper.withPersistedLocale(base))
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -105,5 +111,7 @@ class LinkUpApplication : Application(), ImageLoaderFactory {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        val tag = LocaleHelper.getPersistedLanguageTag(this)
+        java.util.Locale.setDefault(LocaleHelper.toLocale(tag))
     }
 }

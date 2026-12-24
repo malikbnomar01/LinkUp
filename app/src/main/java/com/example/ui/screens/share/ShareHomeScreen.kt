@@ -69,6 +69,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.data.local.LinkupStorageManager
 import com.example.data.local.TransferRecordEntity
 import com.example.share.LinkUpShareManager
@@ -204,7 +206,7 @@ fun ShareHomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.QrCode,
-                                contentDescription = "Show Receive QR Code",
+                                contentDescription = stringResource(R.string.share_show_qr_desc),
                                 tint = primaryAccent
                             )
                         }
@@ -230,7 +232,7 @@ fun ShareHomeScreen(
                             ) {
                                 Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Enable Wi-Fi", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.share_enable_wifi), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = { shareManager.startNearbyReceiveFlow(ConnectionMethod.HOTSPOT) },
@@ -242,7 +244,7 @@ fun ShareHomeScreen(
                             ) {
                                 Icon(Icons.Default.WifiTethering, contentDescription = null, modifier = Modifier.size(16.dp), tint = primaryAccent)
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Hotspot", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = primaryAccent)
+                                Text(stringResource(R.string.share_hotspot), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = primaryAccent)
                             }
                         }
                     }
@@ -271,7 +273,7 @@ fun ShareHomeScreen(
                         Icon(Icons.Default.Sync, contentDescription = null, tint = primaryAccent, modifier = Modifier.size(22.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Paused transfer ready to resume",
+                                text = stringResource(R.string.share_paused_ready_resume),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -293,7 +295,7 @@ fun ShareHomeScreen(
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Resume", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.share_resume_btn), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -338,7 +340,7 @@ fun ShareHomeScreen(
                                 .height(48.dp)
                                 .testTag("share_grant_storage_btn")
                         ) {
-                            Text("Grant", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.action_grant), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -352,8 +354,8 @@ fun ShareHomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 HeroShareCard(
-                    title = "SEND",
-                    subtitle = "Files, apps & folders",
+                    title = stringResource(R.string.share_hero_send_title),
+                    subtitle = stringResource(R.string.share_hero_send_subtitle),
                     icon = Icons.Default.Send,
                     accentBrush = if (isGolden) {
                         Brush.linearGradient(listOf(GoldenPrimary, GoldenChampagne))
@@ -369,8 +371,8 @@ fun ShareHomeScreen(
                 )
 
                 HeroShareCard(
-                    title = "RECEIVE",
-                    subtitle = "QR code, Wi-Fi & Hotspot",
+                    title = stringResource(R.string.share_hero_receive_title),
+                    subtitle = stringResource(R.string.share_hero_receive_subtitle),
                     icon = Icons.Default.Download,
                     accentBrush = if (isGolden) {
                         Brush.linearGradient(listOf(Color(0xFF1F2937), Color(0xFF374151)))
@@ -428,7 +430,7 @@ fun ShareHomeScreen(
                             )
                         }
                         Text(
-                            text = "Remote Share",
+                            text = stringResource(R.string.tool_remote_share),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -454,7 +456,7 @@ fun ShareHomeScreen(
                         ) {
                             Icon(Icons.Default.ArrowUpward, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Send", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.sec_nearby_send_btn), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                         OutlinedButton(
                             onClick = { shareManager.startRemoteReceiveFlow() },
@@ -472,7 +474,7 @@ fun ShareHomeScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                "Receive",
+                                stringResource(R.string.share_receive_btn),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isGolden) GoldenPrimary else Color(0xFF7C3AED)
@@ -492,7 +494,7 @@ fun ShareHomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Connection Methods",
+                        text = stringResource(R.string.share_connection_methods),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -506,7 +508,7 @@ fun ShareHomeScreen(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "AES-256 Encrypted",
+                            text = stringResource(R.string.share_aes_encrypted_badge),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFF10B981)
@@ -515,8 +517,8 @@ fun ShareHomeScreen(
                 }
 
                 ConnectionMethodCard(
-                    title = "QR Code Connection",
-                    subtitle = "Pair instantly with expiring QR & optional hotspot",
+                    title = stringResource(R.string.share_method_qr_title),
+                    subtitle = stringResource(R.string.share_method_qr_subtitle),
                     icon = Icons.Default.QrCodeScanner,
                     accentColor = primaryAccent,
                     cardBorder = cardBorder,
@@ -526,8 +528,8 @@ fun ShareHomeScreen(
                 )
 
                 ConnectionMethodCard(
-                    title = "Nearby Devices",
-                    subtitle = "Discover phones via Wi-Fi Direct & local beacon",
+                    title = stringResource(R.string.sec_nearby_title),
+                    subtitle = stringResource(R.string.share_method_nearby_subtitle),
                     icon = Icons.Default.Radar,
                     accentColor = if (isGolden) GoldenChampagne else Color(0xFF8B5CF6),
                     cardBorder = cardBorder,
@@ -537,8 +539,8 @@ fun ShareHomeScreen(
                 )
 
                 ConnectionMethodCard(
-                    title = "Same Wi-Fi Network",
-                    subtitle = "High-speed offline transfer over shared Wi-Fi",
+                    title = stringResource(R.string.share_method_wifi_title),
+                    subtitle = stringResource(R.string.share_method_wifi_subtitle),
                     icon = Icons.Default.Wifi,
                     accentColor = Color(0xFF10B981),
                     cardBorder = cardBorder,
@@ -573,13 +575,13 @@ fun ShareHomeScreen(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Linkup/Received Storage",
+                            text = stringResource(R.string.share_received_storage_title),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Saved to ${storageStatus.displayPath}/Received • Folders preserved • SHA-256 verified",
+                            text = stringResource(R.string.share_received_storage_fmt, storageStatus.displayPath),
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             lineHeight = 14.sp
@@ -607,7 +609,7 @@ fun ShareHomeScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Recent Transfers",
+                        text = stringResource(R.string.share_recent_transfers),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -621,7 +623,7 @@ fun ShareHomeScreen(
                         .testTag("view_all_transfers_btn")
                 ) {
                     Text(
-                        text = "View All (${recentTransfers.size})",
+                        text = stringResource(R.string.share_view_all_fmt, recentTransfers.size),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = primaryAccent

@@ -239,7 +239,7 @@ fun AccountSettingsPage(
                                 IconButton(
                                     onClick = {
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        cm.setPrimaryClip(ClipData.newPlainText("Account ID", exactAcctId))
+                                        cm.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.account_id_label), exactAcctId))
                                         onShowMessage(context.getString(R.string.account_id_copied_msg))
                                     }
                                 ) {
@@ -1592,7 +1592,7 @@ fun AppearanceSettingsPage(
                                 ) {
                                     Icon(
                                         painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_crown),
-                                        contentDescription = "Golden Theme",
+                                        contentDescription = stringResource(R.string.theme_golden_title),
                                         tint = com.example.ui.theme.GoldenMetallicLight,
                                         modifier = Modifier.size(22.dp)
                                     )
@@ -1603,7 +1603,7 @@ fun AppearanceSettingsPage(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = "Golden Theme",
+                                            text = stringResource(R.string.theme_golden_title),
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = if (isDark) com.example.ui.theme.GoldenText else Color(0xFF3F2E07)
@@ -1618,9 +1618,9 @@ fun AppearanceSettingsPage(
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = if (isVipActive) {
-                                            "Luxurious obsidian & metallic gold across LinkUp"
+                                            stringResource(R.string.theme_golden_desc_active)
                                         } else {
-                                            "Exclusive gold-and-black theme for VIP members"
+                                            stringResource(R.string.theme_golden_desc_locked)
                                         },
                                         fontSize = 11.sp,
                                         color = if (isDark) com.example.ui.theme.GoldenSoftText.copy(alpha = 0.88f) else Color(0xFF78530A)
@@ -1657,7 +1657,7 @@ fun AppearanceSettingsPage(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Lock,
-                                            contentDescription = "Locked for VIP members",
+                                            contentDescription = stringResource(R.string.theme_golden_locked_desc),
                                             tint = if (isDark) com.example.ui.theme.GoldenMetallicLight else Color(0xFF92400E),
                                             modifier = Modifier.size(17.dp)
                                         )
@@ -1871,7 +1871,7 @@ fun AppearanceSettingsPage(
                 ) {
                     Icon(
                         painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_crown),
-                        contentDescription = "VIP Crown",
+                        contentDescription = stringResource(R.string.vip_crown_desc),
                         tint = com.example.ui.theme.GoldenOnPrimary,
                         modifier = Modifier.size(30.dp)
                     )
@@ -1879,7 +1879,7 @@ fun AppearanceSettingsPage(
             },
             title = {
                 Text(
-                    text = "Unlock Golden Theme",
+                    text = stringResource(R.string.theme_golden_unlock_title),
                     fontSize = 19.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = com.example.ui.theme.GoldenMetallicLight
