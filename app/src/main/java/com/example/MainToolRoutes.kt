@@ -96,7 +96,7 @@ internal fun ActiveToolRouteHost(
     onFileMoreClick: (FileItem) -> Unit = {}
 ) {
     when (toolId) {
-        "linkup_share", "nearby_devices", "share_anything",
+        "linkup_share", "linkup_share_send", "linkup_share_receive", "nearby_devices", "share_anything",
         "video_player", "quick_videos", "videos",
         "music_player", "quick_music",
         "gallery", "quick_photos",
@@ -263,7 +263,7 @@ private fun CoreAndMediaToolRoute(
     val searchTypeFilter by viewModel.searchTypeFilter.collectAsState()
 
     when (toolId) {
-        "linkup_share", "nearby_devices" -> LinkUpSharePage(
+        "linkup_share", "linkup_share_send", "linkup_share_receive", "nearby_devices" -> LinkUpSharePage(
             allAvailableFiles = allIndexedOrLoadedFiles,
             onBackToTools = { onSetActiveToolId(null) },
             onRequestStoragePermission = requestStorageAccess,
@@ -284,7 +284,12 @@ private fun CoreAndMediaToolRoute(
             initialStagedFiles = stagedShareFiles,
             initialMode = stagedShareMode,
             stagedRequestKey = stagedShareRequestKey,
-            startInRemoteConfig = false
+            startInRemoteConfig = false,
+            initialDestination = when (toolId) {
+                "linkup_share_send" -> ShareScreenDestination.FILE_SELECTION
+                "linkup_share_receive" -> ShareScreenDestination.NEARBY_RECEIVE
+                else -> null
+            }
         )
 
         "share_anything" -> ShareAnythingPage(

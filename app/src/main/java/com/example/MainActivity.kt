@@ -688,7 +688,7 @@ fun MainAppContent(
         if (activeToolId != "music_player" && activeToolId != "quick_music") {
             musicActiveSection = MusicSection.ALL_SONGS
         }
-        if (activeToolId !in listOf("linkup_share", "nearby_devices", "remote_sharing", "secure_sharing")) {
+        if (activeToolId !in listOf("linkup_share", "linkup_share_send", "linkup_share_receive", "nearby_devices", "remote_sharing", "secure_sharing")) {
             shareDestination = ShareScreenDestination.SHARE_HOME
             stagedShareFiles = emptyList()
         }
@@ -1643,7 +1643,7 @@ fun MainAppContent(
                 } else {
                     UnifiedSearchContext(context.getString(R.string.search_hint_zip_archives), showTypeFilters = false)
                 }
-                "linkup_share", "nearby_devices" -> when (shareDestination) {
+                "linkup_share", "linkup_share_send", "linkup_share_receive", "nearby_devices" -> when (shareDestination) {
                     ShareScreenDestination.FILE_SELECTION -> UnifiedSearchContext(context.getString(R.string.search_hint_files_share), showTypeFilters = true)
                     ShareScreenDestination.TRANSFER_HISTORY -> UnifiedSearchContext(context.getString(R.string.search_hint_transfer_history), showTypeFilters = false)
                     else -> UnifiedSearchContext("", showTypeFilters = false, isSearchAvailable = false)

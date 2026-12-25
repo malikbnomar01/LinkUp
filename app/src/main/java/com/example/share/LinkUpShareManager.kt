@@ -334,6 +334,23 @@ class LinkUpShareManager(val context: Context) {
         navigateTo(ShareScreenDestination.NEARBY_RECEIVE)
     }
 
+    fun openNearbySendHome(method: ConnectionMethod = ConnectionMethod.SAME_WIFI) {
+        _activeMode.value = if (method == ConnectionMethod.NEARBY_DEVICES) TransferMode.NEARBY_P2P else TransferMode.NEARBY_WIFI
+        nearbyEngine.setConnectionMethod(method)
+        screenStack.clear()
+        screenStack.add(ShareScreenDestination.FILE_SELECTION)
+        _currentScreen.value = ShareScreenDestination.FILE_SELECTION
+    }
+
+    fun openNearbyReceiveHome(method: ConnectionMethod = ConnectionMethod.QR_CODE) {
+        _activeMode.value = TransferMode.NEARBY_WIFI
+        nearbyEngine.setConnectionMethod(method)
+        nearbyEngine.startAdvertising()
+        screenStack.clear()
+        screenStack.add(ShareScreenDestination.NEARBY_RECEIVE)
+        _currentScreen.value = ShareScreenDestination.NEARBY_RECEIVE
+    }
+
     fun startConnectionMethodFlow(method: ConnectionMethod) {
         nearbyEngine.setConnectionMethod(method)
         _activeMode.value = if (method == ConnectionMethod.NEARBY_DEVICES) TransferMode.NEARBY_P2P else TransferMode.NEARBY_WIFI

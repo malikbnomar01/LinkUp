@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckBox
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SdStorage
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Storage
@@ -136,8 +138,9 @@ private data class SmartDiscoveryEntry(
  * Exact widget order:
  * 1. Tasks
  * 2. Music Player (standalone)
- * 3. Storage Insights (Internal Storage, SD Card, Cloud Storage — separate sources)
- * 4. Smart File Discovery (5 dedicated tool entry points)
+ * 3. LinkUp Share (Send / Receive shortcuts)
+ * 4. Storage Insights (Internal Storage, SD Card, Cloud Storage — separate sources)
+ * 5. Smart File Discovery (5 dedicated tool entry points)
  */
 @Composable
 fun ExploreScreen(
@@ -378,6 +381,20 @@ fun ExploreScreen(
             UnifiedSearchMatcher.matchesAnyField(externalSearchQuery, activeMusicTitle, activeMusicArtist, musicPlayerStr)
         )
 
+    val linkUpShareTitleStr = stringResource(R.string.tool_linkup_share)
+    val linkUpSendStr = stringResource(R.string.sec_nearby_send_btn)
+    val linkUpReceiveStr = stringResource(R.string.share_receive_btn)
+    val showLinkUpShareCard = !isSearchFiltering || (
+        externalTypeFilter == UnifiedSearchTypeFilter.ALL &&
+            UnifiedSearchMatcher.matchesAnyField(
+                externalSearchQuery,
+                linkUpShareTitleStr,
+                linkUpSendStr,
+                linkUpReceiveStr,
+                "Share"
+            )
+        )
+
     val storageInsightsStr = stringResource(R.string.explore_storage_insights_title)
     val internalStorageStr = stringResource(R.string.explore_internal_storage)
     val sdCardStr = stringResource(R.string.explore_sd_card)
@@ -409,7 +426,7 @@ fun ExploreScreen(
     }
     val showSmartDiscoveryCard = !isSearchFiltering || matchingDiscovery.isNotEmpty()
 
-    val hasAnySearchMatch = showTasksCard || showMusicCard || showStorageInsightsCard || showSmartDiscoveryCard
+    val hasAnySearchMatch = showTasksCard || showMusicCard || showLinkUpShareCard || showStorageInsightsCard || showSmartDiscoveryCard
 
     val visibleAds = remember(isPremiumActive, isSearchFiltering, exploreAds, remoteAds, remoteFailedAdIds, localFailedAdIds) {
         if (isPremiumActive || isSearchFiltering) {
@@ -1254,6 +1271,122 @@ fun ExploreScreen(
                         ) {
                             Text(posLabel, fontSize = 10.sp, color = subtextColor)
                             Text(durLabel, fontSize = 10.sp, color = subtextColor)
+                        }
+                    }
+                }
+            }
+        }
+
+        // =========================================================================
+        // 2b. LINKUP SHARE (Compact Send / Receive shortcuts)
+        // =========================================================================
+        if (showLinkUpShareCard) {
+            item(key = "explore_linkup_share_widget") {
+                val isGolden = com.example.ui.theme.LocalIsGoldenTheme.current
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = cardBg),
+                    border = CardDefaults.outlinedCardBorder().copy(
+                        brush = Brush.linearGradient(listOf(cardBorder, cardBorder.copy(alpha = 0.6f)))
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("explore_linkup_share_card")
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isGolden) com.example.ui.theme.GoldenPrimary else brandBlue),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = linkUpShareTitleStr,
+                                    tint = if (isGolden) Color(0xFF111111) else Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Text(
+                                text = linkUpShareTitleStr,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = sectionHeaderColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    ShareSoundManager.playClick()
+                                    onOpenTool?.invoke("linkup_share_send")
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isGolden) com.example.ui.theme.GoldenPrimary else Color(0xFF2563EB),
+                                    contentColor = if (isGolden) Color(0xFF111111) else Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("explore_linkup_share_send_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = linkUpSendStr,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    ShareSoundManager.playClick()
+                                    onOpenTool?.invoke("linkup_share_receive")
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isGolden) Color(0xFF1F2937) else proEmerald,
+                                    contentColor = if (isGolden) com.example.ui.theme.GoldenPrimary else Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("explore_linkup_share_receive_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = linkUpReceiveStr,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

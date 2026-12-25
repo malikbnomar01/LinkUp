@@ -56,20 +56,31 @@ fun LinkUpSharePage(
     initialStagedFiles: List<FileItem> = emptyList(),
     initialMode: TransferMode = TransferMode.NEARBY_WIFI,
     stagedRequestKey: Long = 0L,
-    startInRemoteConfig: Boolean = false
+    startInRemoteConfig: Boolean = false,
+    initialDestination: ShareScreenDestination? = null
 ) {
     val context = LocalContext.current
     val isDark = com.example.ui.theme.LocalIsDarkTheme.current
     val primaryAccent = if (isDark) DarkElectricBlue else LightPrimaryBlue
 
-    val shareManager = remember { LinkUpShareManager(context) }
+    val shareManager = remember(initialDestination) {
+        LinkUpShareManager(context).also { mgr ->
+            if (initialStagedFiles.isEmpty() && !startInRemoteConfig) {
+                when (initialDestination) {
+                    ShareScreenDestination.FILE_SELECTION -> mgr.openNearbySendHome()
+                    ShareScreenDestination.NEARBY_RECEIVE -> mgr.openNearbyReceiveHome()
+                    else -> Unit
+                }
+            }
+        }
+    }
     val currentScreen by shareManager.currentScreen.collectAsState()
     val pendingConflict by shareManager.pendingFileConflict.collectAsState()
 
     val activeMode by shareManager.activeMode.collectAsState()
     val pendingDeepLink by com.example.share.engine.RemoteShareDeepLinkBridge.pendingLink.collectAsState()
 
-    LaunchedEffect(stagedRequestKey, initialMode, startInRemoteConfig) {
+    LaunchedEffect(shareManager, stagedRequestKey, initialMode, startInRemoteConfig, initialDestination) {
         if (initialStagedFiles.isNotEmpty()) {
             shareManager.stageInitialShare(initialStagedFiles, initialMode)
         } else if (startInRemoteConfig && pendingDeepLink == null) {
@@ -87,7 +98,7 @@ fun LinkUpSharePage(
         onDestinationChanged(currentScreen)
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(shareManager) {
         onDispose {
             shareManager.cleanup()
         }
