@@ -86,6 +86,7 @@ import com.example.data.processing.ToolResult
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.components.GlassmorphicLabel
 import com.example.ui.components.LocalAuthPromptDialog
+import com.example.ui.components.LocalUnifiedShareHandler
 import com.example.ui.components.ToolOutputBanner
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.theme.DarkElectricBlue
@@ -551,6 +552,7 @@ fun SecureSharingPage(
     onShowMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val unifiedShareHandler = LocalUnifiedShareHandler.current
     val isDark = com.example.ui.theme.LocalIsDarkTheme.current
     val primaryColor = if (isDark) DarkElectricBlue else LightPrimaryBlue
     val scope = rememberCoroutineScope()
@@ -671,9 +673,14 @@ fun SecureSharingPage(
                                 if (selectedFiles.isEmpty()) {
                                     errorMsg = "Select files to share."
                                 } else {
-                                    when (val res = ShareHelper.shareFiles(context, selectedFiles.toList())) {
-                                        is ShareActionResult.Launched -> onShowMessage(res.message)
-                                        is ShareActionResult.Failure -> errorMsg = res.error
+                                    val handler = unifiedShareHandler
+                                    if (handler != null) {
+                                        handler(selectedFiles.toList())
+                                    } else {
+                                        when (val res = ShareHelper.shareFiles(context, selectedFiles.toList())) {
+                                            is ShareActionResult.Launched -> onShowMessage(res.message)
+                                            is ShareActionResult.Failure -> errorMsg = res.error
+                                        }
                                     }
                                 }
                             },

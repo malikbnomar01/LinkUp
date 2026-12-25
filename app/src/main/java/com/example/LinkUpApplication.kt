@@ -37,11 +37,17 @@ class LinkUpApplication : Application(), ImageLoaderFactory {
     private var sharedImageLoader: ImageLoader? = null
 
     override fun attachBaseContext(base: Context) {
-        super.attachBaseContext(LocaleHelper.withPersistedLocale(base))
+        // Keep Android's raw ContextImpl as Application's base context so ActivityThread.handleReceiver
+        // never throws ClassCastException when dispatching BroadcastReceivers (e.g., widgets).
+        super.attachBaseContext(base)
     }
 
     override fun onCreate() {
         super.onCreate()
+        runCatching {
+            val tag = LocaleHelper.getPersistedLanguageTag(this)
+            java.util.Locale.setDefault(LocaleHelper.toLocale(tag))
+        }
         DevicePerformanceManager.getProfile(this)
         com.example.data.local.NoteRepository.setPrimaryMutationListener {
             com.example.widget.BlockNoteWidgetUpdater.refreshAllWidgetsAsync(this)

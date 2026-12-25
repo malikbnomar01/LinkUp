@@ -637,7 +637,7 @@ fun BlockNoteEditorScreen(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Share Text (System)") },
+                            text = { Text("Share Note") },
                             leadingIcon = { Icon(Icons.Default.OpenInNew, contentDescription = null) },
                             onClick = {
                                 showMoreMenu = false
@@ -645,10 +645,16 @@ fun BlockNoteEditorScreen(
                                     val id = persistNoteNow()
                                     val currentEntity = noteRepository.getNoteByIdDirect(id) ?: initialNote.copy(id = id, title = title)
                                     val txtResult = BlockNoteStorageManager.exportNoteToTxt(context, currentEntity, richDoc)
+                                    val exportedFile = txtResult.getOrNull()
+                                    val handler = unifiedShareHandler
+                                    if (exportedFile != null && handler != null) {
+                                        handler(listOf(BlockNoteStorageManager.toFileItem(exportedFile)))
+                                        return@launch
+                                    }
                                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                         putExtra(Intent.EXTRA_SUBJECT, title.ifBlank { "Bloc Note" })
                                         putExtra(Intent.EXTRA_TEXT, richDoc.toPlainExportText(title))
-                                        txtResult.getOrNull()?.let { f ->
+                                        exportedFile?.let { f ->
                                             runCatching {
                                                 val uri = FileProvider.getUriForFile(
                                                     context,
@@ -662,7 +668,7 @@ fun BlockNoteEditorScreen(
                                         type = "text/plain"
                                     }
                                     runCatching {
-                                        context.startActivity(Intent.createChooser(shareIntent, "Share Note"))
+                                        context.startActivity(Intent.createChooser(shareIntent, null))
                                     }.onFailure {
                                         onShowMessage("No compatible share app available")
                                     }

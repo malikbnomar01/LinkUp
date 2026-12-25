@@ -134,6 +134,7 @@ import com.example.share.model.TransferState
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.components.GlassmorphicLabel
 import com.example.ui.components.LocalAuthPromptDialog
+import com.example.ui.components.LocalUnifiedShareHandler
 import com.example.ui.components.StorageBreakdownDonutDashboard
 import com.example.ui.components.ToolOutputBanner
 import com.example.ui.search.UnifiedSearchEmptyState
@@ -161,6 +162,7 @@ fun ShareAnythingPage(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val unifiedShareHandler = LocalUnifiedShareHandler.current
     val baseRegularFiles = remember(allFiles) { allFiles.filter { !it.isDirectory } }
     val regularFiles = remember(baseRegularFiles, externalSearchQuery, externalTypeFilter) {
         baseRegularFiles.filter { UnifiedSearchMatcher.matchesFileItem(it, externalSearchQuery, externalTypeFilter) }
@@ -281,9 +283,14 @@ fun ShareAnythingPage(
 
             Button(
                 onClick = {
-                    when (val res = ShareHelper.shareFiles(context, selectedList)) {
-                        is ShareActionResult.Launched -> onShowMessage(res.message)
-                        is ShareActionResult.Failure -> onShowMessage(res.error)
+                    val handler = unifiedShareHandler
+                    if (handler != null) {
+                        handler(selectedList)
+                    } else {
+                        when (val res = ShareHelper.shareFiles(context, selectedList)) {
+                            is ShareActionResult.Launched -> onShowMessage(res.message)
+                            is ShareActionResult.Failure -> onShowMessage(res.error)
+                        }
                     }
                 },
                 enabled = selectedList.isNotEmpty(),
@@ -310,6 +317,7 @@ fun NearbyDevicesPage(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val unifiedShareHandler = LocalUnifiedShareHandler.current
     val shareManager = remember { LinkUpShareManager(context) }
     val peers by shareManager.nearbyEngine.discoveredPeers.collectAsState()
     val isDiscovering by shareManager.nearbyEngine.isDiscovering.collectAsState()
@@ -501,9 +509,14 @@ fun NearbyDevicesPage(
                 OutlinedButton(
                     onClick = {
                         selectedFile?.let { sf ->
-                            when (val res = ShareHelper.shareFiles(context, listOf(sf))) {
-                                is ShareActionResult.Launched -> onShowMessage(res.message)
-                                is ShareActionResult.Failure -> onShowMessage(res.error)
+                            val handler = unifiedShareHandler
+                            if (handler != null) {
+                                handler(listOf(sf))
+                            } else {
+                                when (val res = ShareHelper.shareFiles(context, listOf(sf))) {
+                                    is ShareActionResult.Launched -> onShowMessage(res.message)
+                                    is ShareActionResult.Failure -> onShowMessage(res.error)
+                                }
                             }
                         } ?: onShowMessage(context.getString(R.string.sec_nearby_no_file_share))
                     },

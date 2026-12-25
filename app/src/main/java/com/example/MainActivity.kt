@@ -155,6 +155,11 @@ class MainActivity : FragmentActivity() {
     private val incomingImageCounter = mutableStateOf(0)
     private val pendingIncomingImageUri = mutableStateOf<Uri?>(null)
     private val pendingIncomingImageMime = mutableStateOf<String?>(null)
+    private val incomingFileCounter = mutableStateOf(0)
+    private val pendingIncomingFileUri = mutableStateOf<Uri?>(null)
+    private val pendingIncomingFileMime = mutableStateOf<String?>(null)
+    private val incomingShareCounter = mutableStateOf(0)
+    private val pendingIncomingShareIntent = mutableStateOf<Intent?>(null)
     private val openTasksCounter = mutableStateOf(0)
     private val pendingOpenTasksTaskId = mutableStateOf<Long?>(null)
     private val pendingOpenTasksCategory = mutableStateOf<com.example.data.model.TaskCategoryTab?>(null)
@@ -203,6 +208,18 @@ class MainActivity : FragmentActivity() {
                         onConsumeIncomingImage = {
                             pendingIncomingImageUri.value = null
                             pendingIncomingImageMime.value = null
+                        },
+                        incomingFileCounter = incomingFileCounter.value,
+                        pendingIncomingFileUri = pendingIncomingFileUri.value,
+                        pendingIncomingFileMime = pendingIncomingFileMime.value,
+                        onConsumeIncomingFile = {
+                            pendingIncomingFileUri.value = null
+                            pendingIncomingFileMime.value = null
+                        },
+                        incomingShareCounter = incomingShareCounter.value,
+                        pendingIncomingShareIntent = pendingIncomingShareIntent.value,
+                        onConsumeIncomingShare = {
+                            pendingIncomingShareIntent.value = null
                         },
                         openTasksCounter = openTasksCounter.value,
                         pendingOpenTasksTaskId = pendingOpenTasksTaskId.value,
@@ -394,6 +411,19 @@ class MainActivity : FragmentActivity() {
             widgetOpenVideoCounter.value++
             launchIntent.removeExtra(com.example.video.VideoPlaybackService.EXTRA_OPEN_VIDEO_PLAYER)
         }
+        if (com.example.util.ExternalFileIntentHelper.isIncomingShareIntent(launchIntent)) {
+            val captured = Intent(launchIntent)
+            com.example.util.ExternalFileIntentHelper.extractIncomingShareUris(captured).forEach { uri ->
+                com.example.util.ExternalFileIntentHelper.tryTakePersistableReadPermission(this, captured, uri)
+            }
+            pendingIncomingShareIntent.value = captured
+            incomingShareCounter.value++
+            launchIntent?.action = null
+            launchIntent?.data = null
+            launchIntent?.clipData = null
+            launchIntent?.removeExtra(Intent.EXTRA_STREAM)
+            return
+        }
         if (com.example.util.ImageIntentHelper.isIncomingImageIntent(this, launchIntent)) {
             val incomingUri = com.example.util.ImageIntentHelper.extractIncomingImageUri(launchIntent)
             if (incomingUri != null) {
@@ -410,6 +440,18 @@ class MainActivity : FragmentActivity() {
                 pendingIncomingImageUri.value = incomingUri
                 pendingIncomingImageMime.value = launchIntent?.type
                 incomingImageCounter.value++
+                launchIntent?.action = null
+                launchIntent?.data = null
+            }
+        } else if (com.example.util.ExternalFileIntentHelper.isIncomingFileViewIntent(launchIntent)) {
+            val incomingUri = launchIntent?.data
+            if (incomingUri != null) {
+                com.example.util.ExternalFileIntentHelper.tryTakePersistableReadPermission(this, launchIntent, incomingUri)
+                pendingIncomingFileUri.value = incomingUri
+                pendingIncomingFileMime.value = launchIntent?.type
+                incomingFileCounter.value++
+                launchIntent?.action = null
+                launchIntent?.data = null
             }
         }
         } catch (_: Throwable) {
@@ -448,6 +490,13 @@ fun MainAppContent(
     pendingIncomingImageUri: Uri? = null,
     pendingIncomingImageMime: String? = null,
     onConsumeIncomingImage: () -> Unit = {},
+    incomingFileCounter: Int = 0,
+    pendingIncomingFileUri: Uri? = null,
+    pendingIncomingFileMime: String? = null,
+    onConsumeIncomingFile: () -> Unit = {},
+    incomingShareCounter: Int = 0,
+    pendingIncomingShareIntent: Intent? = null,
+    onConsumeIncomingShare: () -> Unit = {},
     openTasksCounter: Int = 0,
     pendingOpenTasksTaskId: Long? = null,
     onConsumeOpenTasksTaskId: () -> Unit = {},
@@ -569,11 +618,8 @@ fun MainAppContent(
     var pendingRestrictedHideItems by remember { mutableStateOf<List<HideActionOutcome.ScopedStorageRestricted>?>(null) }
 
     val launchUnifiedShare: (List<FileItem>) -> Unit = { files ->
-        val shareable = files.filter { !it.isDirectory }
-        if (shareable.isEmpty()) {
-            viewModel.showSnackbar(context.getString(R.string.msg_folders_cannot_share))
-        } else {
-            pendingUnifiedShareFiles = shareable
+        if (files.isNotEmpty()) {
+            pendingUnifiedShareFiles = files
         }
     }
 
@@ -590,6 +636,8 @@ fun MainAppContent(
     var handledWidgetMusicCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var handledWidgetVideoCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var handledIncomingImageCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var handledIncomingFileCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var handledIncomingShareCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var handledOpenTasksCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var handledOpenBlockNoteCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var handledOpenSubscriptionCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -853,6 +901,107 @@ fun MainAppContent(
                 )
             } else {
                 viewModel.showSnackbar(context.getString(R.string.msg_unable_open_external_uri))
+            }
+        }
+    }
+
+    LaunchedEffect(incomingFileCounter, pendingIncomingFileUri, authState) {
+        if (authState.canAccessApp &&
+            incomingFileCounter > handledIncomingFileCounter &&
+            pendingIncomingFileUri != null
+        ) {
+            handledIncomingFileCounter = incomingFileCounter
+            val targetUri = pendingIncomingFileUri
+            val targetMime = pendingIncomingFileMime
+            val resolved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.example.util.ExternalFileIntentHelper.resolveFileItemFromUri(
+                    context = context,
+                    uri = targetUri,
+                    hintMimeType = targetMime,
+                    copyNonMediaToCache = true
+                )
+            }
+            onConsumeIncomingFile()
+            if (resolved != null) {
+                sheetFileItem = null
+                viewModel.closeSearch()
+                val ext = resolved.extension.lowercase()
+                val hasMixedVideoStream = !resolved.isDirectory &&
+                    com.example.data.music.MusicFormatPolicy.isSupportedMusicFileItem(resolved) &&
+                    com.example.data.music.MusicFormatPolicy.containsVideoStream(
+                        context = context,
+                        path = resolved.path,
+                        contentUriString = resolved.contentUriString,
+                        modifiedMs = resolved.modifiedTime,
+                        sizeBytes = resolved.sizeBytes
+                    )
+                when {
+                    com.example.data.video.VideoLibraryStore.isVideoFileItem(resolved) || hasMixedVideoStream -> {
+                        standaloneVideoPlayerLaunched = true
+                        viewModel.videoController.openVideoFromFile(resolved)
+                        viewModel.openSecondaryRoute("video_player")
+                    }
+                    com.example.data.music.MusicFormatPolicy.isAudioOnlySupportedMusicItem(context, resolved) -> {
+                        viewModel.playAudio(resolved)
+                        viewModel.musicController.openFullPlayer()
+                    }
+                    com.example.util.ImageIntentHelper.isImageFileItem(resolved) -> {
+                        val img = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            com.example.util.ImageIntentHelper.resolveGalleryImageFromUri(context, targetUri, targetMime)
+                        }
+                        if (img != null) {
+                            directImageViewerSession = DirectImageViewerSession(
+                                images = listOf(img),
+                                initialIndex = 0,
+                                isExternalIntent = true
+                            )
+                        } else {
+                            sheetFileItem = resolved
+                        }
+                    }
+                    ext in listOf("txt", "json", "xml", "md", "csv", "log", "kt", "java", "html", "css", "js", "ini", "yaml", "yml", "properties") -> {
+                        viewModel.openTextEditor(resolved)
+                        viewModel.openSecondaryRoute("text_editor")
+                    }
+                    resolved.category == FileCategory.PDF ||
+                        resolved.category == FileCategory.DOCUMENTS ||
+                        ext in listOf("pdf", "doc", "docx", "odt", "rtf", "pptx", "xlsx", "ppt", "xls") -> {
+                        viewModel.openDocumentReader(resolved)
+                    }
+                    resolved.category == FileCategory.ARCHIVES ||
+                        ext in listOf("zip", "rar", "7z", "tar", "gz", "gzip") -> {
+                        pendingExtractArchiveItem = resolved
+                        pendingExtractEncrypted = false
+                        viewModel.openSecondaryRoute("extract_archive")
+                    }
+                    else -> {
+                        // Do not re-launch ACTION_VIEW chooser on incoming intents to avoid loops.
+                        sheetFileItem = resolved
+                    }
+                }
+            } else {
+                viewModel.showSnackbar(context.getString(R.string.msg_unable_open_external_uri))
+            }
+        }
+    }
+
+    LaunchedEffect(incomingShareCounter, pendingIncomingShareIntent, authState) {
+        if (authState.canAccessApp &&
+            incomingShareCounter > handledIncomingShareCounter &&
+            pendingIncomingShareIntent != null
+        ) {
+            handledIncomingShareCounter = incomingShareCounter
+            val targetIntent = pendingIncomingShareIntent
+            val resolved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.example.util.ExternalFileIntentHelper.resolveShareItemsFromIntent(context, targetIntent)
+            }
+            onConsumeIncomingShare()
+            if (resolved.isNotEmpty()) {
+                sheetFileItem = null
+                viewModel.closeSearch()
+                pendingUnifiedShareFiles = resolved
+            } else {
+                viewModel.showSnackbar(context.getString(R.string.msg_no_readable_files_to_share))
             }
         }
     }
@@ -2396,36 +2545,62 @@ fun MainAppContent(
     }
 
     pendingUnifiedShareFiles?.let { filesToShare ->
+        val launchInLinkUp: (List<FileItem>, com.example.share.model.TransferMode) -> Unit = { chosen, mode ->
+            coroutineScope.launch {
+                val expanded = if (chosen.any { it.isDirectory }) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.example.util.ExternalFileIntentHelper.expandFoldersToShareableFiles(chosen)
+                    }
+                } else {
+                    chosen
+                }
+                if (expanded.isEmpty()) {
+                    viewModel.showSnackbar(context.getString(R.string.msg_no_readable_files_to_share))
+                    return@launch
+                }
+                stagedShareFiles = expanded
+                stagedShareMode = mode
+                stagedShareRequestKey += 1L
+                if (videoPlaybackState.isPlayerOpen && !videoPlaybackState.isBackgroundAudioActive) {
+                    viewModel.videoController.exitPlayerWithoutBackground()
+                }
+                if (musicState.isFullPlayerOpen) {
+                    viewModel.musicController.closeFullPlayer()
+                }
+                viewModel.closeDocumentReader()
+                viewModel.openSecondaryRoute("linkup_share")
+            }
+        }
         com.example.ui.components.UnifiedSharePickerDialog(
             files = filesToShare,
             onDismiss = { pendingUnifiedShareFiles = null },
             onSelectLinkUpShare = { chosen ->
                 pendingUnifiedShareFiles = null
-                stagedShareFiles = chosen
-                stagedShareMode = com.example.share.model.TransferMode.NEARBY_WIFI
-                stagedShareRequestKey += 1L
-                if (videoPlaybackState.isPlayerOpen && !videoPlaybackState.isBackgroundAudioActive) {
-                    viewModel.videoController.exitPlayerWithoutBackground()
-                }
-                if (musicState.isFullPlayerOpen) {
-                    viewModel.musicController.closeFullPlayer()
-                }
-                viewModel.closeDocumentReader()
-                viewModel.openSecondaryRoute("linkup_share")
+                launchInLinkUp(chosen, com.example.share.model.TransferMode.NEARBY_WIFI)
             },
             onSelectRemoteShare = { chosen ->
                 pendingUnifiedShareFiles = null
-                stagedShareFiles = chosen
-                stagedShareMode = com.example.share.model.TransferMode.REMOTE_SECURE
-                stagedShareRequestKey += 1L
-                if (videoPlaybackState.isPlayerOpen && !videoPlaybackState.isBackgroundAudioActive) {
-                    viewModel.videoController.exitPlayerWithoutBackground()
+                launchInLinkUp(chosen, com.example.share.model.TransferMode.REMOTE_SECURE)
+            },
+            onSelectOtherApps = { chosen ->
+                pendingUnifiedShareFiles = null
+                coroutineScope.launch {
+                    val expanded = if (chosen.any { it.isDirectory }) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            com.example.util.ExternalFileIntentHelper.expandFoldersToShareableFiles(chosen)
+                        }
+                    } else {
+                        chosen
+                    }
+                    if (expanded.isEmpty()) {
+                        viewModel.showSnackbar(context.getString(R.string.msg_no_readable_files_to_share))
+                        return@launch
+                    }
+                    val result = com.example.util.ShareHelper.shareFiles(context, expanded)
+                    if (result is com.example.util.ShareActionResult.Failure) {
+                        viewModel.showSnackbar(result.error)
+                    }
                 }
-                if (musicState.isFullPlayerOpen) {
-                    viewModel.musicController.closeFullPlayer()
-                }
-                viewModel.closeDocumentReader()
-                viewModel.openSecondaryRoute("linkup_share")
             }
         )
     }

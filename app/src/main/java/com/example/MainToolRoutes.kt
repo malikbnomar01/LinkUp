@@ -892,8 +892,6 @@ private fun CoreAndMediaToolRoute(
                 onShareRecord = { rec ->
                     if (!viewModel.vaultManager.isPremiumActive()) {
                         onSetActiveToolId("subscription_page")
-                    } else if (rec.isDirectory) {
-                        viewModel.showSnackbar(context.getString(R.string.msg_folders_cannot_share))
                     } else {
                         launchUnifiedShare(listOf(rec.toFileItem()))
                     }

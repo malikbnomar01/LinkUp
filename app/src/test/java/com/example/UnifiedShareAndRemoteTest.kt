@@ -131,6 +131,7 @@ class UnifiedShareAndRemoteTest {
         val dialogFiles = mutableStateOf<List<FileItem>?>(listOf(sampleItem))
         var linkUpChosenCount = 0
         var remoteChosenCount = 0
+        var otherAppsChosenCount = 0
 
         composeRule.setContent {
             LinkUpTheme(themeMode = AppThemeMode.BLACK) {
@@ -139,7 +140,8 @@ class UnifiedShareAndRemoteTest {
                         files = files,
                         onDismiss = { dialogFiles.value = null },
                         onSelectLinkUpShare = { linkUpChosenCount += it.size },
-                        onSelectRemoteShare = { remoteChosenCount += it.size }
+                        onSelectRemoteShare = { remoteChosenCount += it.size },
+                        onSelectOtherApps = { otherAppsChosenCount += it.size }
                     )
                 }
             }
@@ -149,14 +151,27 @@ class UnifiedShareAndRemoteTest {
         // No option is auto-selected before user interaction
         assertEquals(0, linkUpChosenCount)
         assertEquals(0, remoteChosenCount)
-        composeRule.onNodeWithTag("unified_share_linkup_option").assertIsDisplayed()
-        composeRule.onNodeWithTag("unified_share_remote_option").assertIsDisplayed()
+        assertEquals(0, otherAppsChosenCount)
+        val linkupBounds = composeRule.onNodeWithTag("unified_share_linkup_option")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val remoteBounds = composeRule.onNodeWithTag("unified_share_remote_option")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val otherBounds = composeRule.onNodeWithTag("unified_share_other_apps_option")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+
+        // Enforce exact vertical order: Linkup Share -> Remote Share -> Other apps
+        assertTrue(linkupBounds.top < remoteBounds.top)
+        assertTrue(remoteBounds.top < otherBounds.top)
 
         // Clicking LinkUp Share selects it and dismisses dialog
         composeRule.onNodeWithTag("unified_share_linkup_option").performClick()
         composeRule.waitForIdle()
         assertEquals(1, linkUpChosenCount)
         assertEquals(0, remoteChosenCount)
+        assertEquals(0, otherAppsChosenCount)
         assertEquals(0, composeRule.onAllNodesWithTag("unified_share_dialog").fetchSemanticsNodes().size)
 
         // Re-open and click Remote Share
@@ -166,6 +181,16 @@ class UnifiedShareAndRemoteTest {
         composeRule.waitForIdle()
         assertEquals(1, linkUpChosenCount)
         assertEquals(1, remoteChosenCount)
+        assertEquals(0, otherAppsChosenCount)
+
+        // Re-open and click Share with other apps
+        dialogFiles.value = listOf(sampleItem)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("unified_share_other_apps_option").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, linkUpChosenCount)
+        assertEquals(1, remoteChosenCount)
+        assertEquals(1, otherAppsChosenCount)
     }
 
     @Test

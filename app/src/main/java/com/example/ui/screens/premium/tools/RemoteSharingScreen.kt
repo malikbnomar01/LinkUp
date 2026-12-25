@@ -62,6 +62,7 @@ import com.example.data.processing.ArchiveInspection
 import com.example.data.processing.FileUtilityEngine
 import com.example.data.processing.ToolResult
 import com.example.ui.components.GlassmorphicBadge
+import com.example.ui.components.LocalUnifiedShareHandler
 import com.example.ui.components.ToolOutputBanner
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.search.UnifiedSearchEmptyState
@@ -86,6 +87,7 @@ fun RemoteSharingScreen(
     onClearExternalSearch: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val unifiedShareHandler = LocalUnifiedShareHandler.current
     val isDark = com.example.ui.theme.LocalIsDarkTheme.current
     val primaryColor = if (isDark) DarkElectricBlue else LightPrimaryBlue
     val scope = rememberCoroutineScope()
@@ -180,9 +182,14 @@ fun RemoteSharingScreen(
                                     onShowMessage("Select at least one file to share directly.")
                                     return@OutlinedButton
                                 }
-                                when (val r = ShareHelper.shareFiles(context, selectedFiles.toList())) {
-                                    is ShareActionResult.Launched -> onShowMessage(r.message)
-                                    is ShareActionResult.Failure -> onShowMessage(r.error)
+                                val handler = unifiedShareHandler
+                                if (handler != null) {
+                                    handler(selectedFiles.toList())
+                                } else {
+                                    when (val r = ShareHelper.shareFiles(context, selectedFiles.toList())) {
+                                        is ShareActionResult.Launched -> onShowMessage(r.message)
+                                        is ShareActionResult.Failure -> onShowMessage(r.error)
+                                    }
                                 }
                             },
                             enabled = selectedFiles.isNotEmpty(),

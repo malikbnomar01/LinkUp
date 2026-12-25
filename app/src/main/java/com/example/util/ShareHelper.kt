@@ -115,25 +115,33 @@ object ShareHelper {
         uris: ArrayList<Uri>,
         mimeType: String
     ): ShareActionResult {
+        val clipData = android.content.ClipData.newUri(context.contentResolver, "shared_file", uris.first()).apply {
+            for (i in 1 until uris.size) {
+                addItem(android.content.ClipData.Item(uris[i]))
+            }
+        }
         val intent = if (uris.size == 1) {
             Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uris.first())
+                this.clipData = clipData
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         } else {
             Intent(Intent.ACTION_SEND_MULTIPLE).apply {
                 type = mimeType
                 putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                this.clipData = clipData
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
         return try {
-            val chooser = Intent.createChooser(intent, "Share ${uris.size} file(s) via LinkUp").apply {
+            val chooser = Intent.createChooser(intent, null).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(chooser)
-            ShareActionResult.Launched("Share sheet opened for ${uris.size} file(s)")
+            ShareActionResult.Launched("Opened share sheet for ${uris.size} item(s)")
         } catch (_: ActivityNotFoundException) {
             ShareActionResult.Failure("No receiving app available to share files.")
         } catch (e: Exception) {
