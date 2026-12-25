@@ -573,16 +573,12 @@ fun FullScreenVideoPlayerViewport(
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .testTag("video_overlay_controls")
             ) {
-                // 1. Top Navigation Bar: Back, Filename, Audio, Subtitles, Cast, 3-dot Bottom Sheet
+                // 1. Top Navigation Bar: Back, Filename, Subtitles, Cast (Golden VIP)
                 PlayerTopBar(
                     playbackState = playbackState,
                     castState = castState,
                     accent = accent,
                     onBackClick = onBackClick,
-                    onOpenAudio = {
-                        onInteractionKeepAlive()
-                        onOpenAudio()
-                    },
                     onOpenSubtitles = {
                         onInteractionKeepAlive()
                         onOpenSubtitles()
@@ -591,36 +587,13 @@ fun FullScreenVideoPlayerViewport(
                         onInteractionKeepAlive()
                         onOpenCast()
                     },
-                    onOpenMoreOptions = {
-                        onInteractionKeepAlive()
-                        onOpenMoreOptions()
-                    },
                     modifier = Modifier.align(Alignment.TopCenter)
                 )
 
-                // Left Edge Lock Button
-                IconButton(
-                    onClick = onToggleLock,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 12.dp)
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF141414).copy(alpha = 0.78f))
-                        .testTag("video_player_lock_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.LockOpen,
-                        contentDescription = "Lock screen",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                // 2. Center Playback Transport: Prev, -10s, Play/Pause, +10s, Next
+                // 2. Center Playback Transport: Previous, Play/Pause, Next
                 Row(
                     modifier = Modifier.align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -630,7 +603,7 @@ fun FullScreenVideoPlayerViewport(
                         },
                         enabled = hasPreviousVideo || playbackState.positionMs > 4_000L,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(52.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.55f))
                             .testTag("video_player_previous")
@@ -639,22 +612,8 @@ fun FullScreenVideoPlayerViewport(
                             Icons.Default.SkipPrevious,
                             contentDescription = "Previous video",
                             tint = if (hasPreviousVideo || playbackState.positionMs > 4_000L) Color.White else Color.White.copy(alpha = 0.35f),
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(30.dp)
                         )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            onInteractionKeepAlive()
-                            onSeekBy(-10_000L)
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .testTag("video_player_rewind_10")
-                    ) {
-                        Icon(Icons.Default.Replay10, contentDescription = "Rewind 10s", tint = Color.White, modifier = Modifier.size(26.dp))
                     }
 
                     IconButton(
@@ -663,7 +622,7 @@ fun FullScreenVideoPlayerViewport(
                             onTogglePlayPause()
                         },
                         modifier = Modifier
-                            .size(64.dp)
+                            .size(68.dp)
                             .clip(CircleShape)
                             .background(accent)
                             .testTag("video_player_play_pause")
@@ -673,22 +632,8 @@ fun FullScreenVideoPlayerViewport(
                             imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
                             contentDescription = if (playing) "Pause" else "Play",
                             tint = Color.White,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(38.dp)
                         )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            onInteractionKeepAlive()
-                            onSeekBy(10_000L)
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .testTag("video_player_forward_10")
-                    ) {
-                        Icon(Icons.Default.Forward10, contentDescription = "Forward 10s", tint = Color.White, modifier = Modifier.size(26.dp))
                     }
 
                     IconButton(
@@ -698,7 +643,7 @@ fun FullScreenVideoPlayerViewport(
                         },
                         enabled = hasNextVideo,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(52.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.55f))
                             .testTag("video_player_next")
@@ -707,12 +652,12 @@ fun FullScreenVideoPlayerViewport(
                             Icons.Default.SkipNext,
                             contentDescription = "Next video",
                             tint = if (hasNextVideo) Color.White else Color.White.copy(alpha = 0.35f),
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(30.dp)
                         )
                     }
                 }
 
-                // 3. Bottom Control Deck: Thumbnails Strip, Seek Bar, Quick Controls, Utility Row
+                // 3. Bottom Control Deck: Progress Slider, Essential Controls & Golden VIP Controls
                 PlayerBottomDeck(
                     playbackState = playbackState,
                     castState = castState,
@@ -720,14 +665,12 @@ fun FullScreenVideoPlayerViewport(
                     onInteractionKeepAlive = onInteractionKeepAlive,
                     onSeekTo = onSeekTo,
                     onOpenSpeed = onOpenSpeed,
-                    onOpenQueue = onOpenQueue,
                     onOpenVolumeDialog = onOpenVolumeDialog,
                     onOpenAspectRatioDialog = onOpenAspectRatioDialog,
                     onToggleAudioOnly = onToggleAudioOnly,
                     onEnterPipMode = onEnterPipMode,
-                    onSelectThumbnailVideo = onSelectThumbnailVideo,
                     onToggleFullscreen = onToggleFullscreen,
-                    onToolSelected = onToolSelected,
+                    onTriggerBackgroundPlayback = { onToolSelected(VideoPlayerToolId.BACKGROUND_PLAYBACK) },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
@@ -785,10 +728,8 @@ private fun PlayerTopBar(
     castState: VideoCastState,
     accent: Color,
     onBackClick: () -> Unit,
-    onOpenAudio: () -> Unit,
     onOpenSubtitles: () -> Unit,
     onOpenCast: () -> Unit,
-    onOpenMoreOptions: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val currentVideo = playbackState.currentVideo
@@ -824,11 +765,6 @@ private fun PlayerTopBar(
                 currentVideo?.resolutionLabel?.takeIf { it.isNotBlank() }?.let { add(it) }
                 if (playbackState.aspectRatioMode != VideoAspectRatioMode.FIT) add(playbackState.aspectRatioMode.label)
                 if (playbackState.isBackgroundAudioActive || playbackState.isBackgroundPlaybackArmed) add("BG Audio On")
-                if (playbackState.isNightMode) add("Night")
-                if (playbackState.isAbRepeatActive) add("A-B")
-                playbackState.sleepTimerRemainingSec?.takeIf { it > 0 }?.let { sec ->
-                    add("Sleep ${sec / 60}m")
-                }
             }
             if (statusBits.isNotEmpty()) {
                 Text(
@@ -840,15 +776,6 @@ private fun PlayerTopBar(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-        }
-
-        IconButton(
-            onClick = onOpenAudio,
-            modifier = Modifier
-                .size(48.dp)
-                .testTag("video_player_audio_button")
-        ) {
-            Icon(Icons.Default.Audiotrack, contentDescription = "Audio tracks", tint = Color.White)
         }
 
         IconButton(
@@ -864,35 +791,38 @@ private fun PlayerTopBar(
             )
         }
 
+        Spacer(modifier = Modifier.width(4.dp))
+
+        // Golden VIP Cast to TV button
         Box(contentAlignment = Alignment.Center) {
             IconButton(
                 onClick = onOpenCast,
                 modifier = Modifier
                     .size(48.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (castState.isCasting) VipGold else Color(0xFF231C08).copy(alpha = 0.92f)
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (castState.isCasting) VipGoldBright else VipGoldLight.copy(alpha = 0.85f),
+                        shape = CircleShape
+                    )
                     .testTag("video_player_cast_button")
             ) {
                 Icon(
                     imageVector = if (castState.isCasting) Icons.Default.CastConnected else Icons.Default.Cast,
                     contentDescription = stringResource(R.string.video_cast_to_tv),
-                    tint = if (castState.isCasting) VipGoldBright else VipGoldLight
+                    tint = if (castState.isCasting) Color(0xFF141108) else VipGoldBright
                 )
             }
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 4.dp, end = 2.dp)
+                    .padding(top = 1.dp, end = 0.dp)
             ) {
                 VipCrownBadge(label = "VIP", compact = true)
             }
-        }
-
-        IconButton(
-            onClick = onOpenMoreOptions,
-            modifier = Modifier
-                .size(48.dp)
-                .testTag("video_player_more_button")
-        ) {
-            Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = Color.White)
         }
     }
 }
@@ -905,14 +835,12 @@ private fun PlayerBottomDeck(
     onInteractionKeepAlive: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onOpenSpeed: () -> Unit,
-    onOpenQueue: () -> Unit,
     onOpenVolumeDialog: () -> Unit,
     onOpenAspectRatioDialog: () -> Unit,
     onToggleAudioOnly: () -> Unit,
     onEnterPipMode: () -> Unit,
-    onSelectThumbnailVideo: (VideoItem) -> Unit,
     onToggleFullscreen: () -> Unit,
-    onToolSelected: (VideoPlayerToolId) -> Unit,
+    onTriggerBackgroundPlayback: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activePos = if (castState.isCasting) castState.castPositionMs else playbackState.positionMs
@@ -931,61 +859,9 @@ private fun PlayerBottomDeck(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Horizontal Video Thumbnails Strip for browsing other videos
-        if (playbackState.queue.isNotEmpty()) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 2.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("video_thumbnails_browser_row")
-            ) {
-                items(playbackState.queue, key = { it.normalizedPath }) { item ->
-                    val isCurrent = item.normalizedPath == playbackState.currentVideo?.normalizedPath
-                    Box(
-                        modifier = Modifier
-                            .size(width = 88.dp, height = 50.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(
-                                width = if (isCurrent) 2.dp else 1.dp,
-                                color = if (isCurrent) accent else Color.White.copy(alpha = 0.22f),
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            .clickable {
-                                onInteractionKeepAlive()
-                                onSelectThumbnailVideo(item)
-                            }
-                            .testTag("video_thumb_item_${item.name}")
-                    ) {
-                        VideoThumbnailImage(
-                            video = item,
-                            contentDescription = item.title,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .background(Color.Black.copy(alpha = 0.65f))
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = item.title,
-                                color = if (isCurrent) accent else Color.White,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         // Time + Interactive Seek Slider + Duration
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1030,190 +906,99 @@ private fun PlayerBottomDeck(
             )
         }
 
-        // Quick Controls Strip (core quick controls + user-customized quick tools)
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(horizontal = 2.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("video_quick_tools_row")
-        ) {
-            item(key = "quick_volume") {
-                QuickToolPillButton(
-                    label = if (playbackState.isMuted) "Muted" else "Vol ${(playbackState.volume * 100).roundToInt()}%",
-                    icon = if (playbackState.isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                    isActive = playbackState.isMuted,
-                    accent = accent,
-                    onClick = {
-                        onInteractionKeepAlive()
-                        onOpenVolumeDialog()
-                    },
-                    modifier = Modifier.testTag("video_player_volume_button")
-                )
-            }
-            item(key = "quick_aspect") {
-                QuickToolPillButton(
-                    label = playbackState.aspectRatioMode.label,
-                    icon = Icons.Default.AspectRatio,
-                    isActive = playbackState.aspectRatioMode != VideoAspectRatioMode.FIT,
-                    accent = accent,
-                    onClick = {
-                        onInteractionKeepAlive()
-                        onOpenAspectRatioDialog()
-                    },
-                    modifier = Modifier.testTag("video_player_aspect_button")
-                )
-            }
-            item(key = "quick_audio_only") {
-                QuickToolPillButton(
-                    label = "Screen Off",
-                    icon = Icons.Default.ScreenLockPortrait,
-                    isActive = playbackState.isAudioOnlyMode,
-                    accent = VipGold,
-                    showVipBadge = true,
-                    onClick = {
-                        onInteractionKeepAlive()
-                        onToggleAudioOnly()
-                    },
-                    modifier = Modifier.testTag("video_player_audio_only_button")
-                )
-            }
-            item(key = "quick_pip") {
-                QuickToolPillButton(
-                    label = "PiP",
-                    icon = Icons.Default.PictureInPictureAlt,
-                    isActive = playbackState.isInPipMode,
-                    accent = accent,
-                    onClick = {
-                        onInteractionKeepAlive()
-                        onEnterPipMode()
-                    },
-                    modifier = Modifier.testTag("video_player_pip_button")
-                )
-            }
-
-            items(playbackState.enabledQuickTools, key = { it.name }) { tool ->
-                val isActive = when (tool) {
-                    VideoPlayerToolId.NIGHT_MODE -> playbackState.isNightMode
-                    VideoPlayerToolId.SHUFFLE -> playbackState.isShuffleEnabled
-                    VideoPlayerToolId.LOOP -> playbackState.loopMode != VideoLoopMode.OFF
-                    VideoPlayerToolId.MUTE -> playbackState.isMuted
-                    VideoPlayerToolId.SLEEP_TIMER -> (playbackState.sleepTimerRemainingSec ?: 0) > 0
-                    VideoPlayerToolId.AB_REPEAT -> playbackState.abRepeatStartMs != null
-                    VideoPlayerToolId.EQUALIZER -> false
-                    VideoPlayerToolId.SPEED -> abs(playbackState.playbackSpeed - 1.0f) > 0.01f
-                    VideoPlayerToolId.CUSTOMIZE_ITEMS -> false
-                    VideoPlayerToolId.BACKGROUND_PLAYBACK ->
-                        playbackState.isBackgroundAudioActive || playbackState.isBackgroundPlaybackArmed
-                    VideoPlayerToolId.SCREEN_ROTATION -> false
-                }
-                val label = when (tool) {
-                    VideoPlayerToolId.LOOP -> playbackState.loopMode.label
-                    VideoPlayerToolId.SPEED -> formatPlaybackSpeedLabel(playbackState.playbackSpeed)
-                    VideoPlayerToolId.SCREEN_ROTATION -> playbackState.rotationMode.label
-                    VideoPlayerToolId.SLEEP_TIMER -> {
-                        val rem = playbackState.sleepTimerRemainingSec
-                        if (rem != null && rem > 0) "${rem / 60}m" else tool.shortLabel
-                    }
-                    VideoPlayerToolId.BACKGROUND_PLAYBACK -> {
-                        if (playbackState.isBackgroundAudioActive || playbackState.isBackgroundPlaybackArmed) "BG: On" else tool.shortLabel
-                    }
-                    else -> tool.shortLabel
-                }
-                val icon: ImageVector = when (tool) {
-                    VideoPlayerToolId.NIGHT_MODE -> Icons.Default.DarkMode
-                    VideoPlayerToolId.SHUFFLE -> Icons.Default.Shuffle
-                    VideoPlayerToolId.LOOP -> if (playbackState.loopMode == VideoLoopMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat
-                    VideoPlayerToolId.MUTE -> if (playbackState.isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp
-                    VideoPlayerToolId.SLEEP_TIMER -> Icons.Default.Timer
-                    VideoPlayerToolId.AB_REPEAT -> Icons.Default.Repeat
-                    VideoPlayerToolId.EQUALIZER -> Icons.Default.Equalizer
-                    VideoPlayerToolId.SPEED -> Icons.Default.Speed
-                    VideoPlayerToolId.CUSTOMIZE_ITEMS -> Icons.Default.Tune
-                    VideoPlayerToolId.BACKGROUND_PLAYBACK -> Icons.Default.Headphones
-                    VideoPlayerToolId.SCREEN_ROTATION -> Icons.Default.ScreenRotation
-                }
-                val tag = when (tool) {
-                    VideoPlayerToolId.MUTE -> "video_player_mute_button"
-                    VideoPlayerToolId.SPEED -> "video_player_speed_button"
-                    VideoPlayerToolId.BACKGROUND_PLAYBACK -> "video_player_background_button"
-                    VideoPlayerToolId.SCREEN_ROTATION -> "video_player_rotation_button"
-                    else -> "video_tool_${tool.name.lowercase()}"
-                }
-
-                QuickToolPillButton(
-                    label = label,
-                    icon = icon,
-                    isActive = isActive,
-                    accent = if (tool == VideoPlayerToolId.BACKGROUND_PLAYBACK) VipGold else accent,
-                    showVipBadge = tool == VideoPlayerToolId.BACKGROUND_PLAYBACK,
-                    onClick = {
-                        onInteractionKeepAlive()
-                        onToolSelected(tool)
-                    },
-                    modifier = Modifier.testTag(tag)
-                )
-            }
-        }
-
-        // Bottom Utility Bar: Speed readout, Queue, Customize, Full-screen Fit/Fill
+        // Single clean controls row: Essential controls + Golden VIP controls + Full-screen button
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("video_quick_tools_row")
             ) {
-                Surface(
-                    color = Color(0xFF1A1A1C),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .clickable {
+                item(key = "quick_volume") {
+                    QuickToolPillButton(
+                        label = if (playbackState.isMuted) "Muted" else "Vol ${(playbackState.volume * 100).roundToInt()}%",
+                        icon = if (playbackState.isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        isActive = playbackState.isMuted,
+                        accent = accent,
+                        onClick = {
+                            onInteractionKeepAlive()
+                            onOpenVolumeDialog()
+                        },
+                        modifier = Modifier.testTag("video_player_volume_button")
+                    )
+                }
+                item(key = "quick_speed") {
+                    QuickToolPillButton(
+                        label = formatPlaybackSpeedLabel(playbackState.playbackSpeed),
+                        icon = Icons.Default.Speed,
+                        isActive = abs(playbackState.playbackSpeed - 1.0f) > 0.01f,
+                        accent = accent,
+                        onClick = {
                             onInteractionKeepAlive()
                             onOpenSpeed()
-                        }
-                        .padding(horizontal = 2.dp)
-                ) {
-                    Text(
-                        text = formatPlaybackSpeedLabel(playbackState.playbackSpeed),
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        },
+                        modifier = Modifier.testTag("video_player_speed_button")
                     )
                 }
-
-                IconButton(
-                    onClick = {
-                        onInteractionKeepAlive()
-                        onOpenQueue()
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("video_player_queue_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                        contentDescription = "Up next queue",
-                        tint = Color.White
+                item(key = "quick_aspect") {
+                    QuickToolPillButton(
+                        label = playbackState.aspectRatioMode.label,
+                        icon = Icons.Default.AspectRatio,
+                        isActive = playbackState.aspectRatioMode != VideoAspectRatioMode.FIT,
+                        accent = accent,
+                        onClick = {
+                            onInteractionKeepAlive()
+                            onOpenAspectRatioDialog()
+                        },
+                        modifier = Modifier.testTag("video_player_aspect_button")
                     )
                 }
-
-                IconButton(
-                    onClick = {
-                        onInteractionKeepAlive()
-                        onToolSelected(VideoPlayerToolId.CUSTOMIZE_ITEMS)
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("video_player_customize_shortcut")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = "Customize quick tools",
-                        tint = Color.White
+                item(key = "quick_audio_only") {
+                    QuickToolPillButton(
+                        label = "Screen Off",
+                        icon = Icons.Default.ScreenLockPortrait,
+                        isActive = playbackState.isAudioOnlyMode,
+                        accent = VipGold,
+                        showVipBadge = true,
+                        onClick = {
+                            onInteractionKeepAlive()
+                            onToggleAudioOnly()
+                        },
+                        modifier = Modifier.testTag("video_player_audio_only_button")
+                    )
+                }
+                item(key = "quick_background") {
+                    val bgActive = playbackState.isBackgroundAudioActive || playbackState.isBackgroundPlaybackArmed
+                    QuickToolPillButton(
+                        label = if (bgActive) "BG: On" else "Background",
+                        icon = Icons.Default.Headphones,
+                        isActive = bgActive,
+                        accent = VipGold,
+                        showVipBadge = true,
+                        onClick = {
+                            onInteractionKeepAlive()
+                            onTriggerBackgroundPlayback()
+                        },
+                        modifier = Modifier.testTag("video_player_background_button")
+                    )
+                }
+                item(key = "quick_pip") {
+                    QuickToolPillButton(
+                        label = "PiP",
+                        icon = Icons.Default.PictureInPictureAlt,
+                        isActive = playbackState.isInPipMode,
+                        accent = VipGold,
+                        showVipBadge = true,
+                        onClick = {
+                            onInteractionKeepAlive()
+                            onEnterPipMode()
+                        },
+                        modifier = Modifier.testTag("video_player_pip_button")
                     )
                 }
             }
@@ -1225,6 +1010,9 @@ private fun PlayerBottomDeck(
                 },
                 modifier = Modifier
                     .size(48.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF141414).copy(alpha = 0.88f))
+                    .border(1.dp, Color(0xFF2C2C2E), CircleShape)
                     .testTag("video_player_fullscreen_button")
             ) {
                 Icon(

@@ -1,7 +1,11 @@
 package com.example.ui.screens.videos
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,18 +17,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -32,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
@@ -65,6 +75,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -73,9 +85,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -159,7 +176,8 @@ fun VideosHubScreen(
     onRefresh: () -> Unit = {},
     onRetry: () -> Unit = onRefresh,
     isVipActive: Boolean? = null,
-    onOpenPremium: () -> Unit = {}
+    onOpenPremium: () -> Unit = {},
+    onSeekShort: (Long) -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val resolvedIsVip = isVipActive ?: remember(context) {
@@ -182,9 +200,11 @@ fun VideosHubScreen(
     var renameVideo by remember { mutableStateOf<VideoItem?>(null) }
     var destinationTarget by remember { mutableStateOf<Pair<VideoItem, FileDestinationMode>?>(null) }
     var deleteConfirmVideo by remember { mutableStateOf<VideoItem?>(null) }
+    var activeFullScreenShortIndex by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(selectedCategory) {
         if (selectedCategory != VideoCategory.SHORTS) {
+            activeFullScreenShortIndex = null
             onPauseShortsWhenInactive()
         }
     }
@@ -237,22 +257,25 @@ fun VideosHubScreen(
         }
     }
 
-    ToolPageLayout(
-        title = stringResource(R.string.videos_title),
-        subtitle = when {
-            libraryState.isLoading && libraryState.allVideos.isEmpty() -> "Scanning device videos..."
-            libraryState.errorMessage != null && libraryState.allVideos.isEmpty() -> "Unable to load videos"
-            else -> "${libraryState.allVideos.size} videos on device"
-        },
-        icon = Icons.Default.VideoLibrary,
-        iconBg = accent,
-        onBack = onBack,
-        modifier = modifier.testTag("videos_hub_screen")
-    ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+    Box(modifier = modifier.fillMaxSize()) {
+        ToolPageLayout(
+            title = stringResource(R.string.videos_title),
+            subtitle = when {
+                libraryState.isLoading && libraryState.allVideos.isEmpty() -> "Scanning device videos..."
+                libraryState.errorMessage != null && libraryState.allVideos.isEmpty() -> "Unable to load videos"
+                else -> "${libraryState.allVideos.size} videos on device"
+            },
+            icon = Icons.Default.VideoLibrary,
+            iconBg = accent,
+            onBack = onBack,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("videos_hub_screen")
         ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
             if (libraryState.isLoading) {
                 LinearProgressIndicator(
                     color = accent,
@@ -449,37 +472,10 @@ fun VideosHubScreen(
                                 shorts = filteredShorts,
                                 hasAvailableToAdd = libraryState.allVideos.any { it.category != VideoCategory.SHORTS },
                                 hasPermission = libraryState.permissionState.hasPermission,
-                                playbackState = playbackState,
-                                castState = castState,
-                                exoPlayerProvider = exoPlayerProvider,
                                 accent = accent,
-                                isFavorite = isVideoFavorite,
-                                onPlayShort = onPlayShort,
-                                onTogglePlayPause = onTogglePlayPause,
-                                onToggleMute = onToggleMute,
-                                onCycleSpeed = {
-                                    val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
-                                    val idx = speeds.indexOf(playbackState.playbackSpeed)
-                                    val next = speeds[(idx + 1) % speeds.size]
-                                    onSpeedChange(next)
+                                onOpenShortAtIndex = { idx ->
+                                    activeFullScreenShortIndex = idx
                                 },
-                                onOpenCast = {
-                                    if (!resolvedIsVip) showCastVipPreview = true else showCastDialog = true
-                                },
-                                onPlayInBackground = {
-                                    if (!resolvedIsVip) showBgVipPreview = true else onPlayInBackground()
-                                },
-                                onMoveToVideos = { s -> onAssignCategory(s, VideoCategory.VIDEOS) },
-                                onAddToFilms = { s -> onAssignCategory(s, VideoCategory.FILMS) },
-                                onResetToAuto = { s -> onResetCategory(s) },
-                                onOpenFullPlayer = { s -> onOpenVideo(s, false) },
-                                onToggleFavorite = onToggleFavorite,
-                                onRename = { renameVideo = it },
-                                onMove = { destinationTarget = it to FileDestinationMode.MOVE },
-                                onCopy = { destinationTarget = it to FileDestinationMode.COPY },
-                                onDelete = requestDeleteVideo,
-                                onShare = onShareVideo,
-                                onShowDetails = { detailsVideo = it },
                                 onAddShortClick = { pickerTargetCategory = VideoCategory.SHORTS },
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -487,6 +483,28 @@ fun VideosHubScreen(
                     }
                 }
             }
+        }
+        }
+
+        val fullScreenIdx = activeFullScreenShortIndex
+        if (fullScreenIdx != null && filteredShorts.isNotEmpty()) {
+            val safeIndex = fullScreenIdx.coerceIn(0, filteredShorts.lastIndex)
+            ShortsFullScreenPlayer(
+                shorts = filteredShorts,
+                initialPage = safeIndex,
+                playbackState = playbackState,
+                exoPlayerProvider = exoPlayerProvider,
+                accent = accent,
+                onPlayShort = onPlayShort,
+                onTogglePlayPause = onTogglePlayPause,
+                onToggleMute = onToggleMute,
+                onSeekTo = onSeekShort,
+                onBack = {
+                    activeFullScreenShortIndex = null
+                    onPauseShortsWhenInactive()
+                },
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 
@@ -1737,34 +1755,19 @@ private fun VideoItemOptionsMenu(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+private tailrec fun Context.findShortsActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findShortsActivity()
+    else -> null
+}
+
 @Composable
 private fun ShortsFeedSection(
     shorts: List<VideoItem>,
     hasAvailableToAdd: Boolean,
     hasPermission: Boolean,
-    playbackState: VideoPlaybackState,
-    castState: VideoCastState,
-    exoPlayerProvider: () -> ExoPlayer?,
     accent: Color,
-    isFavorite: (VideoItem) -> Boolean,
-    onPlayShort: (VideoItem, List<VideoItem>) -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onToggleMute: () -> Unit,
-    onCycleSpeed: () -> Unit,
-    onOpenCast: () -> Unit,
-    onPlayInBackground: () -> Unit,
-    onMoveToVideos: (VideoItem) -> Unit,
-    onAddToFilms: (VideoItem) -> Unit,
-    onResetToAuto: (VideoItem) -> Unit,
-    onOpenFullPlayer: (VideoItem) -> Unit,
-    onToggleFavorite: (VideoItem) -> Unit,
-    onRename: (VideoItem) -> Unit,
-    onMove: (VideoItem) -> Unit,
-    onCopy: (VideoItem) -> Unit,
-    onDelete: (VideoItem) -> Unit,
-    onShare: (VideoItem) -> Unit,
-    onShowDetails: (VideoItem) -> Unit,
+    onOpenShortAtIndex: (Int) -> Unit,
     onAddShortClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1794,7 +1797,7 @@ private fun ShortsFeedSection(
                 )
                 Text(
                     text = if (hasPermission) {
-                        "Videos up to 4 minutes appear here automatically, or add clips to watch in full-screen vertical feed."
+                        "Videos up to 4 minutes appear here automatically. Tap any Short to watch full-screen."
                     } else {
                         "Allow video storage access above or in Settings to load Shorts from your device."
                     },
@@ -1819,9 +1822,144 @@ private fun ShortsFeedSection(
         return
     }
 
-    val pagerState = rememberPagerState(pageCount = { shorts.size })
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("shorts_feed_list"),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        itemsIndexed(
+            items = shorts,
+            key = { _, item -> item.normalizedPath }
+        ) { index, item ->
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Black),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp)
+                    .clickable { onOpenShortAtIndex(index) }
+                    .testTag("shorts_feed_item_${item.name}")
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    VideoThumbnailImage(
+                        video = item,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        placeholderBg = Color.Black,
+                        modifier = Modifier.fillMaxSize()
+                    )
 
-    // Auto-play visible Short when settled, automatically switching away pauses previous one
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
+                                )
+                            )
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .border(1.5.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                            .align(Alignment.Center),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Play Short",
+                            tint = Color.White,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomStart)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = item.title,
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = item.formattedDuration,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ShortsFullScreenPlayer(
+    shorts: List<VideoItem>,
+    initialPage: Int,
+    playbackState: VideoPlaybackState,
+    exoPlayerProvider: () -> ExoPlayer?,
+    accent: Color,
+    onPlayShort: (VideoItem, List<VideoItem>) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onToggleMute: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val view = LocalView.current
+    val activity = remember(context) { context.findShortsActivity() }
+
+    LaunchedEffect(activity) {
+        val window = activity?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    DisposableEffect(activity) {
+        onDispose {
+            activity?.window?.let { window ->
+                WindowCompat.getInsetsController(window, view)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    BackHandler(onBack = onBack)
+
+    val pagerState = rememberPagerState(
+        initialPage = initialPage.coerceIn(0, (shorts.size - 1).coerceAtLeast(0)),
+        pageCount = { shorts.size }
+    )
+
+    // Automatically play the selected/settled Short
     LaunchedEffect(pagerState.settledPage, shorts) {
         val visibleShort = shorts.getOrNull(pagerState.settledPage)
         if (visibleShort != null) {
@@ -1829,334 +1967,249 @@ private fun ShortsFeedSection(
         }
     }
 
-    VerticalPager(
-        state = pagerState,
-        beyondViewportPageCount = 1,
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(18.dp))
             .background(Color.Black)
-            .testTag("shorts_vertical_pager")
-    ) { page ->
-        val item = shorts[page]
-        val isCurrentActivePage = pagerState.currentPage == page
-        var showMoreMenu by remember { mutableStateOf(false) }
-        val player = remember(item.normalizedPath, isCurrentActivePage) {
-            if (isCurrentActivePage) exoPlayerProvider() else null
-        }
-
-        Box(
+            .testTag("shorts_fullscreen_player")
+    ) {
+        VerticalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onTogglePlayPause
-                )
-                .testTag("shorts_page_${item.name}")
-        ) {
-            if (isCurrentActivePage && player != null) {
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            this.player = player
-                            useController = false
-                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                            layoutParams = FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                        }
-                    },
-                    update = { pv -> if (pv.player !== player) pv.player = player },
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                VideoThumbnailImage(
-                    video = item,
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    placeholderBg = Color.Black,
-                    modifier = Modifier.fillMaxSize()
-                )
+                .testTag("shorts_vertical_pager")
+        ) { page ->
+            val item = shorts[page]
+            val isCurrentActivePage = pagerState.currentPage == page
+            val player = remember(item.normalizedPath, isCurrentActivePage) {
+                if (isCurrentActivePage) exoPlayerProvider() else null
             }
 
-            // Bottom gradient for readability
+            var isDraggingProgress by remember(page) { mutableStateOf(false) }
+            var dragFraction by remember(page) { mutableFloatStateOf(0f) }
+
+            val activeDurationMs = if (isCurrentActivePage && playbackState.durationMs > 0L) {
+                playbackState.durationMs
+            } else {
+                item.durationMs.coerceAtLeast(1L)
+            }
+            val displayFraction = if (isDraggingProgress) {
+                dragFraction
+            } else if (isCurrentActivePage) {
+                playbackState.progressFraction
+            } else {
+                0f
+            }
+            val displayPosMs = if (isDraggingProgress) {
+                (dragFraction * activeDurationMs).toLong()
+            } else if (isCurrentActivePage) {
+                playbackState.positionMs
+            } else {
+                0L
+            }
+
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(220.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
-                        )
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onTogglePlayPause
                     )
-            )
+                    .testTag("shorts_page_${item.name}")
+            ) {
+                if (isCurrentActivePage && player != null) {
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                this.player = player
+                                useController = false
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                layoutParams = FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            }
+                        },
+                        update = { pv -> if (pv.player !== player) pv.player = player },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    VideoThumbnailImage(
+                        video = item,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        placeholderBg = Color.Black,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
 
-            // Play/Pause centered feedback icon when paused
-            if (isCurrentActivePage && !playbackState.isPlaying) {
+                // Subtle top & bottom scrims for crisp control contrast
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .align(Alignment.Center),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = "Play Short",
-                        tint = Color.White,
-                        modifier = Modifier.size(36.dp)
-                    )
-                }
-            }
-
-            // Right rail simple player controls matching LinkUp options
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 10.dp, bottom = 72.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                IconButton(
-                    onClick = onTogglePlayPause,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.5f))
-                ) {
-                    Icon(
-                        imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = "Play or Pause Short",
-                        tint = Color.White
-                    )
-                }
-                IconButton(
-                    onClick = onToggleMute,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.5f))
-                ) {
-                    Icon(
-                        imageVector = if (playbackState.isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = "Mute or Unmute Short",
-                        tint = Color.White
-                    )
-                }
-                IconButton(
-                    onClick = onCycleSpeed,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.5f))
-                ) {
-                    Text(
-                        text = "${playbackState.playbackSpeed}x",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Box(contentAlignment = Alignment.Center) {
-                    IconButton(
-                        onClick = onOpenCast,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .border(1.dp, com.example.ui.theme.VipGoldLight.copy(alpha = 0.7f), CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = if (castState.isCasting) Icons.Default.CastConnected else Icons.Default.Cast,
-                            contentDescription = stringResource(R.string.video_cast_to_tv),
-                            tint = if (castState.isCasting) com.example.ui.theme.VipGoldBright else com.example.ui.theme.VipGoldLight
-                        )
-                    }
-                    Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                        com.example.ui.screens.premium.VipCrownBadge(label = "VIP", compact = true)
-                    }
-                }
-                Box(contentAlignment = Alignment.Center) {
-                    IconButton(
-                        onClick = onPlayInBackground,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(com.example.ui.screens.premium.vipGoldGradientBrush())
-                            .border(1.dp, com.example.ui.theme.VipGoldBright, CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Headphones,
-                            contentDescription = stringResource(R.string.video_play_in_background),
-                            tint = com.example.ui.theme.GoldenOnPrimary
-                        )
-                    }
-                    Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                        com.example.ui.screens.premium.VipCrownBadge(label = "VIP", compact = true)
-                    }
-                }
-                Box {
-                    IconButton(
-                        onClick = { showMoreMenu = true },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.5f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Short options",
-                            tint = Color.White
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showMoreMenu,
-                        onDismissRequest = { showMoreMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Open in Full Player") },
-                            onClick = {
-                                showMoreMenu = false
-                                onOpenFullPlayer(item)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Move to Videos") },
-                            onClick = {
-                                showMoreMenu = false
-                                onMoveToVideos(item)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Add to Films") },
-                            onClick = {
-                                showMoreMenu = false
-                                onAddToFilms(item)
-                            }
-                        )
-                        if (item.isManualCategoryOverride) {
-                            val autoCat = com.example.data.video.VideoLibraryStore.classifyByDuration(item.durationMs)
-                            DropdownMenuItem(
-                                text = { Text("Reset to Auto (${autoCat.label})") },
-                                modifier = Modifier.testTag("video_reset_auto_category_${item.name}"),
-                                onClick = {
-                                    showMoreMenu = false
-                                    onResetToAuto(item)
-                                }
+                        .fillMaxWidth()
+                        .height(120.dp)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)
                             )
-                        }
-                        if (hasAvailableToAdd) {
-                            DropdownMenuItem(
-                                text = { Text("Add Another Short") },
-                                onClick = {
-                                    showMoreMenu = false
-                                    onAddShortClick()
-                                }
-                            )
-                        }
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Share") },
-                            onClick = {
-                                showMoreMenu = false
-                                onShare(item)
-                            }
                         )
-                        DropdownMenuItem(
-                            text = { Text("Rename") },
-                            onClick = {
-                                showMoreMenu = false
-                                onRename(item)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Move") },
-                            onClick = {
-                                showMoreMenu = false
-                                onMove(item)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Copy") },
-                            onClick = {
-                                showMoreMenu = false
-                                onCopy(item)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(if (isFavorite(item)) "Remove from Favorites" else "Add to Favorites")
-                            },
-                            onClick = {
-                                showMoreMenu = false
-                                onToggleFavorite(item)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    "Delete",
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            },
-                            onClick = {
-                                showMoreMenu = false
-                                onDelete(item)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Details") },
-                            onClick = {
-                                showMoreMenu = false
-                                onShowDetails(item)
-                            }
-                        )
-                    }
-                }
-            }
-
-            // Bottom title & progress bar
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomStart)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = item.title,
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(end = 64.dp)
                 )
-                val durText = if (isCurrentActivePage && playbackState.durationMs > 0L) {
-                    "${formatVideoDuration(playbackState.positionMs)} / ${formatVideoDuration(playbackState.durationMs)}"
-                } else {
-                    item.formattedDuration
-                }
-                Text(
-                    text = "$durText • ${page + 1} / ${shorts.size}",
-                    color = Color.White.copy(alpha = 0.82f),
-                    fontSize = 11.sp
-                )
-                val progress = if (isCurrentActivePage) playbackState.progressFraction else 0f
-                LinearProgressIndicator(
-                    progress = { progress },
-                    color = accent,
-                    trackColor = Color.White.copy(alpha = 0.28f),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp))
+                        .height(190.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
+                            )
+                        )
                 )
+
+                // Back button (only top control)
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(start = 10.dp, top = 8.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .testTag("shorts_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = Color.White
+                    )
+                }
+
+                // Centered Play indicator when paused
+                if (isCurrentActivePage && !playbackState.isPlaying) {
+                    Box(
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .align(Alignment.Center),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Play Short",
+                            tint = Color.White,
+                            modifier = Modifier.size(38.dp)
+                        )
+                    }
+                }
+
+                // Only Play/Pause, Sound, and Progress controls at bottom
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        IconButton(
+                            onClick = onTogglePlayPause,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .testTag("shorts_play_pause_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isCurrentActivePage && playbackState.isPlaying) {
+                                    Icons.Default.Pause
+                                } else {
+                                    Icons.Default.PlayArrow
+                                },
+                                contentDescription = if (isCurrentActivePage && playbackState.isPlaying) "Pause" else "Play",
+                                tint = Color.White
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onToggleMute,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .testTag("shorts_sound_button")
+                        ) {
+                            Icon(
+                                imageVector = if (playbackState.isMuted) {
+                                    Icons.AutoMirrored.Filled.VolumeOff
+                                } else {
+                                    Icons.AutoMirrored.Filled.VolumeUp
+                                },
+                                contentDescription = if (playbackState.isMuted) "Unmute" else "Mute",
+                                tint = Color.White
+                            )
+                        }
+
+                        Text(
+                            text = item.title,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = formatVideoDuration(displayPosMs),
+                            color = Color.White.copy(alpha = 0.9f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Slider(
+                            value = displayFraction,
+                            onValueChange = { frac ->
+                                isDraggingProgress = true
+                                dragFraction = frac.coerceIn(0f, 1f)
+                            },
+                            onValueChangeFinished = {
+                                isDraggingProgress = false
+                                onSeekTo((dragFraction * activeDurationMs).toLong())
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = accent,
+                                activeTrackColor = accent,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("shorts_progress_slider")
+                        )
+                        Text(
+                            text = formatVideoDuration(activeDurationMs),
+                            color = Color.White.copy(alpha = 0.9f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
         }
     }

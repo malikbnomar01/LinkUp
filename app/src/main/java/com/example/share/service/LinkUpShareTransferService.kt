@@ -121,6 +121,13 @@ class LinkUpShareTransferService : Service() {
         }
         val text = buildString {
             if (snapshot.currentFileName.isNotBlank()) append(snapshot.currentFileName)
+            if (snapshot.totalBytes > 0L) {
+                if (isNotEmpty()) append(" • ")
+                append("${snapshot.formattedTransferred} / ${snapshot.formattedTotal}")
+                if (!isPaused && snapshot.bytesRemaining > 0L) {
+                    append(" (${snapshot.formattedRemainingBytes} left)")
+                }
+            }
             if (snapshot.transferSpeedBytesPerSec > 0L && !isPaused) {
                 if (isNotEmpty()) append(" • ")
                 append(snapshot.formattedSpeed)
@@ -203,9 +210,10 @@ class LinkUpShareTransferService : Service() {
                 val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
                 wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LinkUp::ShareTransferWakeLock")?.apply {
                     setReferenceCounted(false)
-                    acquire(60 * 60 * 1000L) // 1 hour max safety cap
                 }
             }
+            // Safely renew wake lock window on every start/update so >1 hour transfers stay awake
+            wakeLock?.acquire(60 * 60 * 1000L)
             if (wifiLock == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
                 @Suppress("DEPRECATION")
@@ -254,10 +262,21 @@ class LinkUpShareTransferService : Service() {
             TransferServiceBridge.activeSnapshot = snapshot
             val pct = (snapshot.progressPercentage * 100f).toInt().coerceIn(0, 100)
             val isPaused = snapshot.state == TransferState.PAUSED || snapshot.state == TransferState.INTERRUPTED
+            val notifText = buildString {
+                val label = snapshot.currentFileName.ifBlank { snapshot.statusMessage }
+                if (label.isNotBlank()) append(label)
+                if (snapshot.totalBytes > 0L) {
+                    if (isNotEmpty()) append(" • ")
+                    append("${snapshot.formattedTransferred} / ${snapshot.formattedTotal}")
+                    if (!isPaused && snapshot.bytesRemaining > 0L) {
+                        append(" (${snapshot.formattedRemainingBytes} left)")
+                    }
+                }
+            }
             val intent = Intent(context.applicationContext, LinkUpShareTransferService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_TITLE, if (isPaused) "Transfer paused • $pct%" else "LinkUp Share • $pct%")
-                putExtra(EXTRA_TEXT, snapshot.currentFileName.ifBlank { snapshot.statusMessage })
+                putExtra(EXTRA_TEXT, notifText)
                 putExtra(EXTRA_PERCENT, pct)
                 putExtra(EXTRA_IS_PAUSED, isPaused)
             }

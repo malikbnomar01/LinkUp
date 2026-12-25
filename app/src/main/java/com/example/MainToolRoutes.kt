@@ -369,7 +369,8 @@ private fun CoreAndMediaToolRoute(
                 onRefresh = { viewModel.videoController.onPullToRefresh() },
                 onRetry = { viewModel.videoController.retryLoad() },
                 isVipActive = isPremiumActive,
-                onOpenPremium = { onSetActiveToolId("subscription_page") }
+                onOpenPremium = { onSetActiveToolId("subscription_page") },
+                onSeekShort = { pos -> viewModel.videoController.seekTo(pos) }
             )
         }
 

@@ -20,6 +20,7 @@ import com.example.share.model.FileManifest
 import com.example.share.model.FileManifestItem
 import com.example.share.model.FileTransferItemProgress
 import com.example.share.model.HotspotCredentials
+import com.example.share.model.ShareFormatters
 import com.example.share.model.TransferDirection
 import com.example.share.model.TransferMode
 import com.example.share.model.TransferProgressSnapshot
@@ -119,6 +120,10 @@ class NearbyTransferEngine(
         const val DISCOVERY_UDP_PORT = 45899
         const val MAGIC_HEADER_V2 = "LINKUP_SHARE_V2"
         const val WIRE_CHUNK_BYTES = 512 * 1024 // 512 KB verified chunk frames for crisp speed/resume & low RAM
+        const val MAX_CHUNK_RETRIES = 4
+        const val CHECKPOINT_INTERVAL_CHUNKS = 4 // ~2 MB per disk sync during active streaming
+        const val CHECKPOINT_INTERVAL_MS = 1_500L
+        const val PROGRESS_EMIT_INTERVAL_MS = 120L
         const val SOCKET_TIMEOUT_MS = 25_000
         const val ACCEPT_TIMEOUT_MS = 90_000
         const val CONNECT_TIMEOUT_MS = 5_000
@@ -1184,25 +1189,12 @@ class NearbyTransferEngine(
 
             val acceptedItems = manifest.items.filter { it.fileId in acceptedIds }
             val acceptedBytes = acceptedItems.sumOf { it.declaredSizeBytes }
-            if (!SafeStorageHelper.hasAvailableSpace(receivedDir, acceptedBytes)) {
-                val spaceErr = JSONObject().apply {
-                    put("accepted", false)
-                    put("reason", "Insufficient storage space on receiver device.")
-                }
-                runCatching { channel.writeEncryptedUtf8Frame(dos, FRAME_ACCEPT_LIST, spaceErr.toString()) }
-                _transferState.value = TransferState.FAILED
-                _progress.value = TransferProgressSnapshot(
-                    transferId = transferId,
-                    state = TransferState.FAILED,
-                    statusMessage = "Not enough storage space to receive ${manifest.formattedTotalSize}."
-                )
-                return
-            }
 
-            // Load existing checkpoint for resume if any
+            // Load existing checkpoint for resume BEFORE checking free disk space
             val existingCheckpoint = checkpointStore.loadCheckpoint(transferId)
             val resumeOffsetsJson = JSONObject()
             val checkpointMap = mutableMapOf<String, FileChunkCheckpoint>()
+            var alreadyVerifiedBytesTotal = 0L
             acceptedItems.forEach { item ->
                 val cp = existingCheckpoint?.fileCheckpoints?.get(item.fileId)
                 val partFile = if (cp != null && File(cp.partFilePath).exists()) {
@@ -1215,6 +1207,7 @@ class NearbyTransferEngine(
                 } else {
                     0L
                 }
+                alreadyVerifiedBytesTotal += validResumeBytes
                 val validLastChunk = if (validResumeBytes > 0L) cp?.lastVerifiedChunkIndex ?: -1 else -1
                 if (validResumeBytes > 0L) {
                     resumeOffsetsJson.put(item.fileId, JSONObject().apply {
@@ -1232,6 +1225,31 @@ class NearbyTransferEngine(
                     lastVerifiedChunkIndex = validLastChunk,
                     bytesVerified = validResumeBytes
                 )
+            }
+
+            // Check remaining bytes needed (accounts for verified partial resume files)
+            val remainingNeededBytes = (acceptedBytes - alreadyVerifiedBytesTotal).coerceAtLeast(0L)
+            if (!SafeStorageHelper.hasAvailableSpace(receivedDir, remainingNeededBytes)) {
+                val availBytes = SafeStorageHelper.getAvailableBytes(receivedDir)
+                val neededLabel = ShareFormatters.formatBytes(remainingNeededBytes)
+                val availLabel = if (availBytes >= 0L) ShareFormatters.formatBytes(availBytes) else "unknown"
+                val reasonMsg = "Not enough storage space to receive $neededLabel ($availLabel available)."
+                val spaceErr = JSONObject().apply {
+                    put("accepted", false)
+                    put("reason", reasonMsg)
+                }
+                runCatching { channel.writeEncryptedUtf8Frame(dos, FRAME_ACCEPT_LIST, spaceErr.toString()) }
+                _transferState.value = TransferState.FAILED
+                emitProgress(
+                    TransferProgressSnapshot(
+                        transferId = transferId,
+                        state = TransferState.FAILED,
+                        totalBytes = acceptedBytes,
+                        bytesTransferred = alreadyVerifiedBytesTotal,
+                        statusMessage = reasonMsg
+                    )
+                )
+                return
             }
 
             val acceptResp = JSONObject().apply {
@@ -1333,6 +1351,10 @@ class NearbyTransferEngine(
                 var lastChunkIdx = if (startOffset > 0L) cp.lastVerifiedChunkIndex else -1
                 var fileExpectedFinalSha = ""
                 var fileSucceeded = false
+                var chunksSinceCheckpoint = 0
+                var lastCheckpointMs = System.currentTimeMillis()
+                var lastProgressEmitMs = 0L
+                val chunkRetryCounts = mutableMapOf<Int, Int>()
 
                 RandomAccessFile(partFile, "rw").use { raf ->
                     if (startOffset > 0L) {
@@ -1364,16 +1386,25 @@ class NearbyTransferEngine(
                                     chunkOffset == currentBytesVerified
 
                                 if (!chunkValid) {
+                                    val attempts = (chunkRetryCounts[chunkIndex] ?: 0) + 1
+                                    chunkRetryCounts[chunkIndex] = attempts
+                                    val canRetry = attempts < MAX_CHUNK_RETRIES
                                     val nack = JSONObject().apply {
                                         put("fileId", item.fileId)
                                         put("chunkIndex", chunkIndex)
                                         put("ok", false)
+                                        put("retry", canRetry)
                                         put("bytesVerified", currentBytesVerified)
                                     }
                                     channel.writeEncryptedUtf8Frame(dos, FRAME_CHUNK_ACK, nack.toString())
-                                    throw IOException("Integrity check failed on chunk $chunkIndex of ${item.fileName}.")
+                                    if (canRetry) {
+                                        continue@fileLoop
+                                    }
+                                    saveReceiveCheckpoint(transferId, senderName, remoteIp, checkpointMap)
+                                    throw IOException("Corrupted chunk #$chunkIndex failed after $MAX_CHUNK_RETRIES retries for ${item.fileName}.")
                                 }
 
+                                chunkRetryCounts.remove(chunkIndex)
                                 raf.seek(chunkOffset)
                                 raf.write(chunkData)
                                 digest.update(chunkData)
@@ -1381,14 +1412,20 @@ class NearbyTransferEngine(
                                 lastChunkIdx = chunkIndex
                                 totalBytesReceived += dataLen.toLong()
 
-                                // Persist resume checkpoint after every verified chunk
+                                // Update in-memory checkpoint and flush to disk periodically for speed & battery
+                                val nowMs = System.currentTimeMillis()
                                 val updatedCp = cp.copy(
                                     lastVerifiedChunkIndex = lastChunkIdx,
                                     bytesVerified = currentBytesVerified,
-                                    updatedAtEpochMs = System.currentTimeMillis()
+                                    updatedAtEpochMs = nowMs
                                 )
                                 checkpointMap[item.fileId] = updatedCp
-                                saveReceiveCheckpoint(transferId, senderName, remoteIp, checkpointMap)
+                                chunksSinceCheckpoint++
+                                if (chunksSinceCheckpoint >= CHECKPOINT_INTERVAL_CHUNKS || nowMs - lastCheckpointMs >= CHECKPOINT_INTERVAL_MS) {
+                                    saveReceiveCheckpoint(transferId, senderName, remoteIp, checkpointMap)
+                                    chunksSinceCheckpoint = 0
+                                    lastCheckpointMs = nowMs
+                                }
 
                                 val ack = JSONObject().apply {
                                     put("fileId", item.fileId)
@@ -1398,34 +1435,38 @@ class NearbyTransferEngine(
                                 }
                                 channel.writeEncryptedUtf8Frame(dos, FRAME_CHUNK_ACK, ack.toString())
 
-                                val (speed, eta) = speedTracker.sample(totalBytesReceived, totalBytesExpected)
                                 updateFileProgress(perFileProgress, item.fileId) {
                                     it.copy(bytesTransferred = currentBytesVerified, status = "TRANSFERRING")
                                 }
-                                emitProgress(
-                                    TransferProgressSnapshot(
-                                        transferId = transferId,
-                                        currentFileName = item.displayPath,
-                                        currentFileIndex = idx + 1,
-                                        totalFiles = totalFilesCount,
-                                        bytesTransferred = totalBytesReceived,
-                                        totalBytes = totalBytesExpected,
-                                        progressPercentage = computeFraction(totalBytesReceived, totalBytesExpected),
-                                        transferSpeedBytesPerSec = speed,
-                                        estimatedRemainingTimeSeconds = eta,
-                                        state = TransferState.TRANSFERRING,
-                                        statusMessage = "Receiving ${item.fileName}…",
-                                        verifiedFilesCount = receivedFiles,
-                                        peerDeviceName = senderName,
-                                        perFileProgress = perFileProgress.toList(),
-                                        isEncrypted = true,
-                                        connectionMethod = _connectionMethod.value,
-                                        direction = TransferDirection.RECEIVE,
-                                        lastVerifiedChunkIndex = lastChunkIdx
+                                if (lastProgressEmitMs == 0L || nowMs - lastProgressEmitMs >= PROGRESS_EMIT_INTERVAL_MS) {
+                                    lastProgressEmitMs = nowMs
+                                    val (speed, eta) = speedTracker.sample(totalBytesReceived, totalBytesExpected)
+                                    emitProgress(
+                                        TransferProgressSnapshot(
+                                            transferId = transferId,
+                                            currentFileName = item.displayPath,
+                                            currentFileIndex = idx + 1,
+                                            totalFiles = totalFilesCount,
+                                            bytesTransferred = totalBytesReceived,
+                                            totalBytes = totalBytesExpected,
+                                            progressPercentage = computeFraction(totalBytesReceived, totalBytesExpected),
+                                            transferSpeedBytesPerSec = speed,
+                                            estimatedRemainingTimeSeconds = eta,
+                                            state = TransferState.TRANSFERRING,
+                                            statusMessage = "Receiving ${item.fileName}…",
+                                            verifiedFilesCount = receivedFiles,
+                                            peerDeviceName = senderName,
+                                            perFileProgress = perFileProgress.toList(),
+                                            isEncrypted = true,
+                                            connectionMethod = _connectionMethod.value,
+                                            direction = TransferDirection.RECEIVE,
+                                            lastVerifiedChunkIndex = lastChunkIdx
+                                        )
                                     )
-                                )
+                                }
                             }
                             FRAME_FILE_END -> {
+                                saveReceiveCheckpoint(transferId, senderName, remoteIp, checkpointMap)
                                 val endJson = JSONObject(String(frameBody, Charsets.UTF_8))
                                 fileExpectedFinalSha = endJson.optString("finalSha256", "")
                                 break@fileLoop
@@ -1628,7 +1669,7 @@ class NearbyTransferEngine(
                     state = nextState,
                     isPaused = pausedState,
                     canResume = nextState == TransferState.INTERRUPTED || nextState == TransferState.PAUSED,
-                    statusMessage = e.message ?: "Connection interrupted."
+                    statusMessage = formatFriendlyTransferError(e, isReceiver = true)
                 )
             )
             LinkUpShareTransferService.stop(appContext)
@@ -1943,6 +1984,9 @@ class NearbyTransferEngine(
                         }
 
                         var currentOffset = startOffset
+                        var chunksSinceCheckpoint = 0
+                        var lastCheckpointMs = System.currentTimeMillis()
+                        var lastProgressEmitMs = 0L
                         while (true) {
                             if (isCancelled.get()) {
                                 runCatching { channel.writeEncryptedUtf8Frame(dos, FRAME_CANCEL, "{}") }
@@ -1969,8 +2013,6 @@ class NearbyTransferEngine(
                             if (bytesRead <= 0) break
 
                             val chunkSha = FileIntegrityVerifier.calculateSha256Bytes(chunkBuffer, 0, bytesRead)
-                            digest.update(chunkBuffer, 0, bytesRead)
-
                             val fidBytes = item.fileId.toByteArray(Charsets.UTF_8)
                             val frameBuf = ByteBuffer.allocate(2 + fidBytes.size + 4 + 8 + 4 + 64 + bytesRead)
                             frameBuf.putShort(fidBytes.size.toShort())
@@ -1980,58 +2022,89 @@ class NearbyTransferEngine(
                             frameBuf.putInt(bytesRead)
                             frameBuf.put(chunkSha.toByteArray(Charsets.US_ASCII))
                             frameBuf.put(chunkBuffer, 0, bytesRead)
+                            val frameBytes = frameBuf.array()
 
-                            channel.writeEncryptedFrame(dos, FRAME_FILE_CHUNK, frameBuf.array())
+                            var chunkAcked = false
+                            var attempt = 0
+                            while (!chunkAcked && !isCancelled.get()) {
+                                attempt++
+                                channel.writeEncryptedFrame(dos, FRAME_FILE_CHUNK, frameBytes)
 
-                            val (ackType, ackBody) = channel.readEncryptedFrame(dis)
-                            if (ackType != FRAME_CHUNK_ACK) {
-                                throw IOException("Missing chunk acknowledgement from receiver.")
+                                val (ackType, ackBody) = channel.readEncryptedFrame(dis)
+                                if (ackType != FRAME_CHUNK_ACK) {
+                                    throw IOException("Missing chunk acknowledgement from receiver.")
+                                }
+                                val ackJson = JSONObject(String(ackBody, Charsets.UTF_8))
+                                if (ackJson.optBoolean("ok", false)) {
+                                    chunkAcked = true
+                                } else {
+                                    val canRetry = ackJson.optBoolean("retry", false) && attempt < MAX_CHUNK_RETRIES
+                                    if (!canRetry) {
+                                        saveSendCheckpoint(transferId, peer, senderCheckpoints)
+                                        throw IOException("Corrupted chunk #$chunkIndex for ${item.fileName} failed after $attempt attempt(s).")
+                                    }
+                                    emitProgress(
+                                        _progress.value.copy(
+                                            statusMessage = "Retrying chunk #$chunkIndex ($attempt/$MAX_CHUNK_RETRIES)…"
+                                        )
+                                    )
+                                }
                             }
-                            val ackJson = JSONObject(String(ackBody, Charsets.UTF_8))
-                            if (!ackJson.optBoolean("ok", false)) {
-                                throw IOException("Receiver reported corrupted chunk #$chunkIndex for ${item.fileName}.")
-                            }
+                            if (isCancelled.get()) break
 
+                            // Update running SHA-256 only AFTER receiver confirms the chunk
+                            digest.update(chunkBuffer, 0, bytesRead)
+
+                            val nowMs = System.currentTimeMillis()
                             currentOffset += bytesRead.toLong()
                             fileBytesSent = currentOffset
                             sentBytesTotal += bytesRead.toLong()
                             senderCheckpoints[item.fileId] = cp.copy(
                                 lastVerifiedChunkIndex = chunkIndex,
                                 bytesVerified = currentOffset,
-                                updatedAtEpochMs = System.currentTimeMillis()
+                                updatedAtEpochMs = nowMs
                             )
-                            saveSendCheckpoint(transferId, peer, senderCheckpoints)
+                            chunksSinceCheckpoint++
+                            if (chunksSinceCheckpoint >= CHECKPOINT_INTERVAL_CHUNKS || nowMs - lastCheckpointMs >= CHECKPOINT_INTERVAL_MS) {
+                                saveSendCheckpoint(transferId, peer, senderCheckpoints)
+                                chunksSinceCheckpoint = 0
+                                lastCheckpointMs = nowMs
+                            }
                             chunkIndex++
 
-                            val (speed, eta) = speedTracker.sample(sentBytesTotal, acceptedBytesTotal)
                             updateFileProgress(perFileProgress, item.fileId) {
                                 it.copy(bytesTransferred = fileBytesSent, status = "TRANSFERRING")
                             }
-                            emitProgress(
-                                TransferProgressSnapshot(
-                                    transferId = transferId,
-                                    currentFileName = item.displayPath,
-                                    currentFileIndex = idx + 1,
-                                    totalFiles = acceptedItems.size,
-                                    bytesTransferred = sentBytesTotal,
-                                    totalBytes = acceptedBytesTotal,
-                                    progressPercentage = computeFraction(sentBytesTotal, acceptedBytesTotal),
-                                    transferSpeedBytesPerSec = speed,
-                                    estimatedRemainingTimeSeconds = eta,
-                                    state = TransferState.TRANSFERRING,
-                                    statusMessage = "Sending ${item.fileName}…",
-                                    verifiedFilesCount = verifiedFiles,
-                                    peerDeviceName = peer.deviceName,
-                                    perFileProgress = perFileProgress.toList(),
-                                    isEncrypted = true,
-                                    connectionMethod = peer.connectionMethod,
-                                    direction = TransferDirection.SEND,
-                                    lastVerifiedChunkIndex = chunkIndex - 1
+                            if (lastProgressEmitMs == 0L || nowMs - lastProgressEmitMs >= PROGRESS_EMIT_INTERVAL_MS) {
+                                lastProgressEmitMs = nowMs
+                                val (speed, eta) = speedTracker.sample(sentBytesTotal, acceptedBytesTotal)
+                                emitProgress(
+                                    TransferProgressSnapshot(
+                                        transferId = transferId,
+                                        currentFileName = item.displayPath,
+                                        currentFileIndex = idx + 1,
+                                        totalFiles = acceptedItems.size,
+                                        bytesTransferred = sentBytesTotal,
+                                        totalBytes = acceptedBytesTotal,
+                                        progressPercentage = computeFraction(sentBytesTotal, acceptedBytesTotal),
+                                        transferSpeedBytesPerSec = speed,
+                                        estimatedRemainingTimeSeconds = eta,
+                                        state = TransferState.TRANSFERRING,
+                                        statusMessage = "Sending ${item.fileName}…",
+                                        verifiedFilesCount = verifiedFiles,
+                                        peerDeviceName = peer.deviceName,
+                                        perFileProgress = perFileProgress.toList(),
+                                        isEncrypted = true,
+                                        connectionMethod = peer.connectionMethod,
+                                        direction = TransferDirection.SEND,
+                                        lastVerifiedChunkIndex = chunkIndex - 1
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
 
+                    saveSendCheckpoint(transferId, peer, senderCheckpoints)
                     if (isCancelled.get()) break
 
                     val finalSha = FileIntegrityVerifier.toHexString(digest.digest())
@@ -2142,7 +2215,7 @@ class NearbyTransferEngine(
                         state = nextState,
                         isPaused = nextState == TransferState.PAUSED,
                         canResume = nextState == TransferState.INTERRUPTED || nextState == TransferState.PAUSED,
-                        statusMessage = e.message ?: "Connection interrupted during transfer."
+                        statusMessage = formatFriendlyTransferError(e, isReceiver = false)
                     )
                 )
                 LinkUpShareTransferService.stop(appContext)
@@ -2289,6 +2362,25 @@ class NearbyTransferEngine(
             total += read
         }
         return total
+    }
+
+    private fun formatFriendlyTransferError(error: Exception, isReceiver: Boolean): String {
+        val raw = error.message.orEmpty()
+        return when {
+            raw.contains("storage space", ignoreCase = true) || raw.contains("ENOSPC", ignoreCase = true) ->
+                if (raw.isNotBlank()) raw else "Insufficient storage space to complete the transfer."
+            raw.contains("Corrupted chunk", ignoreCase = true) || raw.contains("SHA-256", ignoreCase = true) ->
+                raw
+            error is java.net.SocketTimeoutException ->
+                "Connection timed out. Tap Resume to continue from the last verified chunk."
+            error is java.net.ConnectException ->
+                "Could not connect to the other device. Make sure both devices are on the same Wi-Fi or hotspot."
+            error is EOFException ->
+                if (isReceiver) "Sender disconnected unexpectedly. Saved progress can be resumed."
+                else "Receiver disconnected unexpectedly. Tap Resume to continue."
+            raw.isNotBlank() -> raw
+            else -> "Connection interrupted. Tap Resume to continue from the last verified chunk."
+        }
     }
 
     private fun emitProgress(snapshot: TransferProgressSnapshot) {

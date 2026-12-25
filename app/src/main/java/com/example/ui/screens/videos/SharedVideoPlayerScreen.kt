@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -155,6 +156,7 @@ fun SharedVideoPlayerScreen(
     }
     var showBgVipPreview by remember { mutableStateOf(false) }
     var showCastVipPreview by remember { mutableStateOf(false) }
+    var showPipVipPreview by remember { mutableStateOf(false) }
     var pendingBgAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -206,7 +208,7 @@ fun SharedVideoPlayerScreen(
         showEqualizerDialog || showRotationDialog || showAspectRatioDialog || showVolumeDialog ||
         showGestureDialog || showFeedbackDialog || showDeleteConfirmDialog || showCutTrimmerDialog ||
         showCustomizeToolsDialog || showQueueDialog || showVideoSettingsScreen ||
-        showBgVipPreview || showCastVipPreview
+        showBgVipPreview || showCastVipPreview || showPipVipPreview
 
     LaunchedEffect(anyModalOpen) {
         onPauseAutoHideForDialog(anyModalOpen)
@@ -394,7 +396,13 @@ fun SharedVideoPlayerScreen(
                         runWithNotificationPermission(onToggleAudioOnlyMode)
                     }
                 },
-                onEnterPipMode = onEnterPipMode,
+                onEnterPipMode = {
+                    if (!resolvedIsVip) {
+                        showPipVipPreview = true
+                    } else {
+                        onEnterPipMode()
+                    }
+                },
                 onSelectThumbnailVideo = onSelectQueueVideo,
                 onToolSelected = handleToolSelected,
                 onOpenMoreOptions = { showOptionsBottomSheet = true },
@@ -698,6 +706,26 @@ fun SharedVideoPlayerScreen(
             },
             onDismiss = { showCastVipPreview = false },
             testTagPrefix = "vip_cast_preview"
+        )
+    }
+
+    if (showPipVipPreview) {
+        com.example.ui.screens.premium.VipExclusiveFeatureDialog(
+            featureTitle = "Picture-in-Picture Mode",
+            featureSubtitle = "Keep watching your videos and films in a floating window while multitasking across apps.",
+            featureIcon = Icons.Default.PictureInPictureAlt,
+            benefits = listOf(
+                "Resizable floating mini-player above other apps",
+                "Instant play, pause & return-to-app controls",
+                "Smooth transition without interrupting playback",
+                "Works with local videos and films"
+            ),
+            onBecomeVip = {
+                showPipVipPreview = false
+                onOpenPremium()
+            },
+            onDismiss = { showPipVipPreview = false },
+            testTagPrefix = "vip_pip_preview"
         )
     }
 }
