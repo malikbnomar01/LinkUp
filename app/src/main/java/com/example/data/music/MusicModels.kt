@@ -120,7 +120,7 @@ data class MusicSettingsState(
     val lyricsDisplayEnabled: Boolean = true,
     val hideShortClipsUnder30s: Boolean = false,
     val hideSmallFilesUnder100Kb: Boolean = false,
-    val excludeVoiceRecordings: Boolean = false,
+    val excludeVoiceRecordings: Boolean = true,
     val crossfadeEnabled: Boolean = false,
     val crossfadeLengthMs: Int = 3000,
     val autoMatchOnlineLyrics: Boolean = false,

@@ -99,6 +99,7 @@ class VipMembershipSystemTest {
                 "tasks_tool",
                 "hidden_files",
                 "app_lock",
+                "cast_tool",
                 "premium_converter",
                 "remote_sharing",
                 "block_note",
@@ -106,7 +107,7 @@ class VipMembershipSystemTest {
             ),
             VipConstants.OFFICIAL_VIP_TOOL_IDS
         )
-        assertEquals(7, VipConstants.OFFICIAL_VIP_TOOL_IDS.size)
+        assertEquals(8, VipConstants.OFFICIAL_VIP_TOOL_IDS.size)
         VipConstants.OFFICIAL_VIP_TOOL_IDS.forEach { id ->
             assertTrue(vaultManager.isVipTool(id))
             assertFalse(vaultManager.canAccessVipTool(id))
@@ -341,6 +342,8 @@ class VipMembershipSystemTest {
         }
         composeRule.onNodeWithTag("tool_tab_premium").performClick()
         VipConstants.OFFICIAL_VIP_TOOL_IDS.forEach { id ->
+            composeRule.onNodeWithTag("tools_screen")
+                .performScrollToNode(hasTestTag("premium_tool_card_$id"))
             composeRule.onNodeWithTag("premium_tool_card_$id").assertIsDisplayed()
         }
     }

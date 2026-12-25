@@ -885,7 +885,7 @@ fun QuickAccessMusicPage(
 
     val tracks = remember(allTracks) {
         allTracks.filter {
-            com.example.data.music.MusicFormatPolicy.isAudioOnlySupportedMusicItem(context, it)
+            com.example.data.music.MusicFormatPolicy.isMusicLibraryCandidate(context, it)
         }
     }
 

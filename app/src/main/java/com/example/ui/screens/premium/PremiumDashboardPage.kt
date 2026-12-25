@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Cloud
@@ -91,6 +92,7 @@ fun PremiumDashboardPage(
         OfficialVipToolRow("tasks_tool", "Tasks", "Smart reminders, recurrence & interactive widget", Icons.Default.TaskAlt, Color(0xFF0284C7)),
         OfficialVipToolRow("hidden_files", "Hidden Items", "Protect private files & folders safely", Icons.Default.VisibilityOff, Color(0xFF64748B)),
         OfficialVipToolRow("app_lock", "App Lock", "Protect LinkUp with fingerprint & face biometrics", Icons.Default.Security, Color(0xFF1E40AF)),
+        OfficialVipToolRow("cast_tool", "Cast", "Cast videos, pictures & music to Smart TVs", Icons.Default.Cast, Color(0xFFD4AF37)),
         OfficialVipToolRow("premium_converter", "Files Converter", "Multi-format image, audio & document converter", Icons.Default.Sync, Color(0xFFF59E0B)),
         OfficialVipToolRow("remote_sharing", "Remote Share", "Internet file sharing with access controls", Icons.Default.Public, Color(0xFF3B82F6)),
         OfficialVipToolRow("block_note", "Block Note", "Rich notebooks, mind maps, sketches & backups", Icons.Default.EditNote, Color(0xFF10B981)),
@@ -99,7 +101,7 @@ fun PremiumDashboardPage(
 
     ToolPageLayout(
         title = "VIP Tools Dashboard",
-        subtitle = "7 official LinkUp VIP tools & benefits",
+        subtitle = "8 official LinkUp VIP tools & benefits",
         icon = Icons.Default.WorkspacePremium,
         iconBg = VipGold,
         onBack = onBack

@@ -146,6 +146,7 @@ internal fun ActiveToolRouteHost(
         "scan_convert", "scan_pictures",
         "block_note", "digital_notes", "notes",
         "tasks_tool", "tasks",
+        "cast_tool", "cast",
         "account_profile", "user_profile",
         "intro_pages", "intro", "walkthrough", "onboarding",
         "subscription_page", "premium_subscription", "pro_subscription", "subscription", "premium_paywall",
@@ -985,6 +986,37 @@ private fun PremiumAndStudioToolRoute(
             onBack = { onSetActiveToolId(null) },
             onShowMessage = { msg -> viewModel.showSnackbar(msg) }
         )
+
+        "cast_tool", "cast" -> if (!isPremiumActive) {
+            LinkUpSubscriptionPage(
+                vaultManager = viewModel.vaultManager,
+                onBack = { onSetActiveToolId(null) },
+                onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+            )
+        } else {
+            val videoUiState by viewModel.videoUiState.collectAsState()
+            val galleryUiState by viewModel.galleryUiState.collectAsState()
+            val musicState by viewModel.musicState.collectAsState()
+            LaunchedEffect(Unit) {
+                if (videoUiState.allVideos.isEmpty()) {
+                    viewModel.videoController.refreshLibrary(false)
+                }
+                if (galleryUiState.allImages.isEmpty()) {
+                    viewModel.galleryController.refresh(false)
+                }
+                if (musicState.allTracks.isEmpty()) {
+                    viewModel.musicController.refreshLibrary(false)
+                }
+            }
+            CastToolScreen(
+                videos = videoUiState.allVideos,
+                pictures = galleryUiState.allImages,
+                musicTracks = musicState.allTracks,
+                isVipAllowed = { viewModel.vaultManager.isPremiumActive() },
+                onBack = { onSetActiveToolId(null) },
+                onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+            )
+        }
 
         "premium_converter", "media_converter" -> if (!isPremiumActive) {
             LinkUpSubscriptionPage(

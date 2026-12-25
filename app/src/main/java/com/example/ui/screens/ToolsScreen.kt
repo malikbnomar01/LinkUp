@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
@@ -129,6 +130,7 @@ fun ToolsScreen(
             ToolDefinitionItem("tasks_tool", R.string.tool_tasks, Icons.Default.TaskAlt, Color(0xFF0284C7)),
             ToolDefinitionItem("hidden_files", R.string.tool_hidden_items, Icons.Default.VisibilityOff, Color(0xFF64748B)),
             ToolDefinitionItem("app_lock", R.string.tool_app_lock, Icons.Default.Security, Color(0xFF1E40AF)),
+            ToolDefinitionItem("cast_tool", R.string.tool_cast, Icons.Default.Cast, Color(0xFFD4AF37)),
             ToolDefinitionItem("premium_converter", R.string.tool_files_converter, Icons.Default.Sync, Color(0xFFF59E0B)),
             ToolDefinitionItem("remote_sharing", R.string.tool_remote_share, Icons.Default.Public, Color(0xFF3B82F6)),
             ToolDefinitionItem("block_note", R.string.tool_block_note, Icons.Default.EditNote, Color(0xFF10B981)),

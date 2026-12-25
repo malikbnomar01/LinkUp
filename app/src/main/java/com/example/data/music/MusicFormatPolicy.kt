@@ -106,6 +106,154 @@ object MusicFormatPolicy {
         return hasVideo
     }
 
+    private val NON_MUSIC_PATH_SEGMENTS: List<String> = listOf(
+        "/recordings/",
+        "/voice recorder/",
+        "/voice_recorder/",
+        "/voicerecorder/",
+        "/voice notes/",
+        "/voicenotes/",
+        "/soundrecorder/",
+        "/sound_recorder/",
+        "/sound recorder/",
+        "/audiorecord/",
+        "/dictaphone/",
+        "/voice_memo/",
+        "/voicememo/",
+        "/voice memos/",
+        "/call/",
+        "/calls/",
+        "/callrecordings/",
+        "/call_recordings/",
+        "/call records/",
+        "/call_rec/",
+        "/callrec/",
+        "/phonecall/",
+        "/phone_call/",
+        "/notifications/",
+        "/alarms/",
+        "/ringtones/",
+        "/system/media/",
+        "/product/media/",
+        "/vendor/media/",
+        "/oem/media/",
+        "/system/app/",
+        "/podcasts/",
+        "/audiobooks/",
+        "/whatsapp voice notes/",
+        "/whatsapp audio/",
+        "/telegram audio/",
+        "/telegram voice/",
+        "/viber/media/",
+        "/signal/",
+        "/messenger/",
+        "/wechat/"
+    )
+
+    private val NON_MUSIC_NAME_PREFIXES: List<String> = listOf(
+        "ptt-",
+        "aud-",
+        "voice_",
+        "voice-",
+        "voicenote",
+        "voice note",
+        "voice_rec",
+        "voicerec",
+        "voice-rec",
+        "voice recording",
+        "voice_memo",
+        "voicememo",
+        "call_rec",
+        "callrec",
+        "call_",
+        "call-",
+        "call recording",
+        "phonecall",
+        "phone_call",
+        "rec_",
+        "record_",
+        "recording_",
+        "recording-",
+        "recording ",
+        "notification_",
+        "notification-",
+        "notif_",
+        "alarm_",
+        "alarm-",
+        "ringtone_",
+        "ringtone-",
+        "sys_",
+        "system_sound",
+        "ui_sound",
+        "audio_message",
+        "msg_audio",
+        "memo_"
+    )
+
+    private val NON_MUSIC_NAME_CONTAINS: List<String> = listOf(
+        "call_rec",
+        "callrec",
+        "call recording",
+        "voice_recording",
+        "voice recording",
+        "voicenote",
+        "voice_note",
+        "audio message",
+        "audio_message",
+        "shutter_sound",
+        "keypress"
+    )
+
+    /**
+     * Identifies non-music audio files (voice recordings, call recordings, notification sounds,
+     * alarms, ringtones, system sounds, podcasts, audiobooks, and messaging audio messages)
+     * so they can be excluded from the Music library while staying playable when opened manually.
+     */
+    fun isNonMusicAudioFile(
+        path: String?,
+        fileName: String? = null,
+        relativePath: String? = null
+    ): Boolean {
+        val rawPath = path?.replace('\\', '/')?.trim().orEmpty().lowercase(Locale.ROOT)
+        val rawRel = relativePath?.replace('\\', '/')?.trim()?.trim('/')?.lowercase(Locale.ROOT).orEmpty()
+        val resolvedName = fileName?.trim()?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotBlank() }
+            ?: rawPath.substringAfterLast('/')
+
+        val paddedPath = if (rawPath.isNotBlank()) "/$rawPath/" else ""
+        val paddedRel = if (rawRel.isNotBlank()) "/$rawRel/" else ""
+
+        if (NON_MUSIC_PATH_SEGMENTS.any { seg -> paddedPath.contains(seg) || paddedRel.contains(seg) }) {
+            return true
+        }
+        // System UI audio folder check (avoid matching user folders containing "ui" as substring)
+        if (paddedPath.contains("/media/audio/ui/") || paddedRel.contains("/audio/ui/")) {
+            return true
+        }
+        if (resolvedName.isNotBlank()) {
+            if (NON_MUSIC_NAME_PREFIXES.any { prefix -> resolvedName.startsWith(prefix) }) {
+                return true
+            }
+            if (NON_MUSIC_NAME_CONTAINS.any { token -> resolvedName.contains(token) }) {
+                return true
+            }
+            val baseName = resolvedName.substringBeforeLast('.')
+            if (baseName in setOf("recording", "notification", "alarm", "ringtone", "beep", "chime", "click", "shutter")) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Music-library eligibility: supported audio-only format AND not a non-music audio file.
+     * Do NOT use this for manual playback from the File Manager; use [isAudioOnlySupportedMusicItem] instead.
+     */
+    fun isMusicLibraryCandidate(context: Context, item: FileItem): Boolean {
+        if (!isAudioOnlySupportedMusicItem(context, item)) return false
+        return !isNonMusicAudioFile(path = item.path, fileName = item.name)
+    }
+
     fun isAudioOnlySupportedMusicItem(context: Context, item: FileItem): Boolean {
         if (!isSupportedMusicFileItem(item)) return false
         return !containsVideoStream(

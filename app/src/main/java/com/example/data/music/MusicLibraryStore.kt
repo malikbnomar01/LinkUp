@@ -124,15 +124,7 @@ class MusicLibraryStore(private val context: Context) {
             "Download",
             "Downloads",
             "Bluetooth",
-            "Recordings",
-            "Audio",
-            "Podcasts",
-            "Audiobooks",
-            "WhatsApp/Media/WhatsApp Audio",
-            "WhatsApp/Media/WhatsApp Voice Notes",
-            "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Audio",
-            "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes",
-            "Telegram/Telegram Audio"
+            "Audio"
         )
 
         fun isHiddenOrTrashPath(path: String): Boolean {
@@ -145,8 +137,15 @@ class MusicLibraryStore(private val context: Context) {
         }
 
         fun normalizePath(path: String): String {
-            if (path.startsWith("content://")) return path.trim()
-            return runCatching { File(path).canonicalPath }.getOrElse { path }.trim()
+            val trimmed = path.trim()
+            if (trimmed.startsWith("content://")) return trimmed
+            val resolved = runCatching { File(trimmed).canonicalPath }.getOrElse { trimmed }
+            val collapsed = resolved.replace(Regex("/+"), "/")
+            return if (collapsed.startsWith("/sdcard/")) {
+                "/storage/emulated/0/" + collapsed.removePrefix("/sdcard/")
+            } else {
+                collapsed
+            }.trim()
         }
     }
 
@@ -176,7 +175,7 @@ class MusicLibraryStore(private val context: Context) {
             lyricsDisplayEnabled = prefs.getBoolean(KEY_LYRICS_ENABLED, true),
             hideShortClipsUnder30s = prefs.getBoolean(KEY_HIDE_SHORT, false),
             hideSmallFilesUnder100Kb = prefs.getBoolean(KEY_HIDE_SMALL, false),
-            excludeVoiceRecordings = prefs.getBoolean(KEY_EXCLUDE_VOICE, false),
+            excludeVoiceRecordings = prefs.getBoolean(KEY_EXCLUDE_VOICE, true),
             crossfadeEnabled = prefs.getBoolean(KEY_CROSSFADE_ENABLED, false),
             crossfadeLengthMs = prefs.getInt(KEY_CROSSFADE_LENGTH_MS, 3000).coerceIn(500, 12000),
             autoMatchOnlineLyrics = prefs.getBoolean(KEY_AUTO_MATCH_LYRICS, false),
@@ -465,55 +464,79 @@ class MusicLibraryStore(private val context: Context) {
         val favs = getFavoritePaths()
         val canBrowseFs = StoragePermissionHelper.hasFullFilesystemAccess(context)
         val candidates = LinkedHashMap<String, RawAudioCandidate>()
+        val seenContentUris = HashSet<String>()
+        val seenFingerprints = HashSet<String>()
 
-        // 1. Direct MediaStore audio query across internal & SD card volumes
+        fun fingerprintFor(item: FileItem, durationMs: Long): String? {
+            if (item.sizeBytes <= 0L) return null
+            val name = item.name.trim().lowercase()
+            if (name.isBlank()) return null
+            return if (durationMs > 0L) {
+                "$name|${item.sizeBytes}|$durationMs"
+            } else {
+                val parent = normalizePath(item.parentDirectory.ifBlank { File(item.path).parent.orEmpty() }).lowercase()
+                "$parent|$name|${item.sizeBytes}"
+            }
+        }
+
+        fun addIfUniqueMusic(candidate: RawAudioCandidate) {
+            val item = candidate.fileItem
+            if (isHiddenOrTrashPath(item.path)) return
+            if (MusicFormatPolicy.isNonMusicAudioFile(item.path, item.name)) return
+
+            val key = normalizePath(item.path)
+            val uriKey = item.contentUriString?.trim()?.takeIf { it.isNotBlank() }
+            val existing = candidates[key]
+            if (existing != null) {
+                if (existing.fileItem.contentUriString.isNullOrBlank() && uriKey != null) {
+                    candidates[key] = existing.copy(
+                        fileItem = existing.fileItem.copy(contentUriString = uriKey)
+                    )
+                    seenContentUris.add(uriKey)
+                }
+                return
+            }
+            if (uriKey != null && uriKey in seenContentUris) return
+            val fp = fingerprintFor(item, candidate.mediaDurationMs)
+            if (fp != null && fp in seenFingerprints) return
+
+            candidates[key] = candidate
+            if (uriKey != null) seenContentUris.add(uriKey)
+            if (fp != null) seenFingerprints.add(fp)
+        }
+
+        // 1. Direct MediaStore audio query across internal & SD card volumes (actual music only)
         if (permState.hasPermission) {
             queryMediaStoreAudio().forEach { candidate ->
-                if (!isHiddenOrTrashPath(candidate.fileItem.path)) {
-                    candidates[candidate.fileItem.path.let(::normalizePath)] = candidate
-                }
+                addIfUniqueMusic(candidate)
             }
         }
 
-        // 2. Direct accessible folders fallback (internal storage, SD card, Music, Downloads, Bluetooth, messaging apps)
+        // 2. Direct accessible music folders fallback (internal storage, SD card, Music, Downloads, Bluetooth, Audio)
         if (permState.hasPermission || canBrowseFs) {
             scanAccessibleAudioFolders().forEach { candidate ->
-                val key = normalizePath(candidate.fileItem.path)
-                if (!candidates.containsKey(key) && !isHiddenOrTrashPath(candidate.fileItem.path)) {
-                    candidates[key] = candidate
-                }
+                addIfUniqueMusic(candidate)
             }
         }
 
-        // 3. In-memory indexed files from repository (strictly MP3, MP3 HD, WAV audio-only)
+        // 3. In-memory indexed files from repository (strictly music-only MP3, MP3 HD, WAV audio-only)
         indexedOverride
-            .filter { isAudioCandidateItem(it) }
+            .filter { isMusicLibraryItem(it) }
             .forEach { item ->
-                val key = normalizePath(item.path)
-                val existing = candidates[key]
-                if (existing == null) {
-                    if (isAccessibleCandidate(item, permState.hasPermission, canBrowseFs)) {
-                        candidates[key] = RawAudioCandidate(fileItem = item)
-                    }
-                } else if (existing.fileItem.contentUriString.isNullOrBlank() && !item.contentUriString.isNullOrBlank()) {
-                    candidates[key] = existing.copy(
-                        fileItem = existing.fileItem.copy(contentUriString = item.contentUriString)
-                    )
+                if (isAccessibleCandidate(item, permState.hasPermission, canBrowseFs)) {
+                    addIfUniqueMusic(RawAudioCandidate(fileItem = item))
                 }
             }
 
-        // 4. Persisted Room index fallback
+        // 4. Persisted Room index fallback (strictly music-only)
         if (indexedFileDao != null) {
             runCatching { indexedFileDao.getByCategory(FileCategory.AUDIO.name) }
                 .getOrDefault(emptyList())
                 .map { it.toFileItem() }
-                .filter { isAudioCandidateItem(it) }
+                .filter { isMusicLibraryItem(it) }
                 .forEach { item ->
-                    val key = normalizePath(item.path)
-                    if (!candidates.containsKey(key) &&
-                        isAccessibleCandidate(item, permState.hasPermission, canBrowseFs)
-                    ) {
-                        candidates[key] = RawAudioCandidate(fileItem = item)
+                    if (isAccessibleCandidate(item, permState.hasPermission, canBrowseFs)) {
+                        addIfUniqueMusic(RawAudioCandidate(fileItem = item))
                     }
                 }
         }
@@ -525,7 +548,7 @@ class MusicLibraryStore(private val context: Context) {
                 isFavorite = favs.contains(path) || favs.contains(normalizePath(path)),
                 candidate = candidate
             )
-        }
+        }.distinctBy { normalizePath(it.path) }
 
         val filtered = applyFilters(enrichedRaw, settings)
         LoadedAudioLibrary(
@@ -561,6 +584,11 @@ class MusicLibraryStore(private val context: Context) {
         return MusicFormatPolicy.isAudioOnlySupportedMusicItem(context, item)
     }
 
+    private fun isMusicLibraryItem(item: FileItem): Boolean {
+        if (!isAudioCandidateItem(item)) return false
+        return !MusicFormatPolicy.isNonMusicAudioFile(path = item.path, fileName = item.name)
+    }
+
     private fun isAccessibleCandidate(
         item: FileItem,
         hasAudioPermission: Boolean,
@@ -583,6 +611,8 @@ class MusicLibraryStore(private val context: Context) {
     private fun queryMediaStoreAudio(): List<RawAudioCandidate> {
         val list = mutableListOf<RawAudioCandidate>()
         val hasRelativePath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val hasAudiobookCol = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val hasRecordingCol = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         val projection = buildList {
             add(MediaStore.Audio.Media._ID)
             add(MediaStore.Audio.Media.DISPLAY_NAME)
@@ -597,6 +627,17 @@ class MusicLibraryStore(private val context: Context) {
             add(MediaStore.Audio.Media.ALBUM)
             add(MediaStore.Audio.Media.ALBUM_ID)
             add(MediaStore.Audio.Media.DURATION)
+            add(MediaStore.Audio.Media.IS_MUSIC)
+            add(MediaStore.Audio.Media.IS_NOTIFICATION)
+            add(MediaStore.Audio.Media.IS_ALARM)
+            add(MediaStore.Audio.Media.IS_RINGTONE)
+            add(MediaStore.Audio.Media.IS_PODCAST)
+            if (hasAudiobookCol) {
+                add(MediaStore.Audio.Media.IS_AUDIOBOOK)
+            }
+            if (hasRecordingCol) {
+                add(MediaStore.Audio.Media.IS_RECORDING)
+            }
             if (hasRelativePath) {
                 add(MediaStore.Audio.Media.RELATIVE_PATH)
                 add(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
@@ -630,6 +671,13 @@ class MusicLibraryStore(private val context: Context) {
                 val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
                 val albumIdCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
                 val durCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+                val isMusicCol = cursor.getColumnIndex(MediaStore.Audio.Media.IS_MUSIC)
+                val isNotifCol = cursor.getColumnIndex(MediaStore.Audio.Media.IS_NOTIFICATION)
+                val isAlarmCol = cursor.getColumnIndex(MediaStore.Audio.Media.IS_ALARM)
+                val isRingtoneCol = cursor.getColumnIndex(MediaStore.Audio.Media.IS_RINGTONE)
+                val isPodcastCol = cursor.getColumnIndex(MediaStore.Audio.Media.IS_PODCAST)
+                val isAudiobookCol = if (hasAudiobookCol) cursor.getColumnIndex(MediaStore.Audio.Media.IS_AUDIOBOOK) else -1
+                val isRecordingCol = if (hasRecordingCol) cursor.getColumnIndex(MediaStore.Audio.Media.IS_RECORDING) else -1
                 val relCol = if (hasRelativePath) cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH) else -1
                 val bucketCol = if (hasRelativePath) cursor.getColumnIndex(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME) else -1
                 val pendingCol = if (hasRelativePath) cursor.getColumnIndex(MediaStore.Audio.Media.IS_PENDING) else -1
@@ -637,6 +685,15 @@ class MusicLibraryStore(private val context: Context) {
                 while (cursor.moveToNext()) {
                     if (idCol < 0) continue
                     if (pendingCol >= 0 && cursor.getInt(pendingCol) == 1) continue
+
+                    // Exclude notifications, alarms, ringtones, podcasts, audiobooks, recordings, and non-music rows
+                    if (isNotifCol >= 0 && cursor.getInt(isNotifCol) == 1) continue
+                    if (isAlarmCol >= 0 && cursor.getInt(isAlarmCol) == 1) continue
+                    if (isRingtoneCol >= 0 && cursor.getInt(isRingtoneCol) == 1) continue
+                    if (isPodcastCol >= 0 && cursor.getInt(isPodcastCol) == 1) continue
+                    if (isAudiobookCol >= 0 && cursor.getInt(isAudiobookCol) == 1) continue
+                    if (isRecordingCol >= 0 && cursor.getInt(isRecordingCol) == 1) continue
+                    if (isMusicCol >= 0 && cursor.getInt(isMusicCol) == 0) continue
 
                     val id = cursor.getLong(idCol)
                     val contentUri = ContentUris.withAppendedId(
@@ -660,6 +717,7 @@ class MusicLibraryStore(private val context: Context) {
                     }
 
                     if (isHiddenOrTrashPath(path)) continue
+                    if (MusicFormatPolicy.isNonMusicAudioFile(path, displayName, relPath)) continue
 
                     // If we have direct filesystem read permission on that directory and file was removed, skip stale row
                     if (rawPath != null) {
@@ -767,6 +825,7 @@ class MusicLibraryStore(private val context: Context) {
                     val ext = child.extension.lowercase()
                     if (ext in MusicFormatPolicy.SUPPORTED_MUSIC_EXTENSIONS &&
                         child.length() > 0L &&
+                        !MusicFormatPolicy.isNonMusicAudioFile(child.absolutePath, child.name) &&
                         !MusicFormatPolicy.containsVideoStream(
                             context = context,
                             path = child.absolutePath,

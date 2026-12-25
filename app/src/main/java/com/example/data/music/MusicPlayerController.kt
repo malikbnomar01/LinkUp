@@ -459,7 +459,8 @@ class MusicPlayerController(
         if (!MusicFormatPolicy.isAudioOnlySupportedMusicItem(context, fileItem)) {
             return
         }
-        val existing = allRawTracks.firstOrNull { it.path == fileItem.path }
+        val normalizedTarget = MusicLibraryStore.normalizePath(fileItem.path)
+        val existing = allRawTracks.firstOrNull { MusicLibraryStore.normalizePath(it.path) == normalizedTarget }
         if (existing != null) {
             playTrack(existing, _state.value.allTracks.ifEmpty { listOf(existing) }, context.getString(R.string.music_tab_all_songs))
             return
@@ -480,7 +481,14 @@ class MusicPlayerController(
             isFavorite = store.getFavoritePaths().contains(fileItem.path),
             contentUriString = fileItem.contentUriString
         )
-        playTrack(fallbackTrack, listOf(fallbackTrack) + _state.value.allTracks, context.getString(R.string.status_now_playing))
+        // Play manually opened non-music audio files cleanly without mixing them into the Music library queue/history.
+        loadAndStartTrack(
+            track = fallbackTrack,
+            queue = listOf(fallbackTrack),
+            index = 0,
+            queueTitle = context.getString(R.string.status_now_playing),
+            recordInLibraryHistory = false
+        )
     }
 
     fun playAll(
@@ -501,10 +509,13 @@ class MusicPlayerController(
         track: MusicTrack,
         queue: List<MusicTrack>,
         index: Int,
-        queueTitle: String = _state.value.queueTitle
+        queueTitle: String = _state.value.queueTitle,
+        recordInLibraryHistory: Boolean = true
     ) {
-        store.recordRecentlyPlayed(track.path)
-        store.savePlaybackSnapshot(track, 0L)
+        if (recordInLibraryHistory) {
+            store.recordRecentlyPlayed(track.path)
+            store.savePlaybackSnapshot(track, 0L)
+        }
         val player = ensurePlayer()
         val mediaItem = buildMediaItem(track)
 
