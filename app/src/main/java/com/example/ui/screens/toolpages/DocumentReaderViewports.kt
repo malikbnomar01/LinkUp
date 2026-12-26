@@ -319,12 +319,25 @@ private fun PdfNormalVerticalViewport(
             .fillMaxSize()
             .testTag("reader_pdf_viewport")
     ) {
+        val perfProfile = com.example.util.LocalDevicePerformanceProfile.current
         val viewportWidthDp = maxWidth
         val effectiveScale = zoomScale.coerceIn(READER_ZOOM_MIN, READER_ZOOM_MAX)
         val horizontalPadding = 12.dp
         val contentWidthDp = (viewportWidthDp * effectiveScale).coerceAtLeast(viewportWidthDp)
+        val maxRenderWidth = perfProfile.pdfMaxRenderWidthPx.coerceIn(720, 2200)
         val renderWidthPx = with(density) {
-            (contentWidthDp.toPx() * 1.25f).toInt().coerceIn(560, 2800)
+            (contentWidthDp.toPx() * 1.25f).toInt().coerceIn(560, maxRenderWidth)
+        }
+
+        // Prefetch only the visible page and nearby neighbors without loading the entire PDF.
+        val prefetchWindow = if (perfProfile.isLowRam || perfProfile.isUnderMemoryPressure) 1 else 2
+        LaunchedEffect(listState.firstVisibleItemIndex, pdfReady.resolvedFile.absolutePath, renderWidthPx) {
+            val current = listState.firstVisibleItemIndex
+            val start = (current - prefetchWindow).coerceAtLeast(0)
+            val end = (current + prefetchWindow).coerceAtMost((pdfReady.pageCount - 1).coerceAtLeast(0))
+            for (idx in start..end) {
+                contentEngine.renderPdfPage(pdfReady.resolvedFile, idx, renderWidthPx)
+            }
         }
 
         Box(

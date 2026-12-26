@@ -19,6 +19,7 @@ import java.util.Locale
 class GalleryLibraryStore(private val context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val imageInfoCache = object : android.util.LruCache<String, GalleryImageInfo>(160) {}
 
     fun getFavoriteKeys(): Set<String> {
         return prefs.getStringSet(KEY_FAVORITE_KEYS, emptySet())
@@ -112,6 +113,10 @@ class GalleryLibraryStore(private val context: Context) {
     }
 
     fun resolveImageInfo(image: GalleryImage): GalleryImageInfo {
+        val cacheKey = "${image.selectionKey}|${image.dateModifiedMs}|${image.sizeBytes}|${image.width}x${image.height}"
+        synchronized(imageInfoCache) {
+            imageInfoCache.get(cacheKey)?.let { return it }
+        }
         val file = if (image.path.isNotBlank()) File(image.path) else null
         var width = image.width
         var height = image.height
@@ -199,7 +204,7 @@ class GalleryLibraryStore(private val context: Context) {
             else -> "Internal Storage"
         }
 
-        return GalleryImageInfo(
+        val result = GalleryImageInfo(
             image = image.copy(width = width, height = height, sizeBytes = sizeBytes),
             fileName = image.name,
             formattedSize = formattedSize,
@@ -209,6 +214,16 @@ class GalleryLibraryStore(private val context: Context) {
             storageLocation = location,
             mimeType = image.mimeType
         )
+        synchronized(imageInfoCache) {
+            imageInfoCache.put(cacheKey, result)
+        }
+        return result
+    }
+
+    fun clearInfoCache() {
+        synchronized(imageInfoCache) {
+            imageInfoCache.evictAll()
+        }
     }
 
     companion object {
@@ -221,12 +236,18 @@ class GalleryLibraryStore(private val context: Context) {
         ): List<GalleryDateGroup> {
             if (images.isEmpty()) return emptyList()
 
-            val todayStart = dayStartMillis(nowMs)
-            val yesterdayStart = Calendar.getInstance().apply {
-                timeInMillis = todayStart
-                add(Calendar.DAY_OF_YEAR, -1)
-            }.timeInMillis
-            val currentYear = Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.YEAR)
+            // Reuse a single Calendar and Date instance across the entire loop to avoid GC churn
+            // on large photo libraries (thousands of items).
+            val cal = Calendar.getInstance()
+            val reusableDate = Date(0L)
+
+            val todayStart = dayStartMillis(cal, nowMs)
+            cal.timeInMillis = todayStart
+            cal.add(Calendar.DAY_OF_YEAR, -1)
+            val yesterdayStart = cal.timeInMillis
+
+            cal.timeInMillis = nowMs
+            val currentYear = cal.get(Calendar.YEAR)
 
             val sameYearFormat = SimpleDateFormat("EEE, MMM d", Locale.getDefault())
             val otherYearFormat = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
@@ -234,26 +255,30 @@ class GalleryLibraryStore(private val context: Context) {
 
             val grouped = LinkedHashMap<String, Pair<String, MutableList<GalleryImage>>>()
             val sorted = images.sortedByDescending { it.displayTimestampMs }
+            val dayLabelCache = HashMap<Long, Pair<String, String>>(64)
 
             for (image in sorted) {
                 val ts = image.displayTimestampMs
-                val imgDayStart = if (ts > 0L) dayStartMillis(ts) else 0L
-                val (key, title) = when {
-                    ts <= 0L -> "unknown" to "Unknown Date"
-                    imgDayStart >= todayStart -> "today" to "Today"
-                    imgDayStart >= yesterdayStart -> "yesterday" to "Yesterday"
-                    else -> {
-                        val cal = Calendar.getInstance().apply { timeInMillis = ts }
-                        val dateObj = Date(ts)
-                        val label = if (cal.get(Calendar.YEAR) == currentYear) {
-                            sameYearFormat.format(dateObj)
-                        } else {
-                            otherYearFormat.format(dateObj)
+                val pair = if (ts <= 0L) {
+                    "unknown" to "Unknown Date"
+                } else {
+                    val imgDayStart = dayStartMillis(cal, ts)
+                    when {
+                        imgDayStart >= todayStart -> "today" to "Today"
+                        imgDayStart >= yesterdayStart -> "yesterday" to "Yesterday"
+                        else -> dayLabelCache.getOrPut(imgDayStart) {
+                            cal.timeInMillis = ts
+                            reusableDate.time = ts
+                            val label = if (cal.get(Calendar.YEAR) == currentYear) {
+                                sameYearFormat.format(reusableDate)
+                            } else {
+                                otherYearFormat.format(reusableDate)
+                            }
+                            keyFormat.format(reusableDate) to label
                         }
-                        keyFormat.format(dateObj) to label
                     }
                 }
-                val entry = grouped.getOrPut(key) { title to mutableListOf() }
+                val entry = grouped.getOrPut(pair.first) { pair.second to mutableListOf() }
                 entry.second.add(image)
             }
 
@@ -295,14 +320,13 @@ class GalleryLibraryStore(private val context: Context) {
             }.sortedByDescending { it.coverImage.displayTimestampMs }
         }
 
-        private fun dayStartMillis(timeMs: Long): Long {
-            return Calendar.getInstance().apply {
-                timeInMillis = timeMs
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }.timeInMillis
+        private fun dayStartMillis(cal: Calendar, timeMs: Long): Long {
+            cal.timeInMillis = timeMs
+            cal.set(Calendar.HOUR_OF_DAY, 0)
+            cal.set(Calendar.MINUTE, 0)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            return cal.timeInMillis
         }
     }
 }

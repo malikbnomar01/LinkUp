@@ -250,7 +250,21 @@ class VideoPlaybackController(
         if (exoPlayer != null) return exoPlayer
         return try {
             val attrs = buildVideoAudioAttributes()
-            ExoPlayer.Builder(context)
+            val profile = com.example.util.DevicePerformanceManager.getProfile(context)
+            val isLowRam = profile.isLowRam || profile.isUnderMemoryPressure
+            val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ if (isLowRam) 5_000 else 10_000,
+                    /* maxBufferMs = */ if (isLowRam) 15_000 else 30_000,
+                    /* bufferForPlaybackMs = */ 1_000,
+                    /* bufferForPlaybackAfterRebufferMs = */ 2_000
+                )
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
+            val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(context)
+                .setEnableDecoderFallback(true)
+            ExoPlayer.Builder(context, renderersFactory)
+                .setLoadControl(loadControl)
                 .setAudioAttributes(attrs, !playSimultaneouslySetting)
                 .setHandleAudioBecomingNoisy(true)
                 .build()

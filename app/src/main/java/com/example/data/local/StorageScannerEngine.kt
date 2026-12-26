@@ -35,7 +35,9 @@ data class ScannedStorageResult(
     val items: List<FileItem>,
     val devices: List<StorageDevice>,
     val scanState: StorageScanState,
-    val dashboardStats: StorageDashboardStats
+    val dashboardStats: StorageDashboardStats,
+    val skippedUnchangedDirs: Int = 0,
+    val scanDurationMs: Long = 0L
 )
 
 class StorageScannerEngine(private val context: Context) {
@@ -216,9 +218,12 @@ class StorageScannerEngine(private val context: Context) {
         includeMediaStore: Boolean = true,
         favoritesLookup: (String) -> Boolean = { false },
         excludedPathsNormalized: Set<String> = emptySet(),
+        incrementalEngine: UnifiedFileEngine? = null,
+        useDirectoryCache: Boolean = true,
         onProgress: (StorageScanState) -> Unit = {},
         onBatchDiscovered: (List<FileItem>) -> Unit = {}
     ): ScannedStorageResult {
+        val scanStartedAtMs = System.currentTimeMillis()
         val permStatus = StoragePermissionHelper.getPermissionStatus(context)
         val devices = if (customRoots == null) discoverStorageDevices() else emptyList()
 
@@ -258,6 +263,7 @@ class StorageScannerEngine(private val context: Context) {
         val visitedCanonicalDirs = HashSet<String>()
         val batchBuffer = ArrayList<FileItem>(200)
         var scannedDirs = 0
+        var skippedUnchangedDirs = 0
         var discoveredFiles = 0
         var discoveredFolders = 0
         var lastProgressEmit = 0L
@@ -297,10 +303,7 @@ class StorageScannerEngine(private val context: Context) {
             emitProgress("Media Library")
             val mediaItems = queryAllMediaStoreEntries(favoritesLookup, excludedPathsNormalized)
             for (media in mediaItems) {
-                val mediaFile = File(media.path)
-                val canonicalKey = normalizePathKey(
-                    if (media.path.startsWith("/") && mediaFile.exists()) safeCanonicalPath(mediaFile) else media.path
-                )
+                val canonicalKey = normalizePathKey(media.path)
                 if (isPathExcluded(canonicalKey, excludedPathsNormalized)) continue
                 if (!itemsByNormalizedPath.containsKey(canonicalKey)) {
                     itemsByNormalizedPath[canonicalKey] = media
@@ -324,13 +327,74 @@ class StorageScannerEngine(private val context: Context) {
 
             while (queue.isNotEmpty()) {
                 val (dir, source, parentHidden) = queue.removeFirst()
+                if (UnifiedFileEngine.shouldSkipDirectoryForIndexing(dir)) {
+                    continue
+                }
                 val canonicalDir = safeCanonicalPath(dir)
-                if (!visitedCanonicalDirs.add(canonicalDir)) {
+                val canonicalDirKey = normalizePathKey(canonicalDir)
+                if (!visitedCanonicalDirs.add(canonicalDirKey)) {
+                    continue
+                }
+                if (isPathExcluded(canonicalDirKey, excludedPathsNormalized)) {
                     continue
                 }
 
                 scannedDirs++
                 emitProgress(dir.name.ifBlank { dir.absolutePath })
+
+                val dirLastMod = try {
+                    dir.lastModified()
+                } catch (_: Exception) {
+                    0L
+                }
+                val dirNames = try {
+                    dir.list()
+                } catch (_: SecurityException) {
+                    null
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+
+                // Incremental skip: if directory mtime and direct entry count match cached snapshot,
+                // reuse cached file items without re-statting or re-classifying every file.
+                val cachedDir = if (useDirectoryCache && incrementalEngine != null && dirLastMod > 0L) {
+                    incrementalEngine.getCachedDirectory(canonicalDirKey)
+                } else {
+                    null
+                }
+                if (cachedDir != null &&
+                    cachedDir.lastModified == dirLastMod &&
+                    cachedDir.childCount == dirNames.size
+                ) {
+                    skippedUnchangedDirs++
+                    for (cachedFile in cachedDir.files) {
+                        val dedupKey = normalizePathKey(cachedFile.path)
+                        if (isPathExcluded(dedupKey, excludedPathsNormalized)) continue
+                        val existing = itemsByNormalizedPath[dedupKey]
+                        if (existing == null) {
+                            val favUpdated = favoritesLookup(cachedFile.path)
+                            val item = if (favUpdated != cachedFile.isFavorite) {
+                                cachedFile.copy(isFavorite = favUpdated)
+                            } else {
+                                cachedFile
+                            }
+                            itemsByNormalizedPath[dedupKey] = item
+                            if (item.isDirectory) discoveredFolders++ else discoveredFiles++
+                            batchBuffer.add(item)
+                            flushBatch()
+                        }
+                    }
+                    for (subPath in cachedDir.subDirPaths) {
+                        val sub = File(subPath)
+                        if (!UnifiedFileEngine.shouldSkipDirectoryForIndexing(sub) &&
+                            !visitedCanonicalDirs.contains(normalizePathKey(subPath))
+                        ) {
+                            val subHidden = parentHidden || sub.name.startsWith(".")
+                            queue.add(Triple(sub, source, subHidden))
+                        }
+                    }
+                    continue
+                }
 
                 val children = try {
                     dir.listFiles()
@@ -340,56 +404,63 @@ class StorageScannerEngine(private val context: Context) {
                     null
                 } ?: continue
 
+                val cachedDirFiles = ArrayList<FileItem>(children.size)
+                val cachedSubDirs = ArrayList<String>()
+
                 for (child in children) {
                     try {
-                        if (child.name == ".linkup_trash" || child.name == ".linkup_hidden") continue
-                        val isHidden = parentHidden || child.name.startsWith(".")
+                        val childName = child.name
+                        if (childName == ".linkup_trash" || childName == ".linkup_hidden") continue
+                        val isHidden = parentHidden || childName.startsWith(".")
                         val childPath = child.absolutePath
-                        val childCanonical = safeCanonicalPath(child)
-                        val dedupKey = normalizePathKey(childCanonical)
-                        if (isPathExcluded(dedupKey, excludedPathsNormalized)) continue
+                        val composedKey = if (canonicalDirKey == "/") "/$childName" else "$canonicalDirKey/$childName"
+                        if (isPathExcluded(composedKey, excludedPathsNormalized)) continue
 
                         if (child.isDirectory) {
-                            if (!itemsByNormalizedPath.containsKey(dedupKey)) {
-                                val folderItem = FileItem(
-                                    id = childPath,
-                                    name = child.name,
-                                    path = childPath,
-                                    sizeBytes = 0L,
-                                    modifiedTime = child.lastModified(),
-                                    isDirectory = true,
-                                    extension = "",
-                                    category = FileCategory.ALL,
-                                    source = source,
-                                    isFavorite = favoritesLookup(childPath),
-                                    mimeType = "vnd.android.document/directory",
-                                    parentDirectory = child.parent ?: "",
-                                    isHidden = isHidden
-                                )
-                                itemsByNormalizedPath[dedupKey] = folderItem
+                            if (UnifiedFileEngine.shouldSkipDirectoryForIndexing(child)) continue
+                            val folderItem = FileItem(
+                                id = childPath,
+                                name = childName,
+                                path = childPath,
+                                sizeBytes = 0L,
+                                modifiedTime = child.lastModified(),
+                                isDirectory = true,
+                                extension = "",
+                                category = FileCategory.ALL,
+                                source = source,
+                                isFavorite = favoritesLookup(childPath),
+                                mimeType = "vnd.android.document/directory",
+                                parentDirectory = canonicalDirKey,
+                                isHidden = isHidden
+                            )
+                            cachedDirFiles.add(folderItem)
+                            if (!itemsByNormalizedPath.containsKey(composedKey)) {
+                                itemsByNormalizedPath[composedKey] = folderItem
                                 discoveredFolders++
                                 batchBuffer.add(folderItem)
                                 flushBatch()
                             }
-                            if (child.canRead() && !visitedCanonicalDirs.contains(childCanonical)) {
+                            if (child.canRead() && !visitedCanonicalDirs.contains(composedKey)) {
+                                cachedSubDirs.add(childPath)
                                 queue.add(Triple(child, source, isHidden))
                             }
                         } else {
-                            val existing = itemsByNormalizedPath[dedupKey]
-                            val ext = extractExtension(child.name)
-                            val mime = detectMimeType(child.name, ext, existing?.mimeType)
+                            val existing = itemsByNormalizedPath[composedKey]
+                            val ext = extractExtension(childName)
+                            val mime = detectMimeType(childName, ext, existing?.mimeType)
                             val category = determineCategory(ext, mime, childPath, isDirectory = false)
                             val size = try {
                                 child.length()
                             } catch (_: Exception) {
                                 existing?.sizeBytes ?: 0L
                             }
+                            val modTime = child.lastModified().takeIf { it > 0L } ?: (existing?.modifiedTime ?: 0L)
                             val fileItem = FileItem(
                                 id = childPath,
-                                name = child.name,
+                                name = childName,
                                 path = childPath,
                                 sizeBytes = if (size > 0L) size else (existing?.sizeBytes ?: 0L),
-                                modifiedTime = child.lastModified().takeIf { it > 0L } ?: (existing?.modifiedTime ?: 0L),
+                                modifiedTime = modTime,
                                 isDirectory = false,
                                 extension = ext,
                                 category = category,
@@ -397,16 +468,17 @@ class StorageScannerEngine(private val context: Context) {
                                 isFavorite = favoritesLookup(childPath) || (existing?.isFavorite == true),
                                 mimeType = mime,
                                 contentUriString = existing?.contentUriString,
-                                parentDirectory = child.parent ?: "",
+                                parentDirectory = canonicalDirKey,
                                 isHidden = isHidden
                             )
+                            cachedDirFiles.add(fileItem)
                             if (existing == null) {
                                 discoveredFiles++
-                                itemsByNormalizedPath[dedupKey] = fileItem
+                                itemsByNormalizedPath[composedKey] = fileItem
                                 batchBuffer.add(fileItem)
                                 flushBatch()
                             } else if (existing.source != source || existing.sizeBytes != fileItem.sizeBytes) {
-                                itemsByNormalizedPath[dedupKey] = fileItem
+                                itemsByNormalizedPath[composedKey] = fileItem
                             }
                         }
                     } catch (_: SecurityException) {
@@ -414,6 +486,19 @@ class StorageScannerEngine(private val context: Context) {
                     } catch (_: Exception) {
                         // Skip malformed entry cleanly
                     }
+                }
+
+                if (incrementalEngine != null && dirLastMod > 0L) {
+                    incrementalEngine.putCachedDirectory(
+                        CachedDirectorySnapshot(
+                            canonicalPath = canonicalDirKey,
+                            lastModified = dirLastMod,
+                            childCount = dirNames.size,
+                            files = cachedDirFiles,
+                            subDirPaths = cachedSubDirs,
+                            verifiedAtMs = System.currentTimeMillis()
+                        )
+                    )
                 }
             }
             flushBatch(force = true)
@@ -438,6 +523,7 @@ class StorageScannerEngine(private val context: Context) {
 
         val allItems = itemsByNormalizedPath.values.toList()
         val stats = buildDashboardStats(allItems, devices)
+        val scanDurationMs = (System.currentTimeMillis() - scanStartedAtMs).coerceAtLeast(0L)
         val finalState = StorageScanState(
             isScanning = false,
             progressFraction = 1f,
@@ -455,7 +541,9 @@ class StorageScannerEngine(private val context: Context) {
             items = allItems,
             devices = devices,
             scanState = finalState,
-            dashboardStats = stats
+            dashboardStats = stats,
+            skippedUnchangedDirs = skippedUnchangedDirs,
+            scanDurationMs = scanDurationMs
         )
     }
 
@@ -546,13 +634,11 @@ class StorageScannerEngine(private val context: Context) {
                             else -> "$rootPath/$name"
                         }
 
-                        val fileObj = File(reconstructedPath)
-                        if (fileObj.exists() && fileObj.isDirectory) continue
-
+                        if (rawMime?.equals("vnd.android.document/directory", ignoreCase = true) == true) continue
                         val ext = extractExtension(name)
                         val mime = detectMimeType(name, ext, rawMime)
                         val category = determineCategory(ext, mime, reconstructedPath, isDirectory = false)
-                        val parentDir = fileObj.parent ?: reconstructedPath.substringBeforeLast('/', rootPath)
+                        val parentDir = reconstructedPath.substringBeforeLast('/', rootPath)
                         val contentUri = ContentUris.withAppendedId(collectionUri, id).toString()
 
                         val dedupKey = normalizePathKey(reconstructedPath)

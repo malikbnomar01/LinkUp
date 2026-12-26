@@ -47,24 +47,36 @@ class MusicLibraryStore(private val context: Context) {
         }
     )
 
+    private val noArtFingerprintCache = java.util.concurrent.ConcurrentHashMap<String, String>(256)
+
     init {
-        MemoryTrimRegistry.register { level ->
-            when {
-                level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
-                    synchronized(metadataCache) { metadataCache.clear() }
-                }
-                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
-                    synchronized(metadataCache) {
-                        val targetSize = (metadataCacheMaxEntries / 4).coerceAtLeast(64)
-                        val iter = metadataCache.entries.iterator()
-                        while (metadataCache.size > targetSize && iter.hasNext()) {
-                            iter.next()
-                            iter.remove()
+        val weakSelf = java.lang.ref.WeakReference(this)
+        var listenerRef: ((Int) -> Unit)? = null
+        val listener: (Int) -> Unit = { level ->
+            val store = weakSelf.get()
+            if (store == null) {
+                listenerRef?.let { MemoryTrimRegistry.unregister(it) }
+            } else {
+                when {
+                    level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
+                        synchronized(store.metadataCache) { store.metadataCache.clear() }
+                        store.noArtFingerprintCache.clear()
+                    }
+                    level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                        synchronized(store.metadataCache) {
+                            val targetSize = (store.metadataCacheMaxEntries / 4).coerceAtLeast(64)
+                            val iter = store.metadataCache.entries.iterator()
+                            while (store.metadataCache.size > targetSize && iter.hasNext()) {
+                                iter.next()
+                                iter.remove()
+                            }
                         }
                     }
                 }
             }
         }
+        listenerRef = listener
+        MemoryTrimRegistry.register(listener)
     }
 
     private data class EnrichedMeta(
@@ -519,8 +531,10 @@ class MusicLibraryStore(private val context: Context) {
             }
         }
 
-        // 3. In-memory indexed files from repository (strictly music-only MP3, MP3 HD, WAV audio-only)
-        indexedOverride
+        // 3. In-memory indexed files from repository or shared UnifiedFileEngine snapshot (strictly music-only)
+        val unifiedAudio = com.example.data.local.UnifiedFileEngine.getInstance(context).snapshot.value.audio
+        val effectiveIndexed = indexedOverride.ifEmpty { unifiedAudio }
+        effectiveIndexed
             .filter { isMusicLibraryItem(it) }
             .forEach { item ->
                 if (isAccessibleCandidate(item, permState.hasPermission, canBrowseFs)) {
@@ -529,7 +543,7 @@ class MusicLibraryStore(private val context: Context) {
             }
 
         // 4. Persisted Room index fallback (strictly music-only)
-        if (indexedFileDao != null) {
+        if (indexedFileDao != null && effectiveIndexed.isEmpty()) {
             runCatching { indexedFileDao.getByCategory(FileCategory.AUDIO.name) }
                 .getOrDefault(emptyList())
                 .map { it.toFileItem() }
@@ -720,9 +734,11 @@ class MusicLibraryStore(private val context: Context) {
                     if (MusicFormatPolicy.isNonMusicAudioFile(path, displayName, relPath)) continue
 
                     // If we have direct filesystem read permission on that directory and file was removed, skip stale row
-                    if (rawPath != null) {
-                        val f = File(rawPath)
-                        if (f.parentFile?.canRead() == true && !f.exists()) continue
+                    if (rawPath != null &&
+                        com.example.data.local.UnifiedFileEngine.getInstance(context).isParentDirectoryReadableCached(rawPath) &&
+                        !File(rawPath).exists()
+                    ) {
+                        continue
                     }
 
                     val ext = displayName.substringAfterLast('.', "").lowercase()
@@ -805,7 +821,7 @@ class MusicLibraryStore(private val context: Context) {
     private fun scanAccessibleAudioFolders(): List<RawAudioCandidate> {
         val result = mutableListOf<RawAudioCandidate>()
         val seen = HashSet<String>()
-        val scanner = StorageScannerEngine(context)
+        val scanner = com.example.data.local.UnifiedFileEngine.getInstance(context).scannerEngine
         val roots = scanner.discoverStorageDevices()
             .filter { it.isConnected && it.mountPath.isNotBlank() }
             .map { File(it.mountPath) }
@@ -958,15 +974,23 @@ class MusicLibraryStore(private val context: Context) {
         var mimeType = item.mimeType.takeIf { it.isNotBlank() && it != "application/octet-stream" }
             ?: "audio/${item.extension.lowercase().ifBlank { "mpeg" }}"
         var artworkPath: String? = null
-        val lyricsText: String? = loadSidecarLyrics(file)
+        // Defer sidecar lyrics disk I/O until track playback/detail open so bulk scanning stays fast
+        val lyricsText: String? = null
 
         val hash = sha1Hex(item.path)
         val existingArtFile = File(artCacheDir, "$hash.jpg")
         val noArtMarker = File(artCacheDir, "$hash.noart")
         val fileFingerprint = "${item.modifiedTime}:${item.sizeBytes}"
-        val alreadyCheckedNoArt = noArtMarker.exists() && runCatching {
-            noArtMarker.readText() == fileFingerprint
-        }.getOrDefault(false)
+        val cachedNoArtFp = noArtFingerprintCache[hash]
+        val alreadyCheckedNoArt = if (cachedNoArtFp == fileFingerprint) {
+            true
+        } else if (noArtMarker.exists()) {
+            val stored = runCatching { noArtMarker.readText() }.getOrDefault("")
+            if (stored.isNotEmpty()) noArtFingerprintCache[hash] = stored
+            stored == fileFingerprint
+        } else {
+            false
+        }
 
         if (existingArtFile.exists() && existingArtFile.length() > 0L) {
             artworkPath = existingArtFile.absolutePath
@@ -1034,6 +1058,7 @@ class MusicLibraryStore(private val context: Context) {
         }
 
         if (artworkPath == null && !alreadyCheckedNoArt) {
+            noArtFingerprintCache[hash] = fileFingerprint
             runCatching { noArtMarker.writeText(fileFingerprint) }
         }
 

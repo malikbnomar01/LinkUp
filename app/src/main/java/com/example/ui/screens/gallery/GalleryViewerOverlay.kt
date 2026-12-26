@@ -579,12 +579,19 @@ private fun ZoomableGalleryPage(
             .testTag("viewer_zoom_canvas_${image.selectionKey}"),
         contentAlignment = Alignment.Center
     ) {
+        val thumbCacheKey = "thumb_${image.selectionKey}_${image.dateModifiedMs}_${image.sizeBytes}"
+        val fullCacheKey = "full_${image.selectionKey}_${image.dateModifiedMs}_${image.sizeBytes}"
+        val perfProfile = com.example.util.LocalDevicePerformanceProfile.current
         SubcomposeAsyncImage(
-            model = androidx.compose.runtime.remember(image.effectiveModelData) {
+            model = androidx.compose.runtime.remember(fullCacheKey, perfProfile.isUnderMemoryPressure) {
                 ImageRequest.Builder(context)
                     .data(image.effectiveModelData)
-                    .size(1920)
-                    .crossfade(true)
+                    .memoryCacheKey(fullCacheKey)
+                    .diskCacheKey(fullCacheKey)
+                    .placeholderMemoryCacheKey(thumbCacheKey)
+                    .size(if (perfProfile.isLowRam || perfProfile.isUnderMemoryPressure) 1280 else 1920)
+                    .allowRgb565(perfProfile.preferRgb565)
+                    .crossfade(perfProfile.enableCrossfade)
                     .build()
             },
             contentDescription = image.name,

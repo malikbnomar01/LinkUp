@@ -72,6 +72,15 @@ interface IndexedFileDao {
     @Query("SELECT * FROM indexed_files WHERE (name LIKE '%' || :query || '%' OR path LIKE '%' || :query || '%' OR extension LIKE '%' || :query || '%' OR mimeType LIKE '%' || :query || '%') ORDER BY isDirectory DESC, name COLLATE NOCASE ASC")
     suspend fun search(query: String): List<IndexedFileEntity>
 
+    @Query("SELECT * FROM indexed_files WHERE (name LIKE '%' || :query || '%' OR path LIKE '%' || :query || '%' OR extension LIKE '%' || :query || '%' OR mimeType LIKE '%' || :query || '%') ORDER BY isDirectory DESC, modifiedTime DESC LIMIT :limit")
+    suspend fun searchLimited(query: String, limit: Int): List<IndexedFileEntity>
+
+    @Query("SELECT * FROM indexed_files WHERE isDirectory = 0 AND isHidden = 0 ORDER BY modifiedTime DESC LIMIT :limit")
+    suspend fun getRecentFiles(limit: Int): List<IndexedFileEntity>
+
+    @Query("SELECT * FROM indexed_files WHERE isDirectory = 0 ORDER BY modifiedTime DESC LIMIT :limit")
+    suspend fun getRecentFilesIncludingHidden(limit: Int): List<IndexedFileEntity>
+
     @Query("SELECT COUNT(*) FROM indexed_files WHERE isDirectory = 0")
     suspend fun getFileCount(): Int
 

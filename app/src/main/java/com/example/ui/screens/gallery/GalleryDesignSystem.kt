@@ -67,7 +67,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.gallery.GalleryAlbum
@@ -156,41 +157,28 @@ fun GalleryImageThumbnail(
             )
             .testTag("gallery_thumb_${image.selectionKey}")
     ) {
-        SubcomposeAsyncImage(
-            model = ImageRequest.Builder(context)
+        val thumbKey = "thumb_${image.selectionKey}_${image.dateModifiedMs}_${image.sizeBytes}"
+        val imageRequest = androidx.compose.runtime.remember(thumbKey, perfProfile.thumbnailTargetPx, perfProfile.preferRgb565) {
+            ImageRequest.Builder(context)
                 .data(image.effectiveModelData)
-                .crossfade(perfProfile.enableCrossfade)
+                .memoryCacheKey(thumbKey)
+                .diskCacheKey(thumbKey)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .crossfade(false)
                 .size(perfProfile.thumbnailTargetPx)
                 .allowRgb565(perfProfile.preferRgb565)
-                .build(),
+                .build()
+        }
+        AsyncImage(
+            model = imageRequest,
             contentDescription = image.name,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
                 .scale(thumbScale)
-                .clip(RoundedCornerShape(10.dp)),
-            loading = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(GalleryPalette.SurfaceElevated)
-                )
-            },
-            error = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(GalleryPalette.SurfaceElevated),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.BrokenImage,
-                        contentDescription = image.name,
-                        tint = GalleryPalette.TextMuted,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
+                .clip(RoundedCornerShape(10.dp))
+                .background(GalleryPalette.SurfaceElevated)
         )
 
         if (isSelected) {
@@ -303,30 +291,27 @@ fun GalleryAlbumCard(
                     .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
                     .background(GalleryPalette.SurfaceElevated)
             ) {
-                SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(context)
+                val perfProfile = com.example.util.LocalDevicePerformanceProfile.current
+                val coverKey = "album_${album.coverImage.selectionKey}_${album.coverImage.dateModifiedMs}_${album.coverImage.sizeBytes}"
+                val coverRequest = androidx.compose.runtime.remember(coverKey, perfProfile.thumbnailTargetPx, perfProfile.preferRgb565) {
+                    ImageRequest.Builder(context)
                         .data(album.coverImage.effectiveModelData)
-                        .crossfade(true)
-                        .size(480)
-                        .build(),
+                        .memoryCacheKey(coverKey)
+                        .diskCacheKey(coverKey)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .crossfade(false)
+                        .size(perfProfile.thumbnailTargetPx.coerceAtLeast(320))
+                        .allowRgb565(perfProfile.preferRgb565)
+                        .build()
+                }
+                AsyncImage(
+                    model = coverRequest,
                     contentDescription = stringResource(R.string.gallery_album_cover_desc, album.name),
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                    error = {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(GalleryPalette.SurfaceElevated),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Folder,
-                                contentDescription = album.name,
-                                tint = GalleryPalette.TextMuted,
-                                modifier = Modifier.size(34.dp)
-                            )
-                        }
-                    }
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(GalleryPalette.SurfaceElevated)
                 )
             }
             Column(

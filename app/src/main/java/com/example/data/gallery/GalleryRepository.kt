@@ -130,11 +130,14 @@ class GalleryRepository(
             }
         }
 
-        // 2. Reconcile with LinkUp's verified local filesystem index (captures SD card / custom paths / SAF when available)
+        // 2. Reconcile with LinkUp's shared UnifiedFileEngine snapshot or verified local filesystem index
+        val unifiedImages = com.example.data.local.UnifiedFileEngine.getInstance(context).snapshot.value.images
         val effectiveIndexed = indexedFileItems.ifEmpty {
-            runCatching {
-                indexedFileDao?.getByCategory(FileCategory.IMAGES.name)?.map { it.toFileItem() } ?: emptyList()
-            }.getOrDefault(emptyList())
+            unifiedImages.ifEmpty {
+                runCatching {
+                    indexedFileDao?.getByCategory(FileCategory.IMAGES.name)?.map { it.toFileItem() } ?: emptyList()
+                }.getOrDefault(emptyList())
+            }
         }
         for (fileItem in effectiveIndexed) {
             if (fileItem.isDirectory) continue
@@ -256,21 +259,25 @@ class GalleryRepository(
                     }
                     if (isInternalHiddenGalleryExclusion(reconstructedPath)) continue
 
-                    val fileObj = if (reconstructedPath.isNotBlank()) File(reconstructedPath) else null
-                    if (fileObj != null && fileObj.exists()) {
-                        if (fileObj.isDirectory || fileObj.length() <= 0L) continue
-                    }
-
-                    val sizeBytes = if (sizeCol >= 0) {
-                        cursor.getLong(sizeCol).coerceAtLeast(0L)
+                    val cursorSizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                    // Skip redundant File.exists()/isDirectory/length syscalls when MediaStore already
+                    // provides a valid positive size; only verify on disk when size is missing or 0.
+                    val sizeBytes: Long
+                    if (cursorSizeBytes > 0L) {
+                        sizeBytes = cursorSizeBytes
                     } else {
-                        fileObj?.length() ?: 0L
+                        val fileObj = if (reconstructedPath.isNotBlank()) File(reconstructedPath) else null
+                        if (fileObj != null && fileObj.exists()) {
+                            if (fileObj.isDirectory || fileObj.length() <= 0L) continue
+                            sizeBytes = fileObj.length()
+                        } else {
+                            continue
+                        }
                     }
                     val dateModSec = if (dateModCol >= 0) cursor.getLong(dateModCol) else 0L
                     val dateModMs = when {
                         dateModSec > 10_000_000_000L -> dateModSec // already ms in some providers
                         dateModSec > 0L -> dateModSec * 1000L
-                        fileObj?.exists() == true -> fileObj.lastModified()
                         else -> 0L
                     }
                     val dateTakenMs = if (dateTakenCol >= 0) cursor.getLong(dateTakenCol).coerceAtLeast(0L) else 0L
@@ -283,7 +290,6 @@ class GalleryRepository(
                     ).toString()
 
                     val parentPath = when {
-                        !fileObj?.parent.isNullOrBlank() -> fileObj?.parent.orEmpty()
                         reconstructedPath.contains('/') -> reconstructedPath.substringBeforeLast('/')
                         relPath.isNotBlank() -> "$rootPath/${relPath.trim('/')}".replace("//", "/")
                         else -> ""
@@ -460,13 +466,7 @@ class GalleryRepository(
     }
 
     private fun dedupKeyForPath(path: String): String {
-        val file = File(path)
-        val canonical = if (file.exists()) {
-            StorageScannerEngine.safeCanonicalPath(file)
-        } else {
-            path
-        }
-        return StorageScannerEngine.normalizePathKey(canonical)
+        return StorageScannerEngine.normalizePathKey(path)
     }
 
     private fun isPathOrUriFavorite(path: String, uri: String?, favoriteKeys: Set<String>): Boolean {

@@ -70,8 +70,10 @@ class VideoLibraryStore(
             }
         }
 
-        // 3. Direct video items passed in memory
-        indexedOverride.filter { isVideoFileItem(it) }.forEach { item ->
+        // 3. Direct video items passed in memory (or from shared UnifiedFileEngine snapshot)
+        val unifiedVideos = com.example.data.local.UnifiedFileEngine.getInstance(context).snapshot.value.videos
+        val effectiveOverride = indexedOverride.ifEmpty { unifiedVideos }
+        effectiveOverride.filter { isVideoFileItem(it) }.forEach { item ->
             val entry = fromFileItem(item)
             if (entry != null) {
                 val existing = combined[entry.normalizedPath]
@@ -85,7 +87,7 @@ class VideoLibraryStore(
 
         // 4. Direct video items persisted in Room
         val dao = indexedFileDao
-        if (dao != null) {
+        if (dao != null && effectiveOverride.isEmpty()) {
             runCatching {
                 dao.getByCategory(FileCategory.VIDEOS.name)
             }.getOrDefault(emptyList()).forEach { entity ->
@@ -757,9 +759,11 @@ class VideoLibraryStore(
             }
 
             if (isHiddenOrTrashPath(path)) continue
-            if (rawPath != null) {
-                val f = File(rawPath)
-                if (f.parentFile?.canRead() == true && !f.exists()) continue
+            if (rawPath != null &&
+                com.example.data.local.UnifiedFileEngine.getInstance(context).isParentDirectoryReadableCached(rawPath) &&
+                !File(rawPath).exists()
+            ) {
+                continue
             }
 
             val ext = name.substringAfterLast('.', "mp4").lowercase()
@@ -804,7 +808,7 @@ class VideoLibraryStore(
     private fun scanAccessibleVideoFolders(includeMuxedAudioProbe: Boolean = false): List<RawVideoEntry> {
         val result = mutableListOf<RawVideoEntry>()
         val seen = HashSet<String>()
-        val scanner = StorageScannerEngine(context)
+        val scanner = com.example.data.local.UnifiedFileEngine.getInstance(context).scannerEngine
         val roots = scanner.discoverStorageDevices()
             .filter { it.isConnected && it.mountPath.isNotBlank() }
             .map { File(it.mountPath) }

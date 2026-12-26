@@ -211,19 +211,36 @@ class DocumentContentEngine(
         }
     }
 
+    private var openPdfBoxDoc: PDDocument? = null
+    private var openPdfBoxPathKey: String? = null
+    private var openPdfBoxLastModified: Long = -1L
+
     init {
-        MemoryTrimRegistry.register { level ->
-            when {
-                level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
-                    synchronized(pageBitmapCache) { pageBitmapCache.evictAll() }
-                    synchronized(thumbnailCache) { thumbnailCache.evictAll() }
-                }
-                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
-                    synchronized(pageBitmapCache) { pageBitmapCache.trimToSize(pageCacheLimitKb / 4) }
-                    synchronized(thumbnailCache) { thumbnailCache.trimToSize(thumbCacheLimitKb / 4) }
+        val weakSelf = java.lang.ref.WeakReference(this)
+        var listenerRef: ((Int) -> Unit)? = null
+        val listener: (Int) -> Unit = { level ->
+            val engine = weakSelf.get()
+            if (engine == null) {
+                listenerRef?.let { MemoryTrimRegistry.unregister(it) }
+            } else {
+                when {
+                    level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
+                        synchronized(engine.pageBitmapCache) { engine.pageBitmapCache.evictAll() }
+                        synchronized(engine.thumbnailCache) { engine.thumbnailCache.evictAll() }
+                        runCatching { engine.openPdfBoxDoc?.close() }
+                        engine.openPdfBoxDoc = null
+                        engine.openPdfBoxPathKey = null
+                        engine.openPdfBoxLastModified = -1L
+                    }
+                    level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                        synchronized(engine.pageBitmapCache) { engine.pageBitmapCache.trimToSize(engine.pageCacheLimitKb / 4) }
+                        synchronized(engine.thumbnailCache) { engine.thumbnailCache.trimToSize(engine.thumbCacheLimitKb / 4) }
+                    }
                 }
             }
         }
+        listenerRef = listener
+        MemoryTrimRegistry.register(listener)
     }
 
     suspend fun inspectAndLoad(item: FileItem): DocumentLoadResult = withContext(Dispatchers.IO) {
@@ -361,10 +378,16 @@ class DocumentContentEngine(
         try {
             openPfd?.close()
         } catch (_: Throwable) {}
+        try {
+            openPdfBoxDoc?.close()
+        } catch (_: Throwable) {}
         openRenderer = null
         openPfd = null
         openPdfPathKey = null
         openPdfLastModified = -1L
+        openPdfBoxDoc = null
+        openPdfBoxPathKey = null
+        openPdfBoxLastModified = -1L
     }
 
     private fun ensureActivePdfRendererLocked(file: File, canonical: String): PdfRenderer? {
@@ -403,13 +426,37 @@ class DocumentContentEngine(
                 val aspect = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
                 val w = targetWidthPx.coerceIn(72, 2800)
                 val h = (w * aspect).roundToInt().coerceAtLeast(72)
-                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val config = DevicePerformanceManager.getProfile(appContext).preferredBitmapConfig
+                val bmp = Bitmap.createBitmap(w, h, config)
                 bmp.eraseColor(Color.WHITE)
                 page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 ToolResult.Success(bmp, "Rendered page ${safeIdx + 1}")
             }
         } catch (_: Throwable) {
             closeActivePdfLocked()
+            null
+        }
+    }
+
+    private fun ensureActivePdfBoxDocLocked(file: File): PDDocument? {
+        val canonical = StorageScannerEngine.safeCanonicalPath(file)
+        val mtime = file.lastModified()
+        if (openPdfBoxDoc != null && openPdfBoxPathKey == canonical && openPdfBoxLastModified == mtime) {
+            return openPdfBoxDoc
+        }
+        try {
+            openPdfBoxDoc?.close()
+        } catch (_: Throwable) {}
+        openPdfBoxDoc = null
+        return try {
+            val doc = PDDocument.load(file)
+            openPdfBoxDoc = doc
+            openPdfBoxPathKey = canonical
+            openPdfBoxLastModified = mtime
+            doc
+        } catch (_: Throwable) {
+            openPdfBoxPathKey = null
+            openPdfBoxLastModified = -1L
             null
         }
     }
@@ -421,20 +468,26 @@ class DocumentContentEngine(
     ): ToolResult<Bitmap> {
         PdfProcessingEngine.ensureInitialized(appContext)
         return try {
-            PDDocument.load(file).use { doc ->
-                if (doc.numberOfPages <= 0) {
-                    return ToolResult.Error("PDF contains 0 pages.")
-                }
-                val safeIdx = pageIndexZeroBased.coerceIn(0, doc.numberOfPages - 1)
-                val page = doc.getPage(safeIdx)
-                val mediaBox = page?.mediaBox
-                val widthPts = mediaBox?.width?.takeIf { it > 0f } ?: 595f
-                val dpi = ((targetWidthPx.toFloat() / widthPts) * 72f).coerceIn(36f, 280f)
-                val renderer = PDFRenderer(doc)
-                val bmp = renderer.renderImageWithDPI(safeIdx, dpi)
-                ToolResult.Success(bmp, "Rendered page ${safeIdx + 1}")
+            val doc = ensureActivePdfBoxDocLocked(file)
+                ?: return ToolResult.Error("Unable to open PDF document.")
+            if (doc.numberOfPages <= 0) {
+                return ToolResult.Error("PDF contains 0 pages.")
             }
+            val safeIdx = pageIndexZeroBased.coerceIn(0, doc.numberOfPages - 1)
+            val page = doc.getPage(safeIdx)
+            val mediaBox = page?.mediaBox
+            val widthPts = mediaBox?.width?.takeIf { it > 0f } ?: 595f
+            val dpi = ((targetWidthPx.toFloat() / widthPts) * 72f).coerceIn(36f, 280f)
+            val renderer = PDFRenderer(doc)
+            val bmp = renderer.renderImageWithDPI(safeIdx, dpi)
+            ToolResult.Success(bmp, "Rendered page ${safeIdx + 1}")
         } catch (t: Throwable) {
+            try {
+                openPdfBoxDoc?.close()
+            } catch (_: Throwable) {}
+            openPdfBoxDoc = null
+            openPdfBoxPathKey = null
+            openPdfBoxLastModified = -1L
             if (t is OutOfMemoryError) {
                 synchronized(pageBitmapCache) { pageBitmapCache.evictAll() }
                 synchronized(thumbnailCache) { thumbnailCache.evictAll() }
@@ -451,14 +504,42 @@ class DocumentContentEngine(
                 if (renderer != null && renderer.pageCount > 0) {
                     val count = renderer.pageCount
                     val dims = ArrayList<DocumentPageDimensions>(count)
-                    for (i in 0 until count) {
-                        renderer.openPage(i).use { p ->
-                            dims.add(
-                                DocumentPageDimensions(
-                                    widthPt = p.width.toFloat().coerceAtLeast(1f),
-                                    heightPt = p.height.toFloat().coerceAtLeast(1f)
+                    if (count <= 30) {
+                        for (i in 0 until count) {
+                            renderer.openPage(i).use { p ->
+                                dims.add(
+                                    DocumentPageDimensions(
+                                        widthPt = p.width.toFloat().coerceAtLeast(1f),
+                                        heightPt = p.height.toFloat().coerceAtLeast(1f)
+                                    )
                                 )
+                            }
+                        }
+                    } else {
+                        // Lazy dimension sampling for large PDFs so opening stays instant
+                        // without sequentially opening hundreds/thousands of pages.
+                        val fallbackDim = renderer.openPage(0).use { p ->
+                            DocumentPageDimensions(
+                                widthPt = p.width.toFloat().coerceAtLeast(1f),
+                                heightPt = p.height.toFloat().coerceAtLeast(1f)
                             )
+                        }
+                        val sampled = HashMap<Int, DocumentPageDimensions>(8)
+                        sampled[0] = fallbackDim
+                        for (idx in listOf(1, 2, count / 2, count - 1)) {
+                            if (idx in 0 until count && idx !in sampled) {
+                                runCatching {
+                                    renderer.openPage(idx).use { p ->
+                                        sampled[idx] = DocumentPageDimensions(
+                                            widthPt = p.width.toFloat().coerceAtLeast(1f),
+                                            heightPt = p.height.toFloat().coerceAtLeast(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        for (i in 0 until count) {
+                            dims.add(sampled[i] ?: fallbackDim)
                         }
                     }
                     dims
@@ -483,20 +564,36 @@ class DocumentContentEngine(
         // Fallback to PDFBox inspection (also covers Robolectric JVM environment)
         PdfProcessingEngine.ensureInitialized(appContext)
         return try {
-            PDDocument.load(file).use { doc ->
+            pdfMutex.withLock {
+                val doc = ensureActivePdfBoxDocLocked(file)
+                    ?: return@withLock DocumentLoadResult.UnsupportedOrError(
+                        "Unable to open PDF document.",
+                        canOpenExternal = true
+                    )
                 val count = doc.numberOfPages
                 if (count <= 0) {
-                    return DocumentLoadResult.UnsupportedOrError("PDF contains 0 pages.", canOpenExternal = true)
+                    return@withLock DocumentLoadResult.UnsupportedOrError("PDF contains 0 pages.", canOpenExternal = true)
                 }
                 val dims = ArrayList<DocumentPageDimensions>(count)
-                for (i in 0 until count) {
-                    val box = doc.getPage(i)?.mediaBox
-                    dims.add(
-                        DocumentPageDimensions(
-                            widthPt = box?.width?.takeIf { it > 0f } ?: 595f,
-                            heightPt = box?.height?.takeIf { it > 0f } ?: 842f
+                if (count <= 30) {
+                    for (i in 0 until count) {
+                        val box = doc.getPage(i)?.mediaBox
+                        dims.add(
+                            DocumentPageDimensions(
+                                widthPt = box?.width?.takeIf { it > 0f } ?: 595f,
+                                heightPt = box?.height?.takeIf { it > 0f } ?: 842f
+                            )
                         )
+                    }
+                } else {
+                    val firstBox = doc.getPage(0)?.mediaBox
+                    val fallbackDim = DocumentPageDimensions(
+                        widthPt = firstBox?.width?.takeIf { it > 0f } ?: 595f,
+                        heightPt = firstBox?.height?.takeIf { it > 0f } ?: 842f
                     )
+                    for (i in 0 until count) {
+                        dims.add(fallbackDim)
+                    }
                 }
                 val info = doc.documentInformation
                 DocumentLoadResult.PdfReady(

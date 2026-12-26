@@ -40,6 +40,7 @@ object MusicFormatPolicy {
         "audio/l16"
     )
 
+    private const val MAX_VIDEO_PROBE_CACHE_ENTRIES = 4_000
     private val videoStreamCache = ConcurrentHashMap<String, Boolean>()
 
     fun clearVideoProbeCache() {
@@ -102,6 +103,9 @@ object MusicFormatPolicy {
         videoStreamCache[cacheKey]?.let { return it }
 
         val hasVideo = probeHasVideoTrack(context, path, contentUriString)
+        if (videoStreamCache.size >= MAX_VIDEO_PROBE_CACHE_ENTRIES) {
+            videoStreamCache.clear()
+        }
         videoStreamCache[cacheKey] = hasVideo
         return hasVideo
     }

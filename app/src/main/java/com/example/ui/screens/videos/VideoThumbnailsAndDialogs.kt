@@ -96,6 +96,9 @@ private object VideoThumbnailCache {
     @Volatile
     private var maxCacheKb = 12 * 1024
 
+    private const val MAX_DISK_CACHE_BYTES = 40L * 1024L * 1024L
+    private const val DISK_CACHE_DIR_NAME = "video_thumbs"
+
     private val cache = object : LruCache<String, Bitmap>(maxCacheKb) {
         override fun sizeOf(key: String, value: Bitmap): Int {
             return (value.byteCount / 1024).coerceAtLeast(1)
@@ -112,6 +115,10 @@ private object VideoThumbnailCache {
         }
     }
 
+    fun cacheKeyFor(video: VideoItem): String {
+        return "${video.normalizedPath}|${video.modifiedTime}|${video.sizeBytes}"
+    }
+
     fun configureForDevice(context: Context) {
         val targetKb = DevicePerformanceManager.getProfile(context).videoThumbCacheKb.coerceAtLeast(4 * 1024)
         if (targetKb != maxCacheKb) {
@@ -121,13 +128,83 @@ private object VideoThumbnailCache {
     }
 
     fun get(key: String): Bitmap? = cache.get(key)
+
     fun put(key: String, bitmap: Bitmap) {
         if (!bitmap.isRecycled) {
             cache.put(key, bitmap)
         }
     }
+
     fun evictAll() {
         cache.evictAll()
+    }
+
+    private fun diskCacheDir(context: Context): File {
+        return File(context.cacheDir, DISK_CACHE_DIR_NAME).apply {
+            if (!exists()) mkdirs()
+        }
+    }
+
+    private fun diskFileForKey(context: Context, key: String): File {
+        val digest = java.security.MessageDigest.getInstance("SHA-1").digest(key.toByteArray())
+        val hex = buildString(digest.size * 2) {
+            for (b in digest) {
+                val v = b.toInt() and 0xFF
+                val digits = "0123456789abcdef"
+                append(digits[v ushr 4])
+                append(digits[v and 0x0F])
+            }
+        }
+        return File(diskCacheDir(context), "$hex.jpg")
+    }
+
+    fun readFromDisk(context: Context, key: String, preferRgb565: Boolean): Bitmap? {
+        return try {
+            val file = diskFileForKey(context, key)
+            if (!file.exists() || !file.isFile || file.length() <= 0L) return null
+            val opts = android.graphics.BitmapFactory.Options().apply {
+                inPreferredConfig = if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+            }
+            android.graphics.BitmapFactory.decodeFile(file.absolutePath, opts)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun writeToDisk(context: Context, key: String, bitmap: Bitmap) {
+        try {
+            if (bitmap.isRecycled) return
+            val dir = diskCacheDir(context)
+            val file = diskFileForKey(context, key)
+            val temp = File(dir, "${file.name}.tmp")
+            java.io.FileOutputStream(temp).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            }
+            if (temp.exists() && temp.length() > 0L) {
+                if (!temp.renameTo(file)) {
+                    temp.copyTo(file, overwrite = true)
+                    temp.delete()
+                }
+            } else {
+                temp.delete()
+            }
+            pruneDiskCacheIfNeeded(dir)
+        } catch (_: Throwable) {
+            // Non-fatal: memory cache still works
+        }
+    }
+
+    private fun pruneDiskCacheIfNeeded(dir: File) {
+        val files = dir.listFiles()?.filter { it.isFile } ?: return
+        var total = 0L
+        for (f in files) total += f.length()
+        if (total <= MAX_DISK_CACHE_BYTES) return
+        val target = (MAX_DISK_CACHE_BYTES * 3L) / 4L
+        for (f in files.sortedBy { it.lastModified() }) {
+            if (total <= target) break
+            val len = f.length()
+            if (f.delete()) total -= len
+        }
     }
 }
 
@@ -138,7 +215,8 @@ private val videoThumbSemaphoreHigh = Semaphore(4)
 private suspend fun loadVideoThumbnailBitmap(context: Context, video: VideoItem): Bitmap? {
     val appContext = context.applicationContext ?: context
     VideoThumbnailCache.configureForDevice(appContext)
-    VideoThumbnailCache.get(video.normalizedPath)?.let { return it }
+    val cacheKey = VideoThumbnailCache.cacheKeyFor(video)
+    VideoThumbnailCache.get(cacheKey)?.let { return it }
     val perfProfile = DevicePerformanceManager.getProfile(appContext)
     val thumbDim = perfProfile.videoThumbMaxDimPx.coerceIn(192, 480)
     val decodeSemaphore = when {
@@ -148,9 +226,18 @@ private suspend fun loadVideoThumbnailBitmap(context: Context, video: VideoItem)
     }
 
     return withContext(Dispatchers.IO) {
-        VideoThumbnailCache.get(video.normalizedPath)?.let { return@withContext it }
+        VideoThumbnailCache.get(cacheKey)?.let { return@withContext it }
+        // Fast persistent disk-cache hit avoids invoking MediaMetadataRetriever repeatedly
+        VideoThumbnailCache.readFromDisk(appContext, cacheKey, perfProfile.preferRgb565)?.let { diskBmp ->
+            VideoThumbnailCache.put(cacheKey, diskBmp)
+            return@withContext diskBmp
+        }
         decodeSemaphore.withPermit {
-            VideoThumbnailCache.get(video.normalizedPath)?.let { return@withPermit it }
+            VideoThumbnailCache.get(cacheKey)?.let { return@withPermit it }
+            VideoThumbnailCache.readFromDisk(appContext, cacheKey, perfProfile.preferRgb565)?.let { diskBmp ->
+                VideoThumbnailCache.put(cacheKey, diskBmp)
+                return@withPermit diskBmp
+            }
             var bmp: Bitmap? = null
             try {
                 val contentUri = video.contentUriString?.takeIf { it.isNotBlank() }?.let {
@@ -217,7 +304,10 @@ private suspend fun loadVideoThumbnailBitmap(context: Context, video: VideoItem)
                 }
                 bmp = null
             }
-            bmp?.let { VideoThumbnailCache.put(video.normalizedPath, it) }
+            bmp?.let {
+                VideoThumbnailCache.put(cacheKey, it)
+                VideoThumbnailCache.writeToDisk(appContext, cacheKey, it)
+            }
             bmp
         }
     }
@@ -233,9 +323,10 @@ fun VideoThumbnailImage(
 ) {
     val context = LocalContext.current
     val accent = LocalAppPreferences.current.accentColor
+    val cacheKey = VideoThumbnailCache.cacheKeyFor(video)
     val thumbnailBitmap by produceState<Bitmap?>(
-        initialValue = VideoThumbnailCache.get(video.normalizedPath),
-        key1 = video.normalizedPath,
+        initialValue = VideoThumbnailCache.get(cacheKey),
+        key1 = cacheKey,
         key2 = video.contentUriString
     ) {
         if (value == null) {

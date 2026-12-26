@@ -170,9 +170,12 @@ class GalleryRedesignTest {
         // Strict Images-Only verification: no Videos nav/tab anywhere
         assertEquals(0, composeRule.onAllNodesWithText("Videos").fetchSemanticsNodes().size)
 
-        // Two-tab bottom nav (Photos, Favorites) and two top tabs (Photos, Albums)
-        composeRule.onNodeWithTag("gallery_bottom_nav_photos").assertIsDisplayed()
-        composeRule.onNodeWithTag("gallery_bottom_nav_favorites").assertIsDisplayed()
+        // Bottom navigation bar and top-right Refresh button are removed; top tabs and Favorites heart button are present
+        assertEquals(0, composeRule.onAllNodes(hasTestTag("gallery_bottom_nav")).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodes(hasTestTag("gallery_bottom_nav_photos")).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodes(hasTestTag("gallery_bottom_nav_favorites")).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodes(hasTestTag("gallery_refresh_button")).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("gallery_favorites_button").assertIsDisplayed()
         composeRule.onNodeWithTag("gallery_top_tab_photos").assertIsDisplayed()
         composeRule.onNodeWithTag("gallery_top_tab_albums").assertIsDisplayed()
 
@@ -283,13 +286,13 @@ class GalleryRedesignTest {
             )
         }
 
-        // Open Favorites tab -> initially empty
-        composeRule.onNodeWithTag("gallery_bottom_nav_favorites").performClick()
+        // Open dedicated Favorites page via top-right heart icon -> initially empty
+        composeRule.onNodeWithTag("gallery_favorites_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("gallery_favorites_empty").assertIsDisplayed()
 
-        // Switch back to Photos, open image, mark favorite
-        composeRule.onNodeWithTag("gallery_bottom_nav_photos").performClick()
+        // Go back to Gallery Photos, open image, mark favorite
+        composeRule.onNodeWithTag("gallery_back_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("gallery_thumb_${initialImage.selectionKey}").performClick()
         composeRule.waitForIdle()
@@ -302,8 +305,8 @@ class GalleryRedesignTest {
         val storeB = GalleryLibraryStore(context)
         assertTrue(storeB.isFavorite(initialImage))
 
-        // Favorites section displays saved image
-        composeRule.onNodeWithTag("gallery_bottom_nav_favorites").performClick()
+        // Dedicated Favorites page displays saved image
+        composeRule.onNodeWithTag("gallery_favorites_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("gallery_favorites_grid").assertIsDisplayed()
         composeRule.onNodeWithTag("gallery_thumb_${initialImage.selectionKey}").assertIsDisplayed()
@@ -375,6 +378,7 @@ class GalleryRedesignTest {
         composeRule.waitForIdle()
         assertEquals(2, deletedBatch.size)
         composeRule.onNodeWithTag("gallery_photos_empty").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Refresh").fetchSemanticsNodes().size)
 
         root.deleteRecursively()
     }

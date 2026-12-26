@@ -27,7 +27,8 @@ class FileManagerRepository(
     private val indexedFileDao: IndexedFileDao? = null
 ) {
 
-    val scannerEngine = StorageScannerEngine(context)
+    val unifiedEngine: UnifiedFileEngine = UnifiedFileEngine.getInstance(context)
+    val scannerEngine: StorageScannerEngine get() = unifiedEngine.scannerEngine
     val pdfEngine = com.example.data.processing.PdfProcessingEngine(context)
     val mediaEngine = com.example.data.processing.MediaProcessingEngine()
     val archiveEngine = com.example.data.processing.ArchiveProcessingEngine()
@@ -72,26 +73,7 @@ class FileManagerRepository(
     private var cachedCategoryBreakdown: Map<FileCategory, Long> = emptyMap()
 
     private fun readMediaStoreWatermark(): String {
-        return try {
-            val cols = arrayOf("COUNT(*) AS cnt", "MAX(${MediaStore.MediaColumns.DATE_MODIFIED}) AS max_mod")
-            context.contentResolver.query(
-                MediaStore.Files.getContentUri("external"),
-                cols,
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val cnt = cursor.getLong(0)
-                    val maxMod = cursor.getLong(1)
-                    "$cnt:$maxMod"
-                } else {
-                    ""
-                }
-            } ?: ""
-        } catch (_: Throwable) {
-            ""
-        }
+        return unifiedEngine.readMediaStoreWatermark()
     }
 
     suspend fun scanAndIndexAll(
@@ -115,6 +97,7 @@ class FileManagerRepository(
                 val devices = scannerEngine.discoverStorageDevices()
                 val stats = scannerEngine.buildDashboardStats(cached, devices)
                 cachedCategoryBreakdown = stats.categorySizes
+                unifiedEngine.publishSnapshot(cached, 0L, stats.totalFoldersCount, 0)
                 val state = StorageScanState(
                     isScanning = false,
                     progressFraction = 1f,
@@ -129,64 +112,86 @@ class FileManagerRepository(
             }
         }
 
-        val existingSignatures = indexedFileDao?.getAllSignatures()?.associateBy { it.path }.orEmpty()
+        if (force) {
+            unifiedEngine.clearDirectoryCache()
+        }
 
-        val result = coroutineScope {
-            val batchChannel = Channel<List<IndexedFileEntity>>(Channel.UNLIMITED)
-            val writerJob = launch(Dispatchers.IO) {
-                for (batch in batchChannel) {
-                    indexedFileDao?.upsertBatches(batch)
-                }
-            }
-            val scanned = scannerEngine.scanAllStorage(
-                customRoots = customRoots,
-                includeMediaStore = includeMediaStore,
-                favoritesLookup = { path -> isFavorite(path) },
-                excludedPathsNormalized = hiddenPaths,
-                onProgress = onProgress,
-                onBatchDiscovered = { batch ->
-                    if (existingSignatures.isEmpty()) {
-                        batchChannel.trySend(batch.map { IndexedFileEntity.fromFileItem(it) })
-                    } else {
-                        val delta = ArrayList<IndexedFileEntity>(batch.size)
-                        for (item in batch) {
-                            val entity = IndexedFileEntity.fromFileItem(item)
-                            val prev = existingSignatures[entity.path]
-                            if (prev == null ||
-                                prev.modifiedTime != entity.modifiedTime ||
-                                prev.sizeBytes != entity.sizeBytes ||
-                                prev.categoryName != entity.categoryName ||
-                                prev.isDirectory != entity.isDirectory
-                            ) {
-                                delta.add(entity)
-                            }
-                        }
-                        if (delta.isNotEmpty()) {
-                            batchChannel.trySend(delta)
-                        }
+        val runner: suspend () -> ScannedStorageResult = {
+            val existingSignatures = indexedFileDao?.getAllSignatures()?.associateBy { it.path }.orEmpty()
+
+            val result = coroutineScope {
+                val batchChannel = Channel<List<IndexedFileEntity>>(Channel.UNLIMITED)
+                val writerJob = launch(Dispatchers.IO) {
+                    for (batch in batchChannel) {
+                        indexedFileDao?.upsertBatches(batch)
                     }
                 }
-            )
-            batchChannel.close()
-            writerJob.join()
-            scanned
+                val scanned = scannerEngine.scanAllStorage(
+                    customRoots = customRoots,
+                    includeMediaStore = includeMediaStore,
+                    favoritesLookup = { path -> isFavorite(path) },
+                    excludedPathsNormalized = hiddenPaths,
+                    incrementalEngine = unifiedEngine,
+                    useDirectoryCache = !force,
+                    onProgress = onProgress,
+                    onBatchDiscovered = { batch ->
+                        if (existingSignatures.isEmpty()) {
+                            batchChannel.trySend(batch.map { IndexedFileEntity.fromFileItem(it) })
+                        } else {
+                            val delta = ArrayList<IndexedFileEntity>(batch.size)
+                            for (item in batch) {
+                                val entity = IndexedFileEntity.fromFileItem(item)
+                                val prev = existingSignatures[entity.path]
+                                if (prev == null ||
+                                    prev.modifiedTime != entity.modifiedTime ||
+                                    prev.sizeBytes != entity.sizeBytes ||
+                                    prev.categoryName != entity.categoryName ||
+                                    prev.isDirectory != entity.isDirectory
+                                ) {
+                                    delta.add(entity)
+                                }
+                            }
+                            if (delta.isNotEmpty()) {
+                                batchChannel.trySend(delta)
+                            }
+                        }
+                    }
+                )
+                batchChannel.close()
+                writerJob.join()
+                scanned
+            }
+
+            if (indexedFileDao != null && existingSignatures.isNotEmpty()) {
+                val scannedPaths = result.items.mapTo(HashSet(result.items.size)) { it.path }
+                val toDelete = existingSignatures.keys.filter { it !in scannedPaths }
+                toDelete.chunked(450).forEach { chunk ->
+                    indexedFileDao.deleteByPaths(chunk)
+                }
+            }
+            cachedCategoryBreakdown = result.dashboardStats.categorySizes
+            if (customRoots == null) {
+                lastFullScanAtMs = System.currentTimeMillis()
+                val wm = if (includeMediaStore) readMediaStoreWatermark() else ""
+                if (wm.isNotEmpty()) {
+                    lastMediaSignature = wm
+                }
+                unifiedEngine.markScanCompleted(
+                    items = result.items,
+                    watermark = wm,
+                    durationMs = result.scanDurationMs,
+                    skippedDirs = result.skippedUnchangedDirs,
+                    scannedDirs = result.scanState.scannedDirectories
+                )
+            }
+            result
         }
 
-        if (indexedFileDao != null && existingSignatures.isNotEmpty()) {
-            val scannedPaths = result.items.mapTo(HashSet(result.items.size)) { it.path }
-            val toDelete = existingSignatures.keys.filter { it !in scannedPaths }
-            toDelete.chunked(450).forEach { chunk ->
-                indexedFileDao.deleteByPaths(chunk)
-            }
-        }
-        cachedCategoryBreakdown = result.dashboardStats.categorySizes
         if (customRoots == null) {
-            lastFullScanAtMs = System.currentTimeMillis()
-            if (includeMediaStore) {
-                lastMediaSignature = readMediaStoreWatermark()
-            }
+            unifiedEngine.runCoalescedScan(force = force, block = runner)
+        } else {
+            runner()
         }
-        result
     }
 
     suspend fun getZipFilesIndexed(): List<FileItem> = withContext(Dispatchers.IO) {
@@ -351,15 +356,23 @@ class FileManagerRepository(
 
     fun getRecentFiles(limit: Int = 20): List<FileItem> {
         val hiddenPaths = hiddenPathsProvider()
+        val snapRecent = unifiedEngine.snapshot.value.recentFiles
+        if (snapRecent.isNotEmpty()) {
+            return snapRecent
+                .asSequence()
+                .filter { !isPathHiddenNormalized(StorageScannerEngine.normalizePathKey(it.path), hiddenPaths) }
+                .take(limit)
+                .map { it.copy(isFavorite = isFavorite(it.path)) }
+                .toList()
+        }
+        val queryLimit = (limit * 2).coerceAtLeast(40)
         val indexed = kotlinx.coroutines.runBlocking {
-            indexedFileDao?.getAllSnapshot()
+            indexedFileDao?.getRecentFilesIncludingHidden(queryLimit)
         }
         return if (!indexed.isNullOrEmpty()) {
             indexed
                 .asSequence()
-                .filter { !it.isDirectory }
                 .filter { !isPathHiddenNormalized(StorageScannerEngine.normalizePathKey(it.path), hiddenPaths) }
-                .sortedByDescending { it.modifiedTime }
                 .take(limit)
                 .map { it.toFileItem(isFavorite(it.path)) }
                 .toList()
@@ -429,7 +442,9 @@ class FileManagerRepository(
             false
         }
         if (created) {
-            indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(folder)))
+            val mapped = mapToFileItem(folder)
+            indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapped))
+            unifiedEngine.notifyItemUpserted(mapped)
         }
         created
     }
@@ -448,7 +463,9 @@ class FileManagerRepository(
                 false
             }
             if (created) {
-                indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(file)))
+                val mapped = mapToFileItem(file)
+                indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapped))
+                unifiedEngine.notifyItemUpserted(mapped)
             }
             created
         }
@@ -463,7 +480,9 @@ class FileManagerRepository(
         }
         try {
             target.writeText(content)
-            indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(target)))
+            val mapped = mapToFileItem(target)
+            indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapped))
+            unifiedEngine.notifyItemUpserted(mapped)
             com.example.data.processing.ToolResult.Success(
                 data = target,
                 message = "Updated ${target.name}",
@@ -505,7 +524,9 @@ class FileManagerRepository(
             if (dest.isDirectory) {
                 indexedFileDao?.deleteByPathPrefix("${path.trimEnd('/')}/")
             }
-            indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(dest)))
+            val mapped = mapToFileItem(dest)
+            indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapped))
+            unifiedEngine.notifyItemRenamedOrMoved(path, mapped)
             dest
         } else {
             null
@@ -535,6 +556,7 @@ class FileManagerRepository(
                 .apply()
             indexedFileDao?.deleteByPath(path)
             indexedFileDao?.deleteByPathPrefix("${path.trimEnd('/')}/")
+            unifiedEngine.notifyItemDeleted(path)
         }
         deleted
     }
@@ -580,7 +602,9 @@ class FileManagerRepository(
         }
 
         if (ok && dest.exists()) {
-            indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(dest)))
+            val mapped = mapToFileItem(dest)
+            indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapped))
+            unifiedEngine.notifyItemUpserted(mapped)
         }
         ok
     }
@@ -658,7 +682,9 @@ class FileManagerRepository(
             if (dest.isDirectory) {
                 indexedFileDao?.deleteByPathPrefix("${sourcePath.trimEnd('/')}/")
             }
-            indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(dest)))
+            val mapped = mapToFileItem(dest)
+            indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapped))
+            unifiedEngine.notifyItemRenamedOrMoved(sourcePath, mapped)
             dest
         } else {
             null
@@ -692,7 +718,9 @@ class FileManagerRepository(
             password = password
         )
         if (result is com.example.data.processing.ToolResult.Success && outZip.exists()) {
-            indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(outZip)))
+            val mapped = mapToFileItem(outZip)
+            indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapped))
+            unifiedEngine.notifyItemUpserted(mapped)
             true
         } else {
             false
@@ -712,7 +740,9 @@ class FileManagerRepository(
         if (result is com.example.data.processing.ToolResult.Success) {
             result.data.extractedFiles.forEach { extracted ->
                 if (extracted.exists()) {
-                    indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapToFileItem(extracted)))
+                    val mapped = mapToFileItem(extracted)
+                    indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapped))
+                    unifiedEngine.notifyItemUpserted(mapped)
                 }
             }
             true
@@ -726,6 +756,7 @@ class FileManagerRepository(
         LinkupStorageManager.notifyMediaScanner(context, file)
         val mapped = mapToFileItem(file)
         indexedFileDao?.upsertOne(IndexedFileEntity.fromFileItem(mapped))
+        unifiedEngine.notifyItemUpserted(mapped)
         mapped
     }
 
