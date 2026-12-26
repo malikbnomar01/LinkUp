@@ -113,9 +113,13 @@ jobs:
       - name: Sign (v1+v2+v3) & Verify Release APK
         run: |
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          ALIGNED_APK="$(mktemp --suffix=.apk)"
+          SIGNED_APK="$(mktemp --suffix=.apk)"
+          trap 'rm -f "$ALIGNED_APK" "$SIGNED_APK"' EXIT
           BUILD_TOOLS_DIR="$(ls -d "${ANDROID_SDK_ROOT}/build-tools/"* | sort -V | tail -n 1)"
           echo "Using build-tools: $BUILD_TOOLS_DIR"
           test -f "$APK_PATH"
+          "$BUILD_TOOLS_DIR/zipalign" -P 16 -f 4 "$APK_PATH" "$ALIGNED_APK"
           "$BUILD_TOOLS_DIR/apksigner" sign \
             --ks "$KEYSTORE_PATH" \
             --ks-key-alias upload \
@@ -124,11 +128,16 @@ jobs:
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \
-            "$APK_PATH"
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+          mv "$SIGNED_APK" "$APK_PATH"
+          chmod 644 "$APK_PATH"
           "$BUILD_TOOLS_DIR/zipalign" -c -P 16 4 "$APK_PATH"
-          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs --min-sdk-version 24 --max-sdk-version 36 "$APK_PATH"
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs --min-sdk-version 23 --max-sdk-version 36 "$APK_PATH"
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --min-sdk-version 24 --max-sdk-version 36 "$APK_PATH"
+          jarsigner -verify "$APK_PATH" | tail -n 5
           unzip -tq "$APK_PATH"
-          "$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_PATH" | grep -E "package:|sdkVersion:|targetSdkVersion:|launchable-activity:|native-code:"
+          "$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_PATH" | grep -E "package:|minSdkVersion:|targetSdkVersion:|launchable-activity:|native-code:|uses-feature"
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v5
