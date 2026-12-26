@@ -1287,7 +1287,7 @@ fun MainAppContent(
 
     var isAppLocked by remember { mutableStateOf(viewModel.vaultManager.shouldAutoLock(isColdLaunch = true)) }
     LaunchedEffect(appSettings.appLockEnabled) {
-        if (!appSettings.appLockEnabled) {
+        if (!appSettings.appLockEnabled && !viewModel.vaultManager.isAppLockEnabled()) {
             isAppLocked = false
         }
     }
@@ -1427,12 +1427,15 @@ fun MainAppContent(
                 com.example.widget.TasksWidgetUpdater.refreshAllWidgetsAsync(context)
                 com.example.widget.BlockNoteWidgetUpdater.refreshAllWidgetsAsync(context)
                 viewModel.vaultManager.isPremiumActive()
-                if (latestSettings.appLockEnabled &&
-                    viewModel.vaultManager.shouldAutoLock(isColdLaunch = false)
+                if (viewModel.vaultManager.isAppLockConfigured() &&
+                    (isAppLocked || viewModel.vaultManager.shouldAutoLock(isColdLaunch = false))
                 ) {
                     isAppLocked = true
                 }
             } else if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                if (isAppLocked) {
+                    viewModel.vaultManager.markAuthPending()
+                }
                 viewModel.vaultManager.recordBackgrounded()
                 viewModel.musicController.onAppBackgrounded()
                 val curMusic = viewModel.musicController.state.value
@@ -1715,6 +1718,52 @@ fun MainAppContent(
         LocalHapticFeedback provides effectiveHaptic,
         com.example.ui.components.LocalUnifiedShareHandler provides launchUnifiedShare
     ) {
+    if (isAppLocked) {
+        var lockFeedback by remember { mutableStateOf<String?>(null) }
+        val triggerBiometricUnlock: () -> Unit = {
+            BiometricAuthHelper.authenticate(
+                context = context,
+                title = context.getString(R.string.applock_unlock_title),
+                subtitle = context.getString(R.string.applock_unlock_subtitle),
+                negativeButtonText = context.getString(R.string.action_cancel),
+                onSuccess = {
+                    lockFeedback = null
+                    viewModel.vaultManager.recordUnlock()
+                    isAppLocked = false
+                },
+                onError = { err ->
+                    viewModel.vaultManager.markAuthPending()
+                    lockFeedback = err
+                },
+                onCancel = {
+                    viewModel.vaultManager.markAuthPending()
+                    lockFeedback = context.getString(R.string.applock_cancel_error)
+                }
+            )
+        }
+        AppLockGateOverlay(
+            fingerprintEnabled = appSettings.fingerprintEnabled,
+            faceEnabled = appSettings.faceEnabled,
+            accentColor = Color(appSettings.accentColorArgb),
+            authError = lockFeedback,
+            onBiometricUnlock = triggerBiometricUnlock,
+            credentialFallbackEnabled = viewModel.vaultManager.hasCredentialSet(),
+            authMethod = viewModel.vaultManager.getAuthMethod(),
+            onVerifyCredential = { secret ->
+                val ok = viewModel.verifyAppLockCredential(secret)
+                if (!ok) {
+                    viewModel.vaultManager.markAuthPending()
+                }
+                ok
+            },
+            onCredentialUnlockSuccess = {
+                lockFeedback = null
+                viewModel.vaultManager.recordUnlock()
+                isAppLocked = false
+            },
+            remainingCooldownMsProvider = { viewModel.vaultManager.getRemainingCooldownMs() }
+        )
+    } else {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -3111,34 +3160,6 @@ fun MainAppContent(
         )
     }
 
-    if (isAppLocked) {
-        var lockFeedback by remember { mutableStateOf<String?>(null) }
-        val triggerBiometricUnlock: () -> Unit = {
-            BiometricAuthHelper.authenticate(
-                context = context,
-                title = context.getString(R.string.applock_unlock_title),
-                subtitle = context.getString(R.string.applock_unlock_subtitle),
-                negativeButtonText = context.getString(R.string.action_cancel),
-                onSuccess = {
-                    lockFeedback = null
-                    viewModel.vaultManager.recordUnlock()
-                    isAppLocked = false
-                },
-                onError = { err ->
-                    lockFeedback = err
-                },
-                onCancel = {
-                    lockFeedback = context.getString(R.string.applock_cancel_error)
-                }
-            )
-        }
-        AppLockGateOverlay(
-            fingerprintEnabled = appSettings.fingerprintEnabled,
-            faceEnabled = appSettings.faceEnabled,
-            accentColor = Color(appSettings.accentColorArgb),
-            authError = lockFeedback,
-            onBiometricUnlock = triggerBiometricUnlock
-        )
     }
     }
 }
@@ -3149,21 +3170,59 @@ internal fun AppLockGateOverlay(
     faceEnabled: Boolean,
     accentColor: Color,
     authError: String? = null,
-    onBiometricUnlock: () -> Unit
+    onBiometricUnlock: () -> Unit,
+    credentialFallbackEnabled: Boolean = false,
+    authMethod: AppLockAuthMethod = AppLockAuthMethod.PIN,
+    onVerifyCredential: ((String) -> Boolean)? = null,
+    onCredentialUnlockSuccess: (() -> Unit)? = null,
+    remainingCooldownMsProvider: () -> Long = { 0L }
 ) {
     val context = LocalContext.current
     var bioCapabilities by remember(context) { mutableStateOf(BiometricAuthHelper.getHardwareCapabilities(context)) }
     val canUseFingerprint = fingerprintEnabled && bioCapabilities.canUseFingerprint
     val canUseFace = faceEnabled && bioCapabilities.canUseFace
+    var secretInput by remember { mutableStateOf("") }
+    var localError by remember { mutableStateOf<String?>(null) }
+    val displayError = localError ?: authError
 
     LaunchedEffect(Unit) {
-        if (bioCapabilities.canUseAnyBiometric) {
+        if (bioCapabilities.canUseAnyBiometric && (canUseFingerprint || canUseFace)) {
             onBiometricUnlock()
         }
     }
 
     BackHandler(enabled = true) {
-        // Block back press while locked
+        // Strictly block back press while App Lock is active
+    }
+
+    fun submitCredential() {
+        val verifier = onVerifyCredential ?: return
+        val cooldownMs = remainingCooldownMsProvider()
+        if (cooldownMs > 0L) {
+            val seconds = ((cooldownMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+            localError = context.getString(R.string.applock_cooldown_error, seconds)
+            secretInput = ""
+            return
+        }
+        val candidate = secretInput
+        if (candidate.isBlank()) {
+            localError = context.getString(R.string.applock_credential_empty_error)
+            return
+        }
+        if (verifier(candidate)) {
+            localError = null
+            secretInput = ""
+            onCredentialUnlockSuccess?.invoke()
+        } else {
+            val postCooldownMs = remainingCooldownMsProvider()
+            localError = if (postCooldownMs > 0L) {
+                val seconds = ((postCooldownMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                context.getString(R.string.applock_cooldown_error, seconds)
+            } else {
+                context.getString(R.string.applock_credential_incorrect_error)
+            }
+            secretInput = ""
+        }
     }
 
     Surface(
@@ -3200,15 +3259,63 @@ internal fun AppLockGateOverlay(
                 textAlign = TextAlign.Center
             )
 
-            if (!authError.isNullOrBlank()) {
+            if (!displayError.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
-                    text = authError,
+                    text = displayError,
                     color = MaterialTheme.colorScheme.error,
                     fontSize = 12.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.testTag("app_lock_gate_error")
                 )
+            }
+
+            if (credentialFallbackEnabled && onVerifyCredential != null) {
+                Spacer(modifier = Modifier.height(18.dp))
+                OutlinedTextField(
+                    value = secretInput,
+                    onValueChange = { value ->
+                        val filtered = if (authMethod == AppLockAuthMethod.PIN) {
+                            value.filter { it.isDigit() }.take(12)
+                        } else {
+                            value.take(64)
+                        }
+                        secretInput = filtered
+                        localError = null
+                    },
+                    label = {
+                        Text(
+                            stringResource(
+                                if (authMethod == AppLockAuthMethod.PIN) R.string.applock_pin_label
+                                else R.string.applock_password_label
+                            )
+                        )
+                    },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (authMethod == AppLockAuthMethod.PIN) {
+                            KeyboardType.NumberPassword
+                        } else {
+                            KeyboardType.Password
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("app_lock_gate_input")
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = { submitCredential() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("app_lock_gate_unlock_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                ) {
+                    Text(stringResource(R.string.applock_unlock_button), fontWeight = FontWeight.Bold)
+                }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -3217,6 +3324,7 @@ internal fun AppLockGateOverlay(
                 Button(
                     onClick = {
                         bioCapabilities = BiometricAuthHelper.getHardwareCapabilities(context)
+                        localError = null
                         onBiometricUnlock()
                     },
                     modifier = Modifier
@@ -3239,6 +3347,7 @@ internal fun AppLockGateOverlay(
                 Button(
                     onClick = {
                         bioCapabilities = BiometricAuthHelper.getHardwareCapabilities(context)
+                        localError = null
                         onBiometricUnlock()
                     },
                     modifier = Modifier
@@ -3258,6 +3367,7 @@ internal fun AppLockGateOverlay(
                 Button(
                     onClick = {
                         bioCapabilities = BiometricAuthHelper.getHardwareCapabilities(context)
+                        localError = null
                         onBiometricUnlock()
                     },
                     modifier = Modifier
@@ -3273,7 +3383,7 @@ internal fun AppLockGateOverlay(
                 }
             }
 
-            if (!bioCapabilities.canUseAnyBiometric) {
+            if (!bioCapabilities.canUseAnyBiometric && !credentialFallbackEnabled) {
                 Text(
                     text = bioCapabilities.statusMessage,
                     fontSize = 12.sp,
@@ -3303,6 +3413,7 @@ internal fun AppLockGateOverlay(
                     onClick = {
                         bioCapabilities = BiometricAuthHelper.getHardwareCapabilities(context)
                         if (bioCapabilities.canUseAnyBiometric) {
+                            localError = null
                             onBiometricUnlock()
                         }
                     },

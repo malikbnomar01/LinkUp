@@ -612,7 +612,8 @@ class VaultManager(private val context: Context) {
 
     fun verifyPin(pin: String): Boolean = verifyCredential(pin)
 
-    fun verifyCredential(secret: String): Boolean {
+    fun verifyCredential(secret: String, markSessionUnlocked: Boolean = false): Boolean {
+        if (secret.isBlank()) return false
         if (getRemainingCooldownMs() > 0L) return false
         val stored = prefs.getString(KEY_PIN, null) ?: return false
         val matched = if (stored.startsWith("pbkdf2v1$")) {
@@ -630,7 +631,9 @@ class VaultManager(private val context: Context) {
 
         if (matched) {
             resetFailedAttempts()
-            recordUnlock()
+            if (markSessionUnlocked) {
+                recordUnlock()
+            }
             logAudit("App Unlocked", "AUTH_SUCCESS", "Authenticated via ${getAuthMethod().displayName}")
         } else {
             recordFailedAttempt()
@@ -734,8 +737,25 @@ class VaultManager(private val context: Context) {
         return prefs.getBoolean(KEY_APP_LOCK, false)
     }
 
+    fun isAppLockConfigured(): Boolean {
+        return isAppLockEnabled() && (isAnyBiometricEnabled() || hasCredentialSet())
+    }
+
+    fun isAuthPending(): Boolean {
+        return prefs.getBoolean(KEY_AUTH_PENDING, false)
+    }
+
+    fun markAuthPending() {
+        prefs.edit().putBoolean(KEY_AUTH_PENDING, true).commit()
+    }
+
     fun setAppLockEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_APP_LOCK, enabled).apply()
+        val editor = prefs.edit().putBoolean(KEY_APP_LOCK, enabled)
+        if (!enabled) {
+            editor.remove(KEY_AUTH_PENDING)
+            editor.remove(KEY_LAST_BACKGROUND_TIME)
+        }
+        editor.commit()
         logAudit("App Lock Toggled", "SETTINGS", if (enabled) "Enabled" else "Disabled")
     }
 
@@ -753,27 +773,53 @@ class VaultManager(private val context: Context) {
         prefs.edit()
             .putLong(KEY_LAST_UNLOCK_TIME, System.currentTimeMillis())
             .remove(KEY_LAST_BACKGROUND_TIME)
-            .apply()
+            .putBoolean(KEY_AUTH_PENDING, false)
+            .commit()
     }
 
     fun recordBackgrounded() {
+        val editor = prefs.edit()
         if (!prefs.contains(KEY_LAST_BACKGROUND_TIME)) {
-            prefs.edit().putLong(KEY_LAST_BACKGROUND_TIME, System.currentTimeMillis()).apply()
+            editor.putLong(KEY_LAST_BACKGROUND_TIME, System.currentTimeMillis())
         }
+        if (isAppLockConfigured() && (getAutoLockTimeoutMs() == 0L || isAuthPending())) {
+            editor.putBoolean(KEY_AUTH_PENDING, true)
+        }
+        editor.commit()
     }
 
     fun shouldAutoLock(isColdLaunch: Boolean = false): Boolean {
-        if (!isAppLockEnabled() || !isAnyBiometricEnabled()) return false
-        if (isColdLaunch) return true
+        if (!isAppLockConfigured()) {
+            if (isAuthPending()) {
+                prefs.edit().remove(KEY_AUTH_PENDING).apply()
+            }
+            return false
+        }
+        if (isColdLaunch) {
+            markAuthPending()
+            return true
+        }
+        if (isAuthPending()) {
+            return true
+        }
 
         val timeout = getAutoLockTimeoutMs()
         if (timeout == 0L) {
-            return prefs.getLong(KEY_LAST_BACKGROUND_TIME, 0L) > 0L ||
+            val shouldLock = prefs.getLong(KEY_LAST_BACKGROUND_TIME, 0L) > 0L ||
                 prefs.getLong(KEY_LAST_UNLOCK_TIME, 0L) == 0L
+            if (shouldLock) {
+                markAuthPending()
+            }
+            return shouldLock
         }
         val bgTime = prefs.getLong(KEY_LAST_BACKGROUND_TIME, 0L)
         if (bgTime <= 0L) return false
-        return (System.currentTimeMillis() - bgTime) >= timeout
+        val elapsed = System.currentTimeMillis() - bgTime
+        if (elapsed >= timeout) {
+            markAuthPending()
+            return true
+        }
+        return false
     }
 
     // Private Folders
@@ -959,6 +1005,7 @@ class VaultManager(private val context: Context) {
         private const val KEY_FINGERPRINT_ENABLED = "vault_fingerprint_enabled"
         private const val KEY_FACE_ENABLED = "vault_face_enabled"
         private const val KEY_APP_LOCK = "vault_app_lock_enabled"
+        private const val KEY_AUTH_PENDING = "vault_app_lock_auth_pending"
         private const val KEY_RECOVERY_PHRASE = "vault_recovery_phrase"
         private const val KEY_AUTO_LOCK_TIMEOUT = "vault_auto_lock_timeout_ms"
         private const val KEY_LAST_UNLOCK_TIME = "vault_last_unlock_time"

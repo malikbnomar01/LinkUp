@@ -129,7 +129,18 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             settings
         }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        AppSettings(
+            biometricsEnabled = vaultManager.isBiometricsEnabled(),
+            fingerprintEnabled = vaultManager.isFingerprintEnabled(),
+            faceEnabled = vaultManager.isFaceEnabled(),
+            appLockEnabled = vaultManager.isAppLockEnabled(),
+            appLockAuthMethod = vaultManager.getAuthMethod(),
+            autoLockTimeoutMs = vaultManager.getAutoLockTimeoutMs()
+        )
+    )
 
     private val noteDao = database.noteDao()
     val noteRepository = NoteRepository(noteDao)

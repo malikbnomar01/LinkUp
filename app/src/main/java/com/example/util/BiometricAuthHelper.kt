@@ -177,30 +177,50 @@ object BiometricAuthHelper {
             return
         }
 
+        val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val wrappedSuccess: () -> Unit = {
+            if (settled.compareAndSet(false, true)) {
+                onSuccess()
+            }
+        }
+        val wrappedCancel: () -> Unit = {
+            if (settled.compareAndSet(false, true)) {
+                onCancel()
+            }
+        }
+        val wrappedTerminalError: (String) -> Unit = { message ->
+            if (settled.compareAndSet(false, true)) {
+                onError(message)
+            }
+        }
+
         val executor = ContextCompat.getMainExecutor(context)
         val prompt = BiometricPrompt(
             activity,
             executor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    onSuccess()
+                    wrappedSuccess()
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     when (errorCode) {
                         BiometricPrompt.ERROR_NEGATIVE_BUTTON,
                         BiometricPrompt.ERROR_USER_CANCELED,
-                        BiometricPrompt.ERROR_CANCELED -> onCancel()
+                        BiometricPrompt.ERROR_CANCELED -> wrappedCancel()
                         BiometricPrompt.ERROR_LOCKOUT ->
-                            onError(localized.getString(R.string.bio_err_lockout))
+                            wrappedTerminalError(localized.getString(R.string.bio_err_lockout))
                         BiometricPrompt.ERROR_LOCKOUT_PERMANENT ->
-                            onError(localized.getString(R.string.bio_err_lockout_perm))
-                        else -> onError(errString.toString())
+                            wrappedTerminalError(localized.getString(R.string.bio_err_lockout_perm))
+                        else -> wrappedTerminalError(errString.toString())
                     }
                 }
 
                 override fun onAuthenticationFailed() {
-                    onError(localized.getString(R.string.bio_err_failed))
+                    // Non-terminal retry failure inside BiometricPrompt: notify UI without closing/unlocking
+                    if (!settled.get()) {
+                        onError(localized.getString(R.string.bio_err_failed))
+                    }
                 }
             }
         )

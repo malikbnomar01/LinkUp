@@ -275,6 +275,9 @@ fun LocalAuthPromptDialog(
                                                         onError = { msg ->
                                                             errorMessage = msg
                                                             triggerShake()
+                                                        },
+                                                        onCancel = {
+                                                            errorMessage = context.getString(R.string.applock_cancel_error)
                                                         }
                                                     )
                                                 },

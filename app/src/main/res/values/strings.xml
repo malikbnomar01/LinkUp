@@ -875,6 +875,12 @@
     <string name="applock_btn_face">Unlock with Face ID</string>
     <string name="applock_btn_biometric">Unlock with Biometrics</string>
     <string name="applock_btn_enroll">Enroll Fingerprint or Face ID</string>
+    <string name="applock_pin_label">Enter PIN</string>
+    <string name="applock_password_label">Enter Password</string>
+    <string name="applock_unlock_button">Unlock</string>
+    <string name="applock_credential_empty_error">Enter your PIN or password to unlock.</string>
+    <string name="applock_credential_incorrect_error">Incorrect credential. Access denied.</string>
+    <string name="applock_cooldown_error">Too many failed attempts. Try again in %1$d seconds.</string>
     <string name="tasks_tab_all">All Tasks</string>
     <string name="tasks_tab_today">Today</string>
     <string name="tasks_tab_upcoming">Upcoming</string>

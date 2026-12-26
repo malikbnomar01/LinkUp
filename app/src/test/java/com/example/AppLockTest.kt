@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppLockAuthMethod
 import com.example.data.local.SettingsRepository
@@ -228,5 +229,232 @@ class AppLockTest {
         composeRule.onNodeWithTag("app_lock_gate_face_button").performClick()
         // LaunchedEffect auto-triggers once + 2 button clicks = 3
         assertEquals(3, promptCount)
+    }
+
+    @Test
+    fun `pin and password only app lock enforces auth, keeps pending lock across backgrounding, and never unlocks implicitly`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("linkup_vault_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val vault = VaultManager(context)
+        val settingsRepo = SettingsRepository(context, vault)
+
+        // Configure Password-only App Lock (no biometrics enabled)
+        assertTrue(vault.setCredential("Str0ng!Pass", AppLockAuthMethod.PASSWORD))
+        settingsRepo.setBiometricsEnabled(false)
+        settingsRepo.setAutoLockTimeoutMs(15 * 60_000L) // 15-minute timeout
+        settingsRepo.setAppLockEnabled(true)
+
+        assertTrue("Password-only App Lock must be recognized as configured", vault.isAppLockConfigured())
+        assertTrue("Cold launch must lock even without biometrics when Password is set", vault.shouldAutoLock(isColdLaunch = true))
+        assertTrue("Pending auth flag must persist immediately after lock", vault.isAuthPending())
+
+        // Wrong password denies access and keeps auth pending
+        assertFalse(vault.verifyCredential("WrongPassword"))
+        assertTrue("Wrong password must keep auth pending", vault.isAuthPending())
+        assertTrue("Blank password must be rejected", !vault.verifyCredential(""))
+
+        // Verifying credential for a non-unlock operation must NOT clear auth-pending implicitly
+        assertTrue(vault.verifyCredential("Str0ng!Pass", markSessionUnlocked = false))
+        assertTrue("Non-unlock verifyCredential must not clear pending session lock", vault.isAuthPending())
+
+        // Minimizing / backgrounding while auth is pending must STILL require auth even with 15m timeout
+        vault.recordBackgrounded()
+        assertTrue("Resuming while auth is pending must remain locked", vault.shouldAutoLock(isColdLaunch = false))
+
+        // Only explicit recordUnlock() after successful verification clears auth pending
+        vault.recordUnlock()
+        assertFalse(vault.isAuthPending())
+        assertFalse("Freshly unlocked session with 15m timeout stays unlocked on quick resume", vault.shouldAutoLock(isColdLaunch = false))
+
+        // 5 consecutive failures trigger cooldown blocking even the correct credential
+        repeat(5) {
+            assertFalse(vault.verifyCredential("0000"))
+        }
+        assertTrue("Cooldown must activate after 5 failed attempts", vault.getRemainingCooldownMs() > 0L)
+        assertFalse("Correct credential must be blocked during active cooldown", vault.verifyCredential("Str0ng!Pass"))
+    }
+
+    @Test
+    fun `app lock gate overlay blocks blank, wrong PIN, cancel, error, and back press and unlocks only on valid credential or biometric success`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("linkup_vault_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val vault = VaultManager(context)
+        assertTrue(vault.setCredential("7391", AppLockAuthMethod.PIN))
+        vault.setAppLockEnabled(true)
+        assertTrue(vault.shouldAutoLock(isColdLaunch = true))
+
+        BiometricAuthHelper.testCapabilitiesOverride = BiometricHardwareCapabilities(
+            hasFingerprintHardware = true,
+            hasFaceHardware = false,
+            isBiometricEnrolled = true,
+            statusMessage = "Biometric credentials ready",
+            rawCanAuthenticateResult = BiometricManager.BIOMETRIC_SUCCESS
+        )
+
+        var unlocked = false
+        var authMode = "CANCEL" // CANCEL, ERROR, SUCCESS
+        var feedback: String? = null
+        BiometricAuthHelper.testAuthenticateOverride = { _, _, onSuccess, onError, onCancel ->
+            when (authMode) {
+                "SUCCESS" -> onSuccess()
+                "ERROR" -> onError("Fingerprint not recognized")
+                else -> onCancel()
+            }
+        }
+
+        composeRule.setContent {
+            LinkUpTheme {
+                AppLockGateOverlay(
+                    fingerprintEnabled = true,
+                    faceEnabled = false,
+                    accentColor = DarkElectricBlue,
+                    authError = feedback,
+                    onBiometricUnlock = {
+                        BiometricAuthHelper.authenticate(
+                            context = context,
+                            onSuccess = {
+                                vault.recordUnlock()
+                                unlocked = true
+                            },
+                            onError = { err ->
+                                vault.markAuthPending()
+                                feedback = err
+                            },
+                            onCancel = {
+                                vault.markAuthPending()
+                                feedback = "Cancelled"
+                            }
+                        )
+                    },
+                    credentialFallbackEnabled = true,
+                    authMethod = AppLockAuthMethod.PIN,
+                    onVerifyCredential = { secret -> vault.verifyCredential(secret) },
+                    onCredentialUnlockSuccess = {
+                        vault.recordUnlock()
+                        unlocked = true
+                    },
+                    remainingCooldownMsProvider = { vault.getRemainingCooldownMs() }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Initial auto-prompt cancelled -> stays locked
+        assertFalse("Cancel must never unlock App Lock", unlocked)
+        assertTrue("Cancel must keep auth pending", vault.isAuthPending())
+
+        // 2. Biometric failure/error -> stays locked
+        authMode = "ERROR"
+        composeRule.onNodeWithTag("app_lock_gate_fingerprint_button").performClick()
+        assertFalse("Failed fingerprint must never unlock App Lock", unlocked)
+        assertTrue(vault.isAuthPending())
+
+        // 3. Back press -> stays locked
+        composeRule.runOnIdle {
+            val activity = com.example.util.BiometricAuthHelper.findFragmentActivity(context)
+            activity?.onBackPressedDispatcher?.onBackPressed()
+        }
+        assertFalse("Back press must never bypass App Lock", unlocked)
+        assertTrue(vault.isAuthPending())
+
+        // 4. Empty PIN -> stays locked and shows error
+        composeRule.onNodeWithTag("app_lock_gate_unlock_button").performClick()
+        assertFalse("Empty PIN must never unlock App Lock", unlocked)
+        composeRule.onNodeWithTag("app_lock_gate_error").assertIsDisplayed()
+
+        // 5. Wrong PIN -> stays locked
+        composeRule.onNodeWithTag("app_lock_gate_input").performTextInput("1234")
+        composeRule.onNodeWithTag("app_lock_gate_unlock_button").performClick()
+        assertFalse("Wrong PIN must never unlock App Lock", unlocked)
+        assertTrue(vault.isAuthPending())
+        composeRule.onNodeWithTag("app_lock_gate_error").assertIsDisplayed()
+
+        // 6. Correct PIN -> unlocks cleanly and clears pending flag
+        composeRule.onNodeWithTag("app_lock_gate_input").performTextInput("7391")
+        composeRule.onNodeWithTag("app_lock_gate_unlock_button").performClick()
+        assertTrue("Correct PIN must unlock App Lock", unlocked)
+        assertFalse("Pending flag must clear only after valid unlock", vault.isAuthPending())
+    }
+
+    @Test
+    fun `app lock page refuses deactivation on biometric error and keeps lock active`() {
+        BiometricAuthHelper.testCapabilitiesOverride = BiometricHardwareCapabilities(
+            hasFingerprintHardware = true,
+            hasFaceHardware = false,
+            isBiometricEnrolled = true,
+            statusMessage = "Biometric credentials ready",
+            rawCanAuthenticateResult = BiometricManager.BIOMETRIC_SUCCESS
+        )
+        BiometricAuthHelper.testAuthenticateOverride = { _, _, _, onError, _ ->
+            onError("Fingerprint not recognized")
+        }
+
+        var appLockState = true
+        composeRule.setContent {
+            LinkUpTheme {
+                AppLockPage(
+                    isAppLockEnabled = appLockState,
+                    isFingerprintEnabled = true,
+                    isFaceEnabled = false,
+                    onToggleAppLock = { appLockState = it },
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("app_lock_activate_switch").performClick()
+        assertTrue("App Lock must stay ON when biometric authentication fails", appLockState)
+    }
+
+    @Test
+    fun `local auth prompt dialog cancel and wrong PIN never invoke onSuccess`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("linkup_vault_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val vault = VaultManager(context)
+        assertTrue(vault.setCredential("2580", AppLockAuthMethod.PIN))
+
+        var succeeded = false
+        var dismissed = false
+        composeRule.setContent {
+            LinkUpTheme {
+                com.example.ui.components.LocalAuthPromptDialog(
+                    storedPinHash = vault.getStoredPin(),
+                    isBiometricsEnabled = false,
+                    onVerifyCredential = { vault.verifyCredential(it) },
+                    onSuccess = { succeeded = true },
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("auth_dialog_cancel").performClick()
+        assertTrue(dismissed)
+        assertFalse("Cancel must never trigger onSuccess", succeeded)
+    }
+
+    @Test
+    fun `cold launch viewmodel appSettings seeds persisted appLockEnabled without stale false frame`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val prefs = app.getSharedPreferences("linkup_vault_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val vault = VaultManager(app)
+        vault.setFingerprintEnabled(true)
+        vault.setAppLockEnabled(true)
+
+        val vm = com.example.ui.viewmodel.LinkUpViewModel(app)
+        assertTrue(
+            "Initial appSettings must reflect persisted appLockEnabled immediately on cold launch",
+            vm.appSettings.value.appLockEnabled
+        )
+        assertTrue(
+            "Initial appSettings must reflect persisted fingerprintEnabled immediately on cold launch",
+            vm.appSettings.value.fingerprintEnabled
+        )
     }
 }
