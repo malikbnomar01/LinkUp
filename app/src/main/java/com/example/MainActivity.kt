@@ -1132,8 +1132,31 @@ fun MainAppContent(
         viewModel.musicController.refreshLibrary(showLoading = true)
     }
 
+    val musicNotificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && viewModel.musicController.state.value.isPlaying) {
+            com.example.music.MusicPlaybackService.startOrUpdate(context)
+        }
+    }
+
     var hasAutoPromptedMusicPermission by remember { mutableStateOf(false) }
+    var hasAutoPromptedMusicNotificationPermission by remember { mutableStateOf(false) }
     var hasAutoPromptedVideoPermission by remember { mutableStateOf(false) }
+
+    LaunchedEffect(musicState.isPlaying) {
+        if (musicState.isPlaying &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            !hasAutoPromptedMusicNotificationPermission &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            hasAutoPromptedMusicNotificationPermission = true
+            musicNotificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     LaunchedEffect(activeToolId) {
         when (activeToolId) {
@@ -1146,6 +1169,15 @@ fun MainAppContent(
                 ) {
                     hasAutoPromptedMusicPermission = true
                     musicPermissionLauncher.launch(viewModel.musicController.store.getRequiredAudioPermissions())
+                } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                    !hasAutoPromptedMusicNotificationPermission &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(
+                        context,
+                        android.Manifest.permission.POST_NOTIFICATIONS
+                    ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    hasAutoPromptedMusicNotificationPermission = true
+                    musicNotificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
             "video_player", "quick_videos", "videos" -> {

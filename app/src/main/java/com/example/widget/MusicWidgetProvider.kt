@@ -97,7 +97,7 @@ class MusicWidgetProvider : AppWidgetProvider() {
                     val updatedState = controller.state.value
                     runCatching { MusicWidgetUpdater.updateAllWidgets(appContext, updatedState) }
                     runCatching {
-                        if (updatedState.isPlaying) {
+                        if (updatedState.currentTrack != null && (updatedState.isPlaying || updatedState.isMiniPlayerVisible)) {
                             MusicPlaybackService.startOrUpdate(appContext)
                         } else {
                             MusicPlaybackService.stop(appContext)

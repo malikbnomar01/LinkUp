@@ -558,6 +558,9 @@ class MusicPlayerController(
             }
         }
         rebuildDerivedCollections()
+        if (_state.value.isPlaying) {
+            com.example.music.MusicPlaybackService.startOrUpdate(context)
+        }
         maybeFetchOnlineLyricsIfNeeded(track)
     }
 
@@ -680,6 +683,7 @@ class MusicPlayerController(
         )
         store.savePlaybackSnapshot(current, _state.value.positionMs)
         startProgressLoop()
+        com.example.music.MusicPlaybackService.startOrUpdate(context)
     }
 
     fun skipNext() {
@@ -763,6 +767,7 @@ class MusicPlayerController(
                         exoPlayer?.pause()
                     } catch (_: Throwable) {
                     }
+                    com.example.music.MusicPlaybackService.stop(context)
                 }
             }
         }
@@ -870,14 +875,16 @@ class MusicPlayerController(
         clearQueue()
     }
 
-    fun clearQueue() {
+    fun clearQueue(stopService: Boolean = true) {
         try {
             exoPlayer?.stop()
             exoPlayer?.clearMediaItems()
         } catch (_: Throwable) {
         }
         stopProgressLoop()
-        com.example.music.MusicPlaybackService.stop(context)
+        if (stopService) {
+            com.example.music.MusicPlaybackService.stop(context)
+        }
         store.savePlaybackSnapshot(null, 0L)
         _state.value = _state.value.copy(
             currentTrack = null,
@@ -1086,6 +1093,7 @@ class MusicPlayerController(
     fun onAppBackgrounded() {
         if (!_state.value.settings.backgroundPlaybackEnabled && _state.value.isPlaying) {
             pause()
+            com.example.music.MusicPlaybackService.stop(context)
         }
     }
 
