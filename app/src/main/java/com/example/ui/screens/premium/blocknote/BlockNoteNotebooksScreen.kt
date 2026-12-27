@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -69,6 +70,7 @@ fun BlockNoteNotebooksScreen(
     onShowMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingNotebook by remember { mutableStateOf<Notebook?>(null) }
@@ -99,7 +101,7 @@ fun BlockNoteNotebooksScreen(
 
             Button(
                 onClick = {
-                    ShareSoundManager.playClick()
+                    BlockNotePrefs.playClickIfEnabled(context)
                     showCreateDialog = true
                 },
                 shape = RoundedCornerShape(10.dp),
@@ -161,7 +163,7 @@ fun BlockNoteNotebooksScreen(
                 editingNotebook = null
             },
             onSave = { name, color, desc ->
-                ShareSoundManager.playTransferSuccess()
+                BlockNotePrefs.playSuccessIfEnabled(context)
                 scope.launch {
                     if (target != null) {
                         noteRepository.updateNotebook(
@@ -191,7 +193,7 @@ fun BlockNoteNotebooksScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        ShareSoundManager.playTransferError()
+                        BlockNotePrefs.playErrorIfEnabled(context)
                         scope.launch {
                             noteRepository.deleteNotebook(nb)
                         }
@@ -291,6 +293,7 @@ private fun NotebookEditorDialog(
     onDismiss: () -> Unit,
     onSave: (name: String, color: Long, desc: String) -> Unit
 ) {
+    val context = LocalContext.current
     var name by remember { mutableStateOf(initialNotebook?.name.orEmpty()) }
     var desc by remember { mutableStateOf(initialNotebook?.description.orEmpty()) }
     var color by remember { mutableLongStateOf(initialNotebook?.color ?: 0xFF6366F1) }
@@ -332,7 +335,7 @@ private fun NotebookEditorDialog(
                                 .clip(CircleShape)
                                 .background(Color(c))
                                 .clickable {
-                                    ShareSoundManager.playClick()
+                                    BlockNotePrefs.playClickIfEnabled(context)
                                     color = c
                                 }
                                 .border(

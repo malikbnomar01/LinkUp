@@ -12,7 +12,16 @@ import com.example.data.model.FileItem
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.Locale
+import java.util.zip.Deflater
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 sealed class ShareActionResult {
     data class Launched(val message: String) : ShareActionResult()
@@ -20,6 +29,13 @@ sealed class ShareActionResult {
 }
 
 object ShareHelper {
+
+    private val alreadyCompressedExtensions = setOf(
+        "zip", "rar", "7z", "gz", "bz2", "xz", "tar", "apk",
+        "mp4", "mkv", "avi", "mov", "webm", "m4v", "3gp",
+        "mp3", "aac", "m4a", "ogg", "opus",
+        "jpg", "jpeg", "png", "webp", "gif", "heic", "heif"
+    )
 
     fun getShareUri(context: Context, fileItem: FileItem): Uri? {
         val f = File(fileItem.path)
@@ -77,6 +93,97 @@ object ShareHelper {
             ShareActionResult.Failure("No installed app can open .${file.extension} files.")
         } catch (e: Exception) {
             ShareActionResult.Failure("Unable to open file: ${e.message ?: "Unknown error"}")
+        }
+    }
+
+    /**
+     * Compresses eligible local files into a temporary ZIP archive under cacheDir/shared_archives
+     * without modifying or deleting any original file. Returns null if compression should be skipped
+     * (for example, a single already-compressed file or when zipping did not reduce file size).
+     */
+    fun prepareShareArchive(context: Context, fileItems: List<FileItem>): File? {
+        val localFiles = fileItems
+            .map { File(it.path) }
+            .filter { it.exists() && it.isFile && it.canRead() }
+        if (localFiles.isEmpty()) return null
+
+        val shouldCompress = when {
+            localFiles.size > 1 -> true
+            else -> {
+                val single = localFiles.first()
+                val ext = single.extension.lowercase(Locale.ROOT)
+                single.length() > 0L && ext !in alreadyCompressedExtensions
+            }
+        }
+        if (!shouldCompress) return null
+
+        val archiveDir = File(context.cacheDir, "shared_archives").apply { mkdirs() }
+        val baseName = if (localFiles.size == 1) {
+            localFiles.first().nameWithoutExtension.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "file" }
+        } else {
+            "LinkUp_Share"
+        }
+        val archiveFile = File(archiveDir, "${baseName}_${System.currentTimeMillis()}.zip")
+        val usedNames = mutableSetOf<String>()
+        val buffer = ByteArray(16 * 1024)
+
+        return try {
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(archiveFile))).use { zos ->
+                zos.setLevel(Deflater.DEFAULT_COMPRESSION)
+                for (source in localFiles) {
+                    var entryName = source.name.ifBlank { "file_${usedNames.size + 1}" }
+                    if (!usedNames.add(entryName)) {
+                        val nameNoExt = source.nameWithoutExtension.ifBlank { "file" }
+                        val ext = source.extension.takeIf { it.isNotEmpty() }?.let { ".$it" } ?: ""
+                        var idx = 1
+                        while (!usedNames.add("${nameNoExt}_$idx$ext")) idx++
+                        entryName = "${nameNoExt}_$idx$ext"
+                    }
+                    zos.putNextEntry(ZipEntry(entryName))
+                    FileInputStream(source).use { fis ->
+                        var read: Int
+                        while (fis.read(buffer).also { read = it } != -1) {
+                            zos.write(buffer, 0, read)
+                        }
+                    }
+                    zos.closeEntry()
+                }
+            }
+            if (!archiveFile.exists() || archiveFile.length() == 0L) {
+                archiveFile.delete()
+                null
+            } else if (localFiles.size == 1 && archiveFile.length() >= localFiles.first().length()) {
+                archiveFile.delete()
+                null
+            } else {
+                archiveFile
+            }
+        } catch (_: Exception) {
+            runCatching { archiveFile.delete() }
+            null
+        }
+    }
+
+    suspend fun shareFilesWithOptionalCompression(
+        context: Context,
+        fileItems: List<FileItem>,
+        compressBeforeShare: Boolean
+    ): ShareActionResult {
+        if (!compressBeforeShare) {
+            return shareFiles(context, fileItems)
+        }
+        val archive = withContext(Dispatchers.IO) {
+            prepareShareArchive(context, fileItems)
+        }
+        return if (archive != null) {
+            val result = shareRawFiles(context, listOf(archive))
+            if (result is ShareActionResult.Launched) {
+                ShareActionResult.Launched("Compressed to ${archive.name} for sharing")
+            } else {
+                result
+            }
+        } else {
+            shareFiles(context, fileItems)
         }
     }
 

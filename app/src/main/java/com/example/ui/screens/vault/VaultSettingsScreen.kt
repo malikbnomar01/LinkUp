@@ -59,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +71,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.LinkupFolderCategory
+import com.example.data.local.LinkupStorageManager
 import com.example.data.local.SecureVaultRepository
 import com.example.data.local.VaultAuditEntry
 import com.example.data.local.VaultManager
@@ -77,9 +80,69 @@ import com.example.data.model.SecureVaultItem
 import com.example.share.util.ShareSoundManager
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.screens.toolpages.ToolPageLayout
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+internal fun exportVaultMetadataBackup(
+    context: Context,
+    items: List<SecureVaultItem>,
+    totalSizeBytes: Long
+): Result<File> = runCatching {
+    val primaryDir = runCatching {
+        File(LinkupStorageManager.getSubfolder(context, LinkupFolderCategory.OTHER), "VaultBackups")
+            .apply { mkdirs() }
+    }.getOrNull()
+    val backupDir = if (primaryDir != null && primaryDir.exists() && primaryDir.canWrite()) {
+        primaryDir
+    } else {
+        File(context.getExternalFilesDir(null) ?: context.filesDir, "VaultBackups").apply { mkdirs() }
+    }
+    val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+    val outFile = File(backupDir, "vault_metadata_backup_$timestamp.json")
+
+    val itemsArray = JSONArray()
+    items.forEach { item ->
+        itemsArray.put(
+            JSONObject().apply {
+                put("id", item.id)
+                put("title", item.title)
+                put("category", item.category)
+                put("itemType", item.itemType)
+                put("folderName", item.folderName)
+                put("sizeBytes", item.sizeBytes)
+                put("timestamp", item.timestamp)
+                put("fileExtension", item.fileExtension ?: "")
+                put("originalFileName", item.originalFileName ?: "")
+            }
+        )
+    }
+
+    val payloadJson = JSONObject().apply {
+        put("version", 1)
+        put("exportedAtEpochMs", System.currentTimeMillis())
+        put("itemCount", items.size)
+        put("totalSizeBytes", totalSizeBytes)
+        put("items", itemsArray)
+    }
+    val canonicalBytes = payloadJson.toString().toByteArray(Charsets.UTF_8)
+    val sha256Hex = MessageDigest.getInstance("SHA-256")
+        .digest(canonicalBytes)
+        .joinToString("") { "%02x".format(it) }
+
+    val wrapped = JSONObject(payloadJson.toString()).apply {
+        put("sha256", sha256Hex)
+    }
+    outFile.writeText(wrapped.toString(2), Charsets.UTF_8)
+    outFile
+}
 
 /**
  * Page 5: Vault Settings Screen
@@ -103,6 +166,7 @@ fun VaultSettingsScreen(
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val securedItems: List<SecureVaultItem> by vaultRepository.allSecuredItems.collectAsState(initial = emptyList())
 
     // Preferences states
@@ -690,50 +754,12 @@ fun VaultSettingsScreen(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Test and verify all specification states (Active, Free, Expired Access Lock):",
+                            text = "VIP access requires a verified paid membership. Open Manage to view your plan or restore verified purchases.",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf("PREMIUM", "FREE", "EXPIRED").forEach { status ->
-                                val isSelected = currentSubscription == status
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(
-                                            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                            RoundedCornerShape(8.dp)
-                                        )
-                                        .clickable {
-                                            ShareSoundManager.playClick()
-                                            currentSubscription = status
-                                            vaultManager.setSubscriptionStatus(status)
-                                            onShowMessage("Subscription state set to $status")
-                                        }
-                                        .padding(vertical = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = status,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -929,11 +955,27 @@ fun VaultSettingsScreen(
                 Button(
                     onClick = {
                         ShareSoundManager.playClick()
-                        vaultManager.logAudit("Backup Exported", "EXPORT", "${securedItems.size} items indexed")
                         showBackupDialog = false
-                        onShowMessage("Vault metadata backup saved to device storage")
+                        val snapshotItems = securedItems.toList()
+                        val snapshotSize = totalSize
+                        coroutineScope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                exportVaultMetadataBackup(context, snapshotItems, snapshotSize)
+                            }
+                            result.onSuccess { file ->
+                                vaultManager.logAudit(
+                                    "Backup Exported",
+                                    "EXPORT",
+                                    "${snapshotItems.size} items -> ${file.name}"
+                                )
+                                onShowMessage("Vault backup saved: ${file.name}")
+                            }.onFailure { err ->
+                                onShowMessage("Backup export failed: ${err.message ?: "Storage error"}")
+                            }
+                        }
                     },
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("vault_backup_export_confirm_btn")
                 ) {
                     Text("Export")
                 }

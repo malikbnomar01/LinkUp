@@ -221,7 +221,7 @@ fun BlockNoteHomeScreen(
         } else {
             selectedNoteIds.add(noteId)
         }
-        ShareSoundManager.playClick()
+        BlockNotePrefs.playClickIfEnabled(context)
     }
 
     Box(
@@ -442,7 +442,7 @@ fun BlockNoteHomeScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = {
-                                ShareSoundManager.playClick()
+                                BlockNotePrefs.playClickIfEnabled(context)
                                 isGridView = !isGridView
                             },
                             modifier = Modifier.testTag("block_note_view_toggle")
@@ -456,7 +456,7 @@ fun BlockNoteHomeScreen(
 
                         IconButton(
                             onClick = {
-                                ShareSoundManager.playClick()
+                                BlockNotePrefs.playClickIfEnabled(context)
                                 onOpenNotebooks()
                             },
                             modifier = Modifier.testTag("block_note_folders_btn")
@@ -470,7 +470,7 @@ fun BlockNoteHomeScreen(
 
                         IconButton(
                             onClick = {
-                                ShareSoundManager.playClick()
+                                BlockNotePrefs.playClickIfEnabled(context)
                                 onOpenDataSecurity()
                             },
                             modifier = Modifier.testTag("block_note_security_btn")
@@ -625,7 +625,7 @@ fun BlockNoteHomeScreen(
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(20.dp))
                             .clickable {
-                                ShareSoundManager.playClick()
+                                BlockNotePrefs.playClickIfEnabled(context)
                                 selectedCategory = cat
                             }
                             .testTag("block_note_filter_${cat.name.lowercase()}")
@@ -843,7 +843,7 @@ fun BlockNoteHomeScreen(
 
             FloatingActionButton(
                 onClick = {
-                    ShareSoundManager.playClick()
+                    BlockNotePrefs.playClickIfEnabled(context)
                     showCreateSpeedDial = !showCreateSpeedDial
                 },
                 containerColor = Color(0xFF0284C7),
@@ -934,6 +934,7 @@ private fun FolderPill(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = if (isSelected) color.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surface,
@@ -946,7 +947,7 @@ private fun FolderPill(
             )
             .clip(RoundedCornerShape(10.dp))
             .clickable {
-                ShareSoundManager.playClick()
+                BlockNotePrefs.playClickIfEnabled(context)
                 onClick()
             }
     ) {
@@ -1282,6 +1283,7 @@ private fun CreateSpeedDialOption(
     tag: String,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1300,7 +1302,7 @@ private fun CreateSpeedDialOption(
         }
         SmallFloatingActionButton(
             onClick = {
-                ShareSoundManager.playClick()
+                BlockNotePrefs.playClickIfEnabled(context)
                 onClick()
             },
             containerColor = color,

@@ -35,6 +35,52 @@ object NotificationHelper {
 
     private val notificationIdGen = AtomicInteger(1001)
 
+    private const val PREFS_NOTIFICATION_MIRROR = "linkup_notification_mirror"
+    private const val KEY_MIRROR_MASTER = "notifications_enabled"
+    private const val KEY_MIRROR_TASKS = "notify_tasks"
+    private const val KEY_MIRROR_SOUND_ENABLED = "notify_sound_enabled"
+    private const val KEY_MIRROR_VIBRATE_ENABLED = "notify_vibrate_enabled"
+    private const val KEY_MIRROR_SOUND_ID = "notify_sound_id"
+
+    data class MirroredNotificationSettings(
+        val notificationsEnabled: Boolean = true,
+        val notifyTasks: Boolean = true,
+        val notificationSoundEnabled: Boolean = true,
+        val notificationVibrateEnabled: Boolean = true,
+        val notificationSoundId: String = "aurora_ping"
+    )
+
+    fun saveMirroredSettings(
+        context: Context,
+        notificationsEnabled: Boolean,
+        notifyTasks: Boolean,
+        notificationSoundEnabled: Boolean,
+        notificationVibrateEnabled: Boolean,
+        notificationSoundId: String
+    ) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NOTIFICATION_MIRROR, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_MIRROR_MASTER, notificationsEnabled)
+            .putBoolean(KEY_MIRROR_TASKS, notifyTasks)
+            .putBoolean(KEY_MIRROR_SOUND_ENABLED, notificationSoundEnabled)
+            .putBoolean(KEY_MIRROR_VIBRATE_ENABLED, notificationVibrateEnabled)
+            .putString(KEY_MIRROR_SOUND_ID, notificationSoundId)
+            .commit()
+    }
+
+    fun getMirroredSettings(context: Context): MirroredNotificationSettings {
+        val prefs = context.applicationContext
+            .getSharedPreferences(PREFS_NOTIFICATION_MIRROR, Context.MODE_PRIVATE)
+        return MirroredNotificationSettings(
+            notificationsEnabled = prefs.getBoolean(KEY_MIRROR_MASTER, true),
+            notifyTasks = prefs.getBoolean(KEY_MIRROR_TASKS, true),
+            notificationSoundEnabled = prefs.getBoolean(KEY_MIRROR_SOUND_ENABLED, true),
+            notificationVibrateEnabled = prefs.getBoolean(KEY_MIRROR_VIBRATE_ENABLED, true),
+            notificationSoundId = prefs.getString(KEY_MIRROR_SOUND_ID, "aurora_ping") ?: "aurora_ping"
+        )
+    }
+
     fun hasNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(

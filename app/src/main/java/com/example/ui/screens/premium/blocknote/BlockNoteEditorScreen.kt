@@ -360,11 +360,15 @@ fun BlockNoteEditorScreen(
         }
     }
 
-    // Auto-save debounced while typing or adjusting formatting
+    // Auto-save debounced while typing or adjusting formatting (when enabled in Bloc Note Settings)
     LaunchedEffect(title, richDoc, selectedNotebook, colorTag, isPinned, isFavorite, isLocked) {
         if (hasPendingDirtyChange) {
-            delay(450)
-            runCatching { persistNoteNow() }.onFailure { saveStatus = "Save Failed" }
+            if (BlockNotePrefs.isAutosaveEnabled(context)) {
+                delay(450)
+                runCatching { persistNoteNow() }.onFailure { saveStatus = "Save Failed" }
+            } else {
+                saveStatus = "Unsaved"
+            }
         }
     }
 
@@ -435,7 +439,7 @@ fun BlockNoteEditorScreen(
                                 allowDeviceCredential = true,
                                 onSuccess = {
                                     isUnlockedThisSession = true
-                                    ShareSoundManager.playTransferSuccess()
+                                    BlockNotePrefs.playSuccessIfEnabled(context)
                                 },
                                 onError = { err -> onShowMessage(err) },
                                 onCancel = { onShowMessage("Authentication cancelled") }
@@ -589,7 +593,7 @@ fun BlockNoteEditorScreen(
                     onClick = {
                         isFavorite = !isFavorite
                         hasPendingDirtyChange = true
-                        ShareSoundManager.playClick()
+                        BlockNotePrefs.playClickIfEnabled(context)
                     },
                     modifier = Modifier.testTag("editor_favorite_toggle")
                 ) {
@@ -603,7 +607,7 @@ fun BlockNoteEditorScreen(
                     onClick = {
                         isPinned = !isPinned
                         hasPendingDirtyChange = true
-                        ShareSoundManager.playClick()
+                        BlockNotePrefs.playClickIfEnabled(context)
                     },
                     modifier = Modifier.testTag("editor_pin_toggle")
                 ) {
@@ -648,7 +652,7 @@ fun BlockNoteEditorScreen(
                 IconButton(
                     onClick = {
                         isFullScreen = true
-                        ShareSoundManager.playClick()
+                        BlockNotePrefs.playClickIfEnabled(context)
                     },
                     modifier = Modifier.testTag("editor_fullscreen_btn")
                 ) {
@@ -855,7 +859,7 @@ fun BlockNoteEditorScreen(
                 IconButton(
                     onClick = {
                         isFullScreen = false
-                        ShareSoundManager.playClick()
+                        BlockNotePrefs.playClickIfEnabled(context)
                     },
                     modifier = Modifier.testTag("editor_exit_fullscreen_btn")
                 ) {

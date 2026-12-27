@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -626,17 +627,47 @@ fun DataStorageSettingsPage(
                             color = primaryColor
                         )
 
-                        OutlinedTextField(
-                            value = downloadPathDraft,
-                            onValueChange = {
-                                downloadPathDraft = it
-                                onDefaultDownloadPathChange(it)
-                            },
-                            label = { Text(stringResource(R.string.data_default_download_path)) },
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp)
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = downloadPathDraft,
+                                onValueChange = { downloadPathDraft = it },
+                                label = { Text(stringResource(R.string.data_default_download_path)) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("download_path_input"),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            Button(
+                                onClick = {
+                                    val cleaned = downloadPathDraft.trim()
+                                    if (cleaned.isBlank()) {
+                                        onDefaultDownloadPathChange("")
+                                        onShowMessage("Restored default LinkUp Downloads folder")
+                                    } else {
+                                        val dir = File(cleaned)
+                                        val ok = dir.exists() && dir.isDirectory || dir.mkdirs()
+                                        if (ok) {
+                                            onDefaultDownloadPathChange(dir.absolutePath)
+                                            onShowMessage("Download folder updated")
+                                        } else {
+                                            onShowMessage("Cannot access or create that folder path")
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("save_download_path_btn")
+                            ) {
+                                Text(stringResource(R.string.action_save), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
 
                         SettingSwitchRow(
                             title = stringResource(R.string.data_wifi_only_title),

@@ -174,8 +174,8 @@ fun VaultEntryScreen(
 
                         OutlinedButton(
                             onClick = {
-                                ShareSoundManager.playDeviceFound()
-                                onStatusChange("PREMIUM")
+                                ShareSoundManager.playClick()
+                                onOpenPremiumOffer()
                             },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -285,60 +285,8 @@ fun VaultEntryScreen(
                 }
             }
 
-            // Entitlement Simulator Controls (for evaluator / testing)
             item {
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Subscription State Switcher (Specification Testing):",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            SubscriptionStateButton(
-                                label = "Active Premium",
-                                isSelected = subStatus == "PREMIUM" && !isExpiredMode,
-                                color = Color(0xFF10B981),
-                                onClick = {
-                                    onStatusChange("PREMIUM")
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-
-                            SubscriptionStateButton(
-                                label = "Free User",
-                                isSelected = subStatus == "FREE",
-                                color = Color(0xFF3B82F6),
-                                onClick = {
-                                    onStatusChange("FREE")
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-
-                            SubscriptionStateButton(
-                                label = "Expired",
-                                isSelected = subStatus == "EXPIRED" || isExpiredMode,
-                                color = Color(0xFFF59E0B),
-                                onClick = {
-                                    onStatusChange("EXPIRED")
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }

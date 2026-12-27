@@ -368,17 +368,26 @@ fun FullScreenMusicPlayer(
         Color.White.copy(alpha = 0.85f)
     }
 
+    val allowPlayerAnims = state.settings.playbackAnimationsEnabled && prefs.animationsEnabled
     val favoriteScale by animateFloatAsState(
-        targetValue = if (track.isFavorite) 1.14f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        targetValue = if (track.isFavorite && allowPlayerAnims) 1.14f else 1f,
+        animationSpec = if (allowPlayerAnims) {
+            spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            )
+        } else {
+            androidx.compose.animation.core.snap()
+        },
         label = "favorite_scale"
     )
     val playButtonScale by animateFloatAsState(
-        targetValue = if (state.isPlaying) 1.0f else 0.96f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (state.isPlaying || !allowPlayerAnims) 1.0f else 0.96f,
+        animationSpec = if (allowPlayerAnims) {
+            spring(stiffness = Spring.StiffnessMediumLow)
+        } else {
+            androidx.compose.animation.core.snap()
+        },
         label = "play_button_scale"
     )
 

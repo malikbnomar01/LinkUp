@@ -26,9 +26,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shortcut
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,7 +56,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,12 +80,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.local.VaultManager
+import com.example.data.vip.VipBenefitItem
+import com.example.data.vip.VipBenefitsCatalog
 import com.example.data.vip.VipCountdown
 import com.example.data.vip.VipCountdownCalculator
+import com.example.data.vip.VipMembershipSnapshot
 import com.example.data.vip.VipOffer
 import com.example.data.vip.VipPaymentRecord
 import com.example.data.vip.VipPromoOfferState
 import com.example.data.vip.VipRegionCurrency
+import kotlinx.coroutines.delay
 import com.example.ui.theme.GoldenBorderStrong
 import com.example.ui.theme.GoldenChampagne
 import com.example.ui.theme.GoldenDivider
@@ -535,11 +561,42 @@ fun VipExclusiveFeatureDialog(
 }
 
 /**
- * Displays the real-time calendar-accurate VIP countdown in 3 separate units:
- * MONTHS | DAYS | HOURS
- * - Hides MONTHS when remaining time < 1 month.
- * - Shows HOURS clearly when remaining time < 1 day.
- * - Displays EXPIRED immediately when time has elapsed.
+ * Shared real-time VIP snapshot observer.
+ * - Updates every second while a verified paid VIP membership is active.
+ * - Immediately calls [VaultManager.getVipMembershipSnapshot], which automatically
+ *   transitions expired memberships to EXPIRED, refreshes widgets, and notifies all screens.
+ */
+@Composable
+fun rememberLiveVipSnapshot(vaultManager: VaultManager): VipMembershipSnapshot {
+    val entitlementVersion by VaultManager.entitlementVersion.collectAsState()
+    var nowMs by remember(vaultManager) { mutableLongStateOf(vaultManager.getVerifiedNowMs()) }
+    val snapshot = remember(vaultManager, entitlementVersion, nowMs) {
+        vaultManager.getVipMembershipSnapshot(nowMs)
+    }
+
+    LaunchedEffect(vaultManager, entitlementVersion, snapshot.isVipActive, snapshot.expiresAtMs) {
+        if (!snapshot.isVipActive) return@LaunchedEffect
+        while (true) {
+            delay(1_000L)
+            val tick = vaultManager.getVerifiedNowMs()
+            nowMs = tick
+            if (snapshot.expiresAtMs in 1L..tick) {
+                // Force immediate transition to EXPIRED and propagate entitlement change across app.
+                vaultManager.getPaidVipStatus()
+                break
+            }
+        }
+    }
+    return snapshot
+}
+
+/**
+ * Displays the real-time calendar-accurate VIP countdown in separate live units:
+ * [MONTHS |] [DAYS |] HOURS | MIN | SEC
+ * - Shows MONTHS when remaining time >= 1 calendar month.
+ * - Shows DAYS when remaining time >= 1 day (or >= 1 month).
+ * - Always shows HOURS, MINUTES, and SECONDS while active.
+ * - Displays EXPIRED immediately when time reaches zero.
  * - Always shows the verified expiration date below.
  */
 @Composable
@@ -556,6 +613,7 @@ fun VipCountdownTimerCard(
     }
     val sheen = rememberVipShimmerProgress(enabled = !countdown.isExpired)
     val cardShape = RoundedCornerShape(16.dp)
+    val unitCount = 3 + (if (countdown.showMonths) 1 else 0) + (if (countdown.showDays) 1 else 0)
 
     Surface(
         shape = cardShape,
@@ -578,9 +636,9 @@ fun VipCountdownTimerCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (!countdown.isExpired) Modifier.background(vipGoldSheenBrush(sheen)) else Modifier)
-                .padding(16.dp),
+                .padding(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -621,13 +679,14 @@ fun VipCountdownTimerCard(
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (countdown.showMonths) {
                         CountdownUnitBox(
                             value = countdown.months.toString().padStart(2, '0'),
-                            label = "MONTHS",
+                            label = "MO",
+                            compact = unitCount >= 5,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("vip_countdown_months")
@@ -637,6 +696,7 @@ fun VipCountdownTimerCard(
                         CountdownUnitBox(
                             value = countdown.days.toString().padStart(2, '0'),
                             label = "DAYS",
+                            compact = unitCount >= 5,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("vip_countdown_days")
@@ -644,10 +704,27 @@ fun VipCountdownTimerCard(
                     }
                     CountdownUnitBox(
                         value = countdown.hours.toString().padStart(2, '0'),
-                        label = "HOURS",
+                        label = "HRS",
+                        compact = unitCount >= 5,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("vip_countdown_hours")
+                    )
+                    CountdownUnitBox(
+                        value = countdown.minutes.toString().padStart(2, '0'),
+                        label = "MIN",
+                        compact = unitCount >= 5,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("vip_countdown_minutes")
+                    )
+                    CountdownUnitBox(
+                        value = countdown.seconds.toString().padStart(2, '0'),
+                        label = "SEC",
+                        compact = unitCount >= 5,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("vip_countdown_seconds")
                     )
                 }
             }
@@ -673,29 +750,32 @@ fun VipCountdownTimerCard(
 private fun CountdownUnitBox(
     value: String,
     label: String,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isGolden = LocalIsGoldenTheme.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(if (isGolden) GoldenSurface else VipDarkElevatedSurface)
-            .border(1.dp, VipGoldLight.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-            .padding(vertical = 10.dp, horizontal = 6.dp),
+            .border(1.dp, VipGoldLight.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+            .padding(vertical = if (compact) 8.dp else 10.dp, horizontal = if (compact) 2.dp else 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = value,
-            fontSize = 24.sp,
+            fontSize = if (compact) 18.sp else 22.sp,
             fontWeight = FontWeight.Black,
-            color = VipGoldBright
+            color = VipGoldBright,
+            maxLines = 1
         )
         Text(
             text = label,
-            fontSize = 10.sp,
+            fontSize = if (compact) 9.sp else 10.sp,
             fontWeight = FontWeight.Bold,
             color = if (isGolden) GoldenChampagne else Color(0xFFA5C5E8),
-            letterSpacing = 0.6.sp
+            letterSpacing = 0.4.sp,
+            maxLines = 1
         )
     }
 }
@@ -1070,6 +1150,77 @@ fun VipBenefitRow(
                 tint = Color(0xFF10B981),
                 modifier = Modifier.size(18.dp)
             )
+        }
+    }
+}
+
+private fun iconForVipBenefit(item: VipBenefitItem): ImageVector = when (item.id) {
+    "tasks_tool" -> Icons.Default.TaskAlt
+    "hidden_files" -> Icons.Default.VisibilityOff
+    "app_lock" -> Icons.Default.Security
+    "cast_tool" -> Icons.Default.Cast
+    "premium_converter" -> Icons.Default.Sync
+    "remote_sharing" -> Icons.Default.Public
+    "block_note" -> Icons.Default.EditNote
+    "scan_convert" -> Icons.Default.DocumentScanner
+    "bg_video" -> Icons.Default.PlayCircle
+    "tv_casting" -> Icons.Default.CastConnected
+    "unlimited_playlists" -> Icons.Default.LibraryMusic
+    "multi_gdrive" -> Icons.Default.Cloud
+    "golden_theme" -> Icons.Default.Palette
+    "vip_shortcuts" -> Icons.Default.Shortcut
+    "vip_widgets" -> Icons.Default.Widgets
+    else -> Icons.Default.Schedule
+}
+
+/**
+ * Displays all VIP benefits organized into clear categories with concise descriptions.
+ * Upcoming items are clearly badged COMING SOON and never displayed as unlocked/active.
+ */
+@Composable
+fun VipCategorizedBenefitsList(
+    isVip: Boolean,
+    includeToolsCategory: Boolean = true,
+    includeUpcomingCategory: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    val visibleCategories = remember(includeToolsCategory, includeUpcomingCategory) {
+        VipBenefitsCatalog.categories.filter { cat ->
+            (includeToolsCategory || cat.id != "vip_tools") &&
+                (includeUpcomingCategory || !cat.isUpcomingSection)
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        visibleCategories.forEach { category ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = category.title,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = category.subtitle,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                category.items.forEach { item ->
+                    VipBenefitRow(
+                        title = item.title,
+                        subtitle = item.description,
+                        icon = iconForVipBenefit(item),
+                        isUnlocked = isVip && !item.isComingSoon,
+                        badge = item.badge,
+                        modifier = Modifier.testTag("vip_benefit_row_${item.id}")
+                    )
+                }
+            }
         }
     }
 }

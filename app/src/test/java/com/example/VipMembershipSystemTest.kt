@@ -144,33 +144,51 @@ class VipMembershipSystemTest {
         assertEquals(Calendar.FEBRUARY, feb25Cal.get(Calendar.MONTH))
         assertEquals(28, feb25Cal.get(Calendar.DAY_OF_MONTH))
 
-        // Multi-unit countdown (MONTHS | DAYS | HOURS)
-        val target = Calendar.getInstance(utc).apply { set(2025, Calendar.APRIL, 15, 18, 0, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
-        val start = Calendar.getInstance(utc).apply { set(2025, Calendar.JANUARY, 10, 12, 0, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+        // Multi-unit countdown (MONTHS | DAYS | HOURS | MINUTES | SECONDS)
+        val target = Calendar.getInstance(utc).apply { set(2025, Calendar.APRIL, 15, 18, 42, 35); set(Calendar.MILLISECOND, 0) }.timeInMillis
+        val start = Calendar.getInstance(utc).apply { set(2025, Calendar.JANUARY, 10, 12, 10, 15); set(Calendar.MILLISECOND, 0) }.timeInMillis
         val c1 = VipCountdownCalculator.calculateCountdown(start, target, utc)
         assertFalse(c1.isExpired)
         assertEquals(3, c1.months)
         assertEquals(5, c1.days)
         assertEquals(6, c1.hours)
+        assertEquals(32, c1.minutes)
+        assertEquals(20, c1.seconds)
         assertTrue(c1.showMonths)
         assertTrue(c1.showDays)
+        assertTrue(c1.formattedLiveClock.contains("32m 20s"))
 
         // Less than 1 month hides months
-        val underMonth = VipCountdownCalculator.calculateCountdown(target - (10L * 86_400_000L + 3L * 3_600_000L), target, utc)
+        val underMonth = VipCountdownCalculator.calculateCountdown(
+            target - (10L * 86_400_000L + 3L * 3_600_000L + 14L * 60_000L + 9_000L),
+            target,
+            utc
+        )
         assertFalse(underMonth.showMonths)
         assertTrue(underMonth.showDays)
         assertEquals(10, underMonth.days)
         assertEquals(3, underMonth.hours)
+        assertEquals(14, underMonth.minutes)
+        assertEquals(9, underMonth.seconds)
 
-        // Less than 1 day shows hours clearly
-        val underDay = VipCountdownCalculator.calculateCountdown(target - (7L * 3_600_000L), target, utc)
+        // Less than 1 day shows hours, minutes, and seconds clearly
+        val underDay = VipCountdownCalculator.calculateCountdown(
+            target - (7L * 3_600_000L + 5L * 60_000L + 42_000L),
+            target,
+            utc
+        )
         assertFalse(underDay.showMonths)
         assertFalse(underDay.showDays)
         assertEquals(7, underDay.hours)
+        assertEquals(5, underDay.minutes)
+        assertEquals(42, underDay.seconds)
+        assertEquals("07:05:42", underDay.formattedLiveClock)
 
         // Expired immediately when elapsed
         val expired = VipCountdownCalculator.calculateCountdown(target, target, utc)
         assertTrue(expired.isExpired)
+        assertEquals(0, expired.minutes)
+        assertEquals(0, expired.seconds)
         assertEquals("EXPIRED", expired.summaryLabel)
     }
 
@@ -448,37 +466,223 @@ class VipMembershipSystemTest {
     }
 
     @Test
-    fun guestUserHasFullVipAccessAndExitsCleanly() = kotlinx.coroutines.runBlocking {
+    fun guestUserHasNoFreeVipAccessAndRequiresPaidVerification() = kotlinx.coroutines.runBlocking {
         val authStorage = com.example.data.local.AuthSessionStorage(context)
         val repo = com.example.data.local.SettingsRepository(context, vaultManager)
 
-        // Initially not guest and not VIP
-        assertFalse(vaultManager.isVipActive())
-        assertEquals(VipStatus.FREE, vaultManager.getVipStatus())
-
-        // Enter Guest Mode -> full VIP unlocked
         authStorage.setGuestMode(true)
-        assertTrue(vaultManager.isGuestVipActive())
-        assertTrue(vaultManager.isVipActive())
-        assertEquals(VipStatus.VIP, vaultManager.getVipStatus())
-        assertTrue(vaultManager.getVipMembershipSnapshot().isVipActive)
-        assertEquals(5, vaultManager.getMaxAllowedGoogleDriveAccounts())
-        assertTrue(vaultManager.canCreateMusicPlaylist(50))
-        VipConstants.OFFICIAL_VIP_TOOL_IDS.forEach { id ->
-            assertTrue(vaultManager.canAccessVipTool(id))
-        }
-        assertFalse(vaultManager.isOnlineVerificationDue())
-
-        // Guest can activate and persist Golden Theme
-        repo.setThemeMode(AppThemeMode.GOLDEN)
-        assertEquals(AppThemeMode.GOLDEN, com.example.widget.WidgetThemePrefsStore.readThemeMode(context))
-        assertEquals(AppThemeMode.GOLDEN, com.example.widget.LinkUpWidgetTheme.resolve(context).themeMode)
-
-        // Exit Guest Mode -> reverts cleanly to Free status & BLACK theme when no paid plan exists
-        authStorage.setGuestMode(false)
         assertFalse(vaultManager.isGuestVipActive())
         assertFalse(vaultManager.isVipActive())
         assertEquals(VipStatus.FREE, vaultManager.getVipStatus())
+        assertFalse(vaultManager.getVipMembershipSnapshot().isVipActive)
+        assertEquals(1, vaultManager.getMaxAllowedGoogleDriveAccounts())
+        assertFalse(vaultManager.canCreateMusicPlaylist(3))
+        VipConstants.OFFICIAL_VIP_TOOL_IDS.forEach { id ->
+            assertFalse(vaultManager.canAccessVipTool(id))
+        }
+
+        // Guest cannot activate Golden Theme without verified paid VIP
+        repo.setThemeMode(AppThemeMode.GOLDEN)
+        assertEquals(AppThemeMode.BLACK, com.example.widget.WidgetThemePrefsStore.readThemeMode(context))
+        assertEquals(AppThemeMode.BLACK, com.example.widget.LinkUpWidgetTheme.resolve(context).themeMode)
+
+        authStorage.setGuestMode(false)
+        assertFalse(vaultManager.isVipActive())
+        assertEquals(VipStatus.FREE, vaultManager.getVipStatus())
+    }
+
+    @Test
+    fun unverifiedDirectStatusTamperingAndCancellationNeverRetainVip() {
+        // Direct status writes to VIP/PREMIUM are rejected
+        vaultManager.setSubscriptionStatus("VIP")
+        assertFalse(vaultManager.isVipActive())
+        vaultManager.setSubscriptionStatus("PREMIUM")
+        assertFalse(vaultManager.isVipActive())
+
+        // Tampered SharedPreferences without verification token hash are rejected
+        val prefs = context.getSharedPreferences("linkup_vault_prefs", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("vault_subscription_status", "VIP")
+            .putLong("vault_offer_expiry_time", System.currentTimeMillis() + 86_400_000L)
+            .remove("vault_vip_token_hash")
+            .commit()
+        assertFalse(vaultManager.isVipActive())
+        assertEquals(VipStatus.FREE, vaultManager.getVipStatus())
+
+        // Empty token hash in applyVerifiedVipResult is rejected
+        val now = vaultManager.getVerifiedNowMs()
+        assertFalse(
+            vaultManager.applyVerifiedVipResult(
+                VipVerificationResult.VerifiedActive(
+                    offer = VipOffer.VIP_MONTHLY,
+                    activatedAtMs = now,
+                    expiresAtMs = now + 86_400_000L,
+                    serverNowMs = now,
+                    transactionId = "tx_empty_token",
+                    currencyCode = "USD",
+                    amountFormatted = "$3.99",
+                    verificationSource = "test",
+                    tokenHash = ""
+                )
+            )
+        )
+        assertFalse(vaultManager.isVipActive())
+
+        // Verified activation followed by cancellation immediately revokes VIP
+        assertTrue(
+            vaultManager.applyVerifiedVipResult(
+                VipVerificationResult.VerifiedActive(
+                    offer = VipOffer.VIP_6_MONTHS,
+                    activatedAtMs = now,
+                    expiresAtMs = now + 30L * 86_400_000L,
+                    serverNowMs = now,
+                    transactionId = "tx_cancel_test",
+                    currencyCode = "USD",
+                    amountFormatted = "$19.99",
+                    verificationSource = "GOOGLE_PLAY_VERIFIED",
+                    tokenHash = "valid_hash_cancel_test"
+                )
+            )
+        )
+        assertTrue(vaultManager.isVipActive())
+        vaultManager.cancelOrRevokeVipMembership("User cancelled")
+        assertFalse(vaultManager.isVipActive())
+        assertEquals(VipStatus.FREE, vaultManager.getVipStatus())
+        assertEquals(1, vaultManager.getMaxAllowedGoogleDriveAccounts())
+    }
+
+    @Test
+    fun countdownPersistsAcrossRestartAndDeactivatesAutomaticallyAtExpiry() = kotlinx.coroutines.runBlocking {
+        val now = System.currentTimeMillis()
+        val expiry = now + 2L * 3_600_000L + 15L * 60_000L + 30_000L
+        assertTrue(
+            vaultManager.applyVerifiedVipResult(
+                VipVerificationResult.VerifiedActive(
+                    offer = VipOffer.VIP_MONTHLY,
+                    activatedAtMs = now,
+                    expiresAtMs = expiry,
+                    serverNowMs = now,
+                    transactionId = "tx_restart_test",
+                    currencyCode = "USD",
+                    amountFormatted = "$3.99",
+                    verificationSource = "GOOGLE_PLAY_VERIFIED",
+                    tokenHash = "valid_hash_restart_test"
+                )
+            )
+        )
+        val repo = com.example.data.local.SettingsRepository(context, vaultManager)
+        repo.setThemeMode(AppThemeMode.GOLDEN)
+
+        // Simulate app restart with fresh VaultManager instance
+        val restarted = VaultManager(context)
+        assertTrue(restarted.isVipActive())
+        val c = restarted.getVipCountdown()
+        assertFalse(c.isExpired)
+        assertTrue(c.hours in 1..2)
+        assertTrue(c.remainingMillis > 0L)
+
+        // Advance verified clock past expiry and verify automatic deactivation + Golden revert
+        val prefs = context.getSharedPreferences("linkup_vault_prefs", Context.MODE_PRIVATE)
+        val beforeVersion = VaultManager.entitlementVersion.value
+        prefs.edit().putLong("vault_vip_clock_offset_ms", 5L * 3_600_000L).commit()
+        assertEquals(VipStatus.EXPIRED, restarted.getVipStatus())
+        assertFalse(restarted.isVipActive())
+        assertTrue(VaultManager.entitlementVersion.value > beforeVersion)
         assertEquals(AppThemeMode.BLACK, com.example.widget.LinkUpWidgetTheme.resolve(context).themeMode)
     }
+
+    @Test
+    fun categorizedBenefitsCatalogSeparatesAvailableAndComingSoon() {
+        val categories = com.example.data.vip.VipBenefitsCatalog.categories
+        val availableIds = categories.filterNot { it.isUpcomingSection }
+            .flatMap { it.items }
+            .filter { !it.isComingSoon }
+            .map { it.id }
+            .toSet()
+
+        VipConstants.OFFICIAL_VIP_TOOL_IDS.forEach { id ->
+            assertTrue("Missing official VIP tool $id in catalog", id in availableIds)
+        }
+        assertTrue("bg_video" in availableIds)
+        assertTrue("tv_casting" in availableIds)
+        assertTrue("unlimited_playlists" in availableIds)
+        assertTrue("multi_gdrive" in availableIds)
+        assertTrue("golden_theme" in availableIds)
+        assertTrue("vip_shortcuts" in availableIds)
+        assertTrue("vip_widgets" in availableIds)
+
+        val upcoming = categories.first { it.isUpcomingSection }
+        assertTrue(upcoming.items.isNotEmpty())
+        assertTrue(upcoming.items.all { it.isComingSoon })
+    }
+
+    @Test
+    fun vipAndAccountPagesDisplayLiveHoursMinutesSecondsCountdown() {
+        val now = System.currentTimeMillis()
+        assertTrue(
+            vaultManager.applyVerifiedVipResult(
+                VipVerificationResult.VerifiedActive(
+                    offer = VipOffer.VIP_YEARLY,
+                    activatedAtMs = now,
+                    expiresAtMs = VipCountdownCalculator.addCalendarMonths(now, 12),
+                    serverNowMs = now,
+                    transactionId = "tx_ui_countdown",
+                    currencyCode = "USD",
+                    amountFormatted = "$34.99",
+                    verificationSource = "GOOGLE_PLAY_VERIFIED",
+                    tokenHash = "valid_hash_ui_countdown"
+                )
+            )
+        )
+
+        composeRule.setContent {
+            LinkUpTheme(themeMode = AppThemeMode.BLACK) {
+                LinkUpSubscriptionPage(vaultManager = vaultManager, onBack = {})
+            }
+        }
+        composeRule.onNodeWithTag("vip_subscription_list")
+            .performScrollToNode(hasTestTag("vip_countdown_card"))
+        composeRule.onNodeWithTag("vip_countdown_months", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("vip_countdown_days", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("vip_countdown_hours", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("vip_countdown_minutes", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("vip_countdown_seconds", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun accountPageDisplaysLiveCountdownCardAndClockText() {
+        val now = System.currentTimeMillis()
+        assertTrue(
+            vaultManager.applyVerifiedVipResult(
+                VipVerificationResult.VerifiedActive(
+                    offer = VipOffer.VIP_MONTHLY,
+                    activatedAtMs = now,
+                    expiresAtMs = now + 2L * 3_600_000L + 15L * 60_000L + 20_000L,
+                    serverNowMs = now,
+                    transactionId = "tx_account_ui_countdown",
+                    currencyCode = "USD",
+                    amountFormatted = "$3.99",
+                    verificationSource = "GOOGLE_PLAY_VERIFIED",
+                    tokenHash = "valid_hash_account_ui_countdown"
+                )
+            )
+        )
+
+        composeRule.setContent {
+            LinkUpTheme(themeMode = AppThemeMode.BLACK) {
+                com.example.ui.screens.account.AccountProfilePage(
+                    vaultManager = vaultManager,
+                    storageDevices = emptyList(),
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("account_profile_page")
+            .performScrollToNode(hasTestTag("vip_countdown_card"))
+        composeRule.onNodeWithTag("vip_countdown_hours", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("vip_countdown_minutes", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("vip_countdown_seconds", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("account_vip_live_countdown_text", useUnmergedTree = true).assertExists()
+    }
 }
+

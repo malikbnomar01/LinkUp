@@ -174,7 +174,7 @@ fun BlockNoteDataSecurityScreen(
                 Tab(
                     selected = selectedTab == index,
                     onClick = {
-                        ShareSoundManager.playClick()
+                        BlockNotePrefs.playClickIfEnabled(context)
                         selectedTab = index
                     },
                     text = {
@@ -405,7 +405,7 @@ fun BlockNoteDataSecurityScreen(
                                                 noteRepository = noteRepository
                                             ).onSuccess { file ->
                                                 reloadBackups()
-                                                ShareSoundManager.playTransferSuccess()
+                                                BlockNotePrefs.playSuccessIfEnabled(context)
                                                 onShowMessage("Backup created: ${file.name}")
                                             }.onFailure { err ->
                                                 onShowMessage("Backup failed: ${err.localizedMessage}")
@@ -522,7 +522,7 @@ fun BlockNoteDataSecurityScreen(
                         scope.launch {
                             BlockNoteBackupManager.restoreBackup(context, file, noteRepository, overwriteExisting = true)
                                 .onSuccess { res ->
-                                    ShareSoundManager.playTransferSuccess()
+                                    BlockNotePrefs.playSuccessIfEnabled(context)
                                     onShowMessage("Restored ${res.restoredNotesCount} notes & ${res.restoredFoldersCount} folders")
                                 }
                                 .onFailure { onShowMessage("Restore failed: ${it.localizedMessage}") }
@@ -544,7 +544,7 @@ fun BlockNoteDataSecurityScreen(
                             scope.launch {
                                 BlockNoteBackupManager.restoreBackup(context, file, noteRepository, overwriteExisting = false)
                                     .onSuccess { res ->
-                                        ShareSoundManager.playTransferSuccess()
+                                        BlockNotePrefs.playSuccessIfEnabled(context)
                                         onShowMessage("Restored ${res.restoredNotesCount} new notes")
                                     }
                                     .onFailure { onShowMessage("Restore failed: ${it.localizedMessage}") }

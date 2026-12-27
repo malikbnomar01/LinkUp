@@ -46,17 +46,60 @@ import com.example.data.local.BlockNoteStorageManager
 import com.example.share.util.ShareSoundManager
 import com.example.ui.components.GlassmorphicBadge
 
+object BlockNotePrefs {
+    private const val PREFS_NAME = "linkup_blocknote_prefs"
+    private const val KEY_AUTOSAVE = "autosave_enabled"
+    private const val KEY_SOUND = "sound_enabled"
+
+    fun isAutosaveEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTOSAVE, true)
+
+    fun setAutosaveEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTOSAVE, enabled)
+            .apply()
+    }
+
+    fun isSoundEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SOUND, true)
+
+    fun setSoundEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SOUND, enabled)
+            .apply()
+    }
+
+    fun playClickIfEnabled(context: Context) {
+        if (isSoundEnabled(context)) ShareSoundManager.playClick()
+    }
+
+    fun playSuccessIfEnabled(context: Context) {
+        if (isSoundEnabled(context)) ShareSoundManager.playTransferSuccess()
+    }
+
+    fun playErrorIfEnabled(context: Context) {
+        if (isSoundEnabled(context)) ShareSoundManager.playTransferError()
+    }
+}
+
 @Composable
 fun BlockNoteSettingsScreen(
     onBack: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("linkup_blocknote_prefs", Context.MODE_PRIVATE) }
     val structure = remember { BlockNoteStorageManager.ensureStructure(context) }
 
-    var isAutosaveEnabled by remember { mutableStateOf(prefs.getBoolean("autosave_enabled", true)) }
-    var isSoundEnabled by remember { mutableStateOf(prefs.getBoolean("sound_enabled", true)) }
+    var isAutosaveEnabled by remember { mutableStateOf(BlockNotePrefs.isAutosaveEnabled(context)) }
+    var isSoundEnabled by remember { mutableStateOf(BlockNotePrefs.isSoundEnabled(context)) }
 
     BackHandler { onBack() }
 
@@ -99,8 +142,8 @@ fun BlockNoteSettingsScreen(
                             isChecked = isAutosaveEnabled,
                             onCheckedChange = {
                                 isAutosaveEnabled = it
-                                prefs.edit().putBoolean("autosave_enabled", it).apply()
-                                ShareSoundManager.playClick()
+                                BlockNotePrefs.setAutosaveEnabled(context, it)
+                                BlockNotePrefs.playClickIfEnabled(context)
                                 onShowMessage("Auto-save ${if (it) "enabled" else "disabled"}")
                             }
                         )
@@ -111,8 +154,8 @@ fun BlockNoteSettingsScreen(
                             isChecked = isSoundEnabled,
                             onCheckedChange = {
                                 isSoundEnabled = it
-                                prefs.edit().putBoolean("sound_enabled", it).apply()
-                                if (it) ShareSoundManager.playTransferSuccess()
+                                BlockNotePrefs.setSoundEnabled(context, it)
+                                BlockNotePrefs.playSuccessIfEnabled(context)
                                 onShowMessage("Sounds ${if (it) "enabled" else "muted"}")
                             }
                         )

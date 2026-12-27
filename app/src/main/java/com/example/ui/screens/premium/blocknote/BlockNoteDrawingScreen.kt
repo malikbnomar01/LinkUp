@@ -225,7 +225,7 @@ fun BlockNoteDrawingScreen(
                             rich.copy(attachments = nextAttachments)
                         )
                     }
-                    ShareSoundManager.playTransferSuccess()
+                    BlockNotePrefs.playSuccessIfEnabled(context)
                     onShowMessage("Saved to Linkup/Bloc Note/Drawings")
                     onBack()
                 }
@@ -529,6 +529,7 @@ private fun DrawToolChip(
     tag: String,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = if (isSelected) Color(0xFF0284C7) else Color.Transparent,
@@ -536,7 +537,7 @@ private fun DrawToolChip(
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(8.dp))
             .clickable {
-                ShareSoundManager.playClick()
+                BlockNotePrefs.playClickIfEnabled(context)
                 onClick()
             }
             .testTag(tag)

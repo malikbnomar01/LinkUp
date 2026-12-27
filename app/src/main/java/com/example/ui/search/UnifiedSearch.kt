@@ -21,9 +21,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -221,7 +223,10 @@ fun UnifiedSearchBarStrip(
     onSelectFilter: (UnifiedSearchTypeFilter) -> Unit,
     modifier: Modifier = Modifier,
     requestFocusOnMount: Boolean = true,
-    accentColor: Color = LocalAppPreferences.current.accentColor
+    accentColor: Color = LocalAppPreferences.current.accentColor,
+    searchHistory: List<String> = emptyList(),
+    onSubmitSearch: (String) -> Unit = {},
+    onClearSearchHistory: () -> Unit = {}
 ) {
     val isDark = com.example.ui.theme.LocalIsDarkTheme.current
     val focusRequester = remember { FocusRequester() }
@@ -301,7 +306,10 @@ fun UnifiedSearchBarStrip(
                             cursorBrush = SolidColor(accentColor),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(
-                                onSearch = { keyboardController?.hide() }
+                                onSearch = {
+                                    if (query.isNotBlank()) onSubmitSearch(query)
+                                    keyboardController?.hide()
+                                }
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -370,6 +378,59 @@ fun UnifiedSearchBarStrip(
                             ),
                             modifier = Modifier.testTag("unified_search_filter_${filter.name.lowercase(Locale.ROOT)}")
                         )
+                    }
+                }
+            }
+
+            if (query.isBlank() && searchHistory.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("unified_search_history_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    contentPadding = PaddingValues(vertical = 2.dp)
+                ) {
+                    items(searchHistory, key = { it }) { item ->
+                        AssistChip(
+                            onClick = {
+                                onQueryChange(item)
+                                onSubmitSearch(item)
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.History,
+                                    contentDescription = null,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = item,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            modifier = Modifier.testTag("unified_search_history_chip")
+                        )
+                    }
+                    item {
+                        TextButton(
+                            onClick = onClearSearchHistory,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("unified_search_history_clear")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.search_clear_desc),
+                                fontSize = 12.sp,
+                                color = accentColor,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }

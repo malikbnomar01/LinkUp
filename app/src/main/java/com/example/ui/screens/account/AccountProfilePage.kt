@@ -108,6 +108,7 @@ import com.example.ui.screens.premium.VipCrownBadge
 import com.example.ui.screens.premium.VipGoldPrimaryButton
 import com.example.ui.screens.premium.VipOfferCard
 import com.example.ui.screens.premium.VipPaymentHistoryCard
+import com.example.ui.screens.premium.rememberLiveVipSnapshot
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.ui.theme.VipGold
@@ -154,7 +155,7 @@ fun AccountProfilePage(
     var isEditingProfile by remember { mutableStateOf(false) }
 
     val entitlementVersion by VaultManager.entitlementVersion.collectAsState()
-    val vipSnapshot = remember(entitlementVersion) { vaultManager.getVipMembershipSnapshot() }
+    val vipSnapshot = rememberLiveVipSnapshot(vaultManager)
     val activeDeviceSlots = remember(entitlementVersion) { vaultManager.getDeviceSlotCount() }
     val isPremiumActive = vipSnapshot.isVipActive
     val isExpired = vipSnapshot.status == VipStatus.EXPIRED
@@ -513,26 +514,7 @@ fun AccountProfilePage(
                             )
                         }
 
-                        val isGuestOnlyVip = isPremiumActive && vaultManager.isGuestVipActive() && vaultManager.getPaidVipStatus() != VipStatus.VIP
-                        if (isGuestOnlyVip) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(VipGold.copy(alpha = 0.10f))
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Access Type", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("Guest VIP Access", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isDark) VipGoldLight else VipGoldDark)
-                                }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Duration", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("Active while in Guest Mode", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        } else if (isPremiumActive || isExpired) {
+                        if (isPremiumActive || isExpired) {
                             VipCountdownTimerCard(countdown = vipSnapshot.countdown)
 
                             Column(
@@ -544,8 +526,20 @@ fun AccountProfilePage(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Selected Offer", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Active Plan", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(vipSnapshot.activeOffer?.title ?: "VIP Membership", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                if (isPremiumActive) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Time Remaining", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            vipSnapshot.countdown.formattedLiveClock,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isDark) VipGoldLight else VipGoldDark,
+                                            modifier = Modifier.testTag("account_vip_live_countdown_text")
+                                        )
+                                    }
                                 }
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("Activation Date", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -558,7 +552,7 @@ fun AccountProfilePage(
                             }
                         } else {
                             Text(
-                                text = "Become a VIP Member to unlock all 7 VIP Tools, Background Video Playback, Video Casting to TV, Golden VIP Theme, extended playlists, and up to ${VipConstants.VIP_MAX_GOOGLE_DRIVE_ACCOUNTS} Google Drive accounts.",
+                                text = "Become a VIP Member to unlock all 8 Official VIP Tools, Background Video Playback, Video Casting to TV, Golden VIP Theme, extended playlists, and up to ${VipConstants.VIP_MAX_GOOGLE_DRIVE_ACCOUNTS} Google Drive accounts. No free trials — verified paid membership required.",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -582,7 +576,7 @@ fun AccountProfilePage(
                         // Official VIP Benefits Summary
                         Text("VIP Benefits", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PremiumSituationRow("7 VIP Tools", "Tasks, Hidden Items, App Lock, Files Converter, Remote Share, Block Note, Scan & Convert", isPremiumActive)
+                            PremiumSituationRow("8 Official VIP Tools", "Tasks, Hidden Items, App Lock, Cast, Files Converter, Remote Share, Block Note, Scan & Convert", isPremiumActive)
                             PremiumSituationRow("Background Video", "Continue playing video in background / screen-off", isPremiumActive)
                             PremiumSituationRow("Video Casting to TV", "Cast local videos to Google Cast & Android TV over Wi-Fi", isPremiumActive)
                             PremiumSituationRow("Golden VIP Theme", "Deep black & metallic gold theme in Appearance", isPremiumActive)

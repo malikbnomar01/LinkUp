@@ -636,8 +636,20 @@ fun MainAppContent(
     val isPremiumActive = remember(viewModel.vaultManager, entitlementVersion) {
         viewModel.vaultManager.isPremiumActive()
     }
-    androidx.compose.runtime.LaunchedEffect(entitlementVersion) {
+    androidx.compose.runtime.LaunchedEffect(entitlementVersion, isPremiumActive) {
         viewModel.enforceGoldenThemeEntitlement()
+        if (!isPremiumActive) return@LaunchedEffect
+        val expiryMs = viewModel.vaultManager.getOfferExpiryTime()
+        if (expiryMs <= 0L) return@LaunchedEffect
+        while (true) {
+            val remainingMs = expiryMs - viewModel.vaultManager.getVerifiedNowMs()
+            if (remainingMs <= 0L) {
+                viewModel.vaultManager.getPaidVipStatus()
+                viewModel.enforceGoldenThemeEntitlement()
+                break
+            }
+            kotlinx.coroutines.delay(remainingMs.coerceAtMost(60_000L))
+        }
     }
     var handledWidgetHomeCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var handledWidgetMusicCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -1845,7 +1857,10 @@ fun MainAppContent(
                             placeholder = searchContext.placeholder,
                             showTypeFilters = searchContext.showTypeFilters,
                             selectedFilter = searchTypeFilter,
-                            onSelectFilter = { viewModel.setSearchTypeFilter(it) }
+                            onSelectFilter = { viewModel.setSearchTypeFilter(it) },
+                            searchHistory = if (appSettings.incognitoBrowsing) emptyList() else appSettings.searchHistory,
+                            onSubmitSearch = { viewModel.addSearchHistoryQuery(it) },
+                            onClearSearchHistory = { viewModel.clearSearchHistory() }
                         )
                     }
                 }
@@ -2700,9 +2715,18 @@ fun MainAppContent(
                         viewModel.showSnackbar(context.getString(R.string.msg_no_readable_files_to_share))
                         return@launch
                     }
-                    val result = com.example.util.ShareHelper.shareFiles(context, expanded)
-                    if (result is com.example.util.ShareActionResult.Failure) {
-                        viewModel.showSnackbar(result.error)
+                    val result = com.example.util.ShareHelper.shareFilesWithOptionalCompression(
+                        context = context,
+                        fileItems = expanded,
+                        compressBeforeShare = appSettings.compressBeforeShare
+                    )
+                    when (result) {
+                        is com.example.util.ShareActionResult.Failure -> viewModel.showSnackbar(result.error)
+                        is com.example.util.ShareActionResult.Launched -> {
+                            if (appSettings.compressBeforeShare && result.message.startsWith("Compressed")) {
+                                viewModel.showSnackbar(result.message)
+                            }
+                        }
                     }
                 }
             }

@@ -233,7 +233,8 @@ fun MusicArtworkImage(
             else -> File(artworkPath).takeIf { it.exists() && it.length() > 0L }
         }
     }
-    val scaleState = if (isPlayingPulse) {
+    val animationsAllowed = com.example.util.LocalAppPreferences.current.animationsEnabled
+    val scaleState = if (isPlayingPulse && animationsAllowed) {
         val transition = rememberInfiniteTransition(label = "art_pulse")
         transition.animateFloat(
             initialValue = 1f,

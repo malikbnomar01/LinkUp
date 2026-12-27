@@ -113,7 +113,6 @@ fun LinkUpSubscriptionPage(
     val context = LocalContext.current
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
-    val entitlementVersion by VaultManager.entitlementVersion.collectAsState()
     val isDark = com.example.ui.theme.LocalIsDarkTheme.current
     val isGolden = com.example.ui.theme.LocalIsGoldenTheme.current
     val bgColor = when {
@@ -122,32 +121,14 @@ fun LinkUpSubscriptionPage(
         else -> Color(0xFFEFF9FF)
     }
 
-    var nowMs by remember { mutableLongStateOf(vaultManager.getVerifiedNowMs()) }
-    var snapshot by remember(entitlementVersion, nowMs) {
-        mutableStateOf(vaultManager.getVipMembershipSnapshot(nowMs))
-    }
+    val snapshot = rememberLiveVipSnapshot(vaultManager)
     var selectedOffer by remember {
         mutableStateOf(snapshot.activeOffer ?: vaultManager.getSelectedVipOffer())
     }
     var selectedCurrency by remember { mutableStateOf(VipRegionCurrency.detectFromLocale()) }
-    var promoState by remember(nowMs, entitlementVersion) {
-        mutableStateOf(vaultManager.getPromoOfferState(nowMs))
-    }
     var isProcessing by remember { mutableStateOf(false) }
     var statusError by remember { mutableStateOf<String?>(null) }
     var statusSuccess by remember { mutableStateOf<String?>(null) }
-
-    // Live ticker for countdown & independent promo timer
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1_000L)
-            val tick = vaultManager.getVerifiedNowMs()
-            nowMs = tick
-            if (vaultManager.consumePromoExpiryNotification(tick)) {
-                onShowMessage("Promotional window ended. Standard VIP offers remain available.")
-            }
-        }
-    }
 
     // Online entitlement verification check (every 3 days, uses cached verified state offline)
     LaunchedEffect(Unit) {
@@ -158,7 +139,6 @@ fun LinkUpSubscriptionPage(
                 cachedExpiresAtMs = vaultManager.getOfferExpiryTime()
             )
             vaultManager.applyVerifiedVipResult(result)
-            snapshot = vaultManager.getVipMembershipSnapshot(vaultManager.getVerifiedNowMs())
         }
     }
 
@@ -183,7 +163,6 @@ fun LinkUpSubscriptionPage(
                             val applied = vaultManager.applyVerifiedVipResult(verified)
                             if (applied) {
                                 val updated = vaultManager.getVipMembershipSnapshot(vaultManager.getVerifiedNowMs())
-                                snapshot = updated
                                 val msg = "${offer.title} verified! Active until ${updated.countdown.formattedExpiryDate}."
                                 statusSuccess = msg
                                 onShowMessage(msg)
@@ -226,7 +205,6 @@ fun LinkUpSubscriptionPage(
                             cachedExpiresAtMs = vaultManager.getOfferExpiryTime()
                         )
                         vaultManager.applyVerifiedVipResult(check)
-                        snapshot = vaultManager.getVipMembershipSnapshot(vaultManager.getVerifiedNowMs())
                         statusError = "No active Google Play VIP purchases found to restore."
                     } else {
                         val verified = serverVerifier.verifyPurchase(
@@ -236,7 +214,6 @@ fun LinkUpSubscriptionPage(
                             processedTransactionIds = vaultManager.getProcessedTransactionIds()
                         )
                         if (vaultManager.applyVerifiedVipResult(verified)) {
-                            snapshot = vaultManager.getVipMembershipSnapshot(vaultManager.getVerifiedNowMs())
                             val msg = "VIP Membership restored and verified."
                             statusSuccess = msg
                             onShowMessage(msg)
@@ -384,7 +361,7 @@ fun LinkUpSubscriptionPage(
                         )
 
                         Text(
-                            text = "Unlock all 7 VIP Tools, Background Video Playback, Video Casting to TV, Golden VIP Theme, extended music playlists, and up to 5 Google Drive accounts.",
+                            text = "Unlock all 8 Official VIP Tools, Background Video Playback, Video Casting to TV, Golden VIP Theme, extended music playlists, and up to ${VipConstants.VIP_MAX_GOOGLE_DRIVE_ACCOUNTS} Google Drive accounts. No free trials — verified paid membership required.",
                             fontSize = 13.sp,
                             color = Color(0xFFE2E8F0),
                             textAlign = TextAlign.Center,
@@ -394,9 +371,8 @@ fun LinkUpSubscriptionPage(
                 }
             }
 
-            // Active VIP Dashboard / Countdown Card
-            val isGuestOnlyVip = isVip && vaultManager.isGuestVipActive() && vaultManager.getPaidVipStatus() != VipStatus.VIP
-            if ((isVip && !isGuestOnlyVip) || isExpired) {
+            // Active VIP Dashboard / Live Countdown Card
+            if (isVip || isExpired) {
                 item {
                     VipCountdownTimerCard(countdown = snapshot.countdown)
                 }
@@ -421,61 +397,18 @@ fun LinkUpSubscriptionPage(
                                     fontWeight = FontWeight.Bold
                                 )
                                 SummaryMetaRow("Status", snapshot.status.displayLabel, VipGold)
-                                SummaryMetaRow("Selected Offer", snapshot.activeOffer?.title ?: "VIP Membership")
+                                SummaryMetaRow("Active Plan", snapshot.activeOffer?.title ?: "VIP Membership")
+                                SummaryMetaRow("Time Remaining", snapshot.countdown.formattedLiveClock, VipGold)
                                 SummaryMetaRow("Activation Date", VipCountdownCalculator.formatDate(snapshot.activatedAtMs))
                                 SummaryMetaRow("Expiration Date", snapshot.countdown.formattedExpiryDate)
                                 SummaryMetaRow(
-                                    "Online Check",
-                                    if (snapshot.needsOnlineVerification) "Due for sync" else "Verified cache active"
+                                    "Verification",
+                                    if (snapshot.needsOnlineVerification) "Online check due" else "Verified"
                                 )
                             }
                         }
                     }
                 }
-            } else if (isGuestOnlyVip) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isDark) VipDarkCardSurface else Color.White,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, VipGoldBorder.copy(alpha = 0.6f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "Membership Summary",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            SummaryMetaRow("Status", "VIP Active (Guest)", VipGold)
-                            SummaryMetaRow("Access", "All VIP tools & Golden Theme unlocked")
-                            SummaryMetaRow("Duration", "Active while in Guest Mode")
-                        }
-                    }
-                }
-            }
-
-            // Independent Promotional Offer Countdown (NEVER activates/charges a paid plan)
-            item {
-                VipPromoCountdownBanner(
-                    promoState = promoState,
-                    nowMs = nowMs,
-                    onOpenPromo = {
-                        val started = vaultManager.startPromoOfferIfNeeded(nowMs = nowMs)
-                        promoState = started
-                        onShowMessage(
-                            if (started.isExpired) {
-                                "This promotional window has ended. All 3 standard VIP offers remain available."
-                            } else {
-                                "Promotional timer started (${VipCountdownCalculator.formatPromoRemaining(nowMs, started.expiresAtMs)} left). No plan was activated."
-                            }
-                        )
-                    }
-                )
             }
 
             // Currency Selector (USD / EUR)
@@ -635,84 +568,13 @@ fun LinkUpSubscriptionPage(
                 }
             }
 
-            // Official 7 VIP Tools
+            // Categorized VIP Benefits (Available vs Coming Soon)
             item {
-                Text(
-                    text = "7 Official VIP Tools",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                VipCategorizedBenefitsList(
+                    isVip = isVip,
+                    includeToolsCategory = true,
+                    includeUpcomingCategory = true
                 )
-            }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VipBenefitRow("Tasks", "Plan reminders, widgets & recurring tasks", Icons.Default.TaskAlt, isVip)
-                    VipBenefitRow("Hidden Items", "Protect private files & folders safely", Icons.Default.VisibilityOff, isVip)
-                    VipBenefitRow("App Lock", "Protect LinkUp with fingerprint & face biometrics", Icons.Default.Security, isVip)
-                    VipBenefitRow("Files Converter", "Multi-format image, audio & document conversion", Icons.Default.Sync, isVip)
-                    VipBenefitRow("Remote Share", "Internet file sharing with access controls", Icons.Default.Public, isVip)
-                    VipBenefitRow("Block Note", "Rich notebooks, mind maps, sketches & backups", Icons.Default.EditNote, isVip)
-                    VipBenefitRow("Scan & Convert", "Document camera scan, OCR & PDF/DOCX export", Icons.Default.DocumentScanner, isVip)
-                }
-            }
-
-            // Additional VIP Benefits
-            item {
-                Text(
-                    text = "Additional VIP Benefits",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VipBenefitRow(
-                        "Background Video Playback",
-                        "Play videos continuously while using other apps or with screen off",
-                        Icons.Default.PlayCircle,
-                        isVip,
-                        badge = "VIP"
-                    )
-                    VipBenefitRow(
-                        "Video Casting to TV",
-                        "Cast local videos to Google Cast & Android TV on your Wi-Fi",
-                        Icons.Default.CastConnected,
-                        isVip,
-                        badge = "VIP"
-                    )
-                    VipBenefitRow(
-                        "Golden VIP Theme",
-                        "Exclusive deep black & metallic gold theme in Appearance",
-                        Icons.Default.Palette,
-                        isUnlocked = isVip,
-                        badge = "VIP"
-                    )
-                    VipBenefitRow(
-                        "Extended Music Playlists",
-                        "Unlimited playlists (Free accounts limited to ${VipConstants.FREE_MAX_MUSIC_PLAYLISTS})",
-                        Icons.Default.LibraryMusic,
-                        isVip
-                    )
-                    VipBenefitRow(
-                        "Multiple Google Drive Accounts",
-                        "Up to ${VipConstants.VIP_MAX_GOOGLE_DRIVE_ACCOUNTS} active connected accounts (Free: ${VipConstants.FREE_MAX_GOOGLE_DRIVE_ACCOUNTS})",
-                        Icons.Default.Cloud,
-                        isVip
-                    )
-                    VipBenefitRow(
-                        "Exclusive Home-Screen Shortcuts",
-                        "Quick VIP shortcuts for Cloud Storage, Tasks & Block Note",
-                        Icons.Default.Shortcut,
-                        isVip
-                    )
-                    VipBenefitRow(
-                        "Exclusive Home-Screen Widgets",
-                        "Full interactive Tasks & Block Note widgets for Android 13+",
-                        Icons.Default.Widgets,
-                        isVip
-                    )
-                }
             }
 
             // Payment History

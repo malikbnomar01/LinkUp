@@ -148,15 +148,24 @@ object TaskNotificationHelper {
         nowMillis: Long = System.currentTimeMillis()
     ): Boolean {
         val appContext = context.applicationContext
+        val mirrored = NotificationHelper.getMirroredSettings(appContext)
+        if (!mirrored.notificationsEnabled || !mirrored.notifyTasks) {
+            return false
+        }
         val locCtx = LocaleHelper.withPersistedLocale(appContext)
         val locale = LocaleHelper.toLocale(LocaleHelper.getPersistedLanguageTag(appContext))
         val settings = TaskNotificationPrefs.getSettings(appContext)
         val isOverdue = TaskDateTimeHelper.isOverdue(task, nowMillis)
-        val selectedSound = resolveSoundForTask(appContext, task, isOverdue)
+        val selectedSound = if (mirrored.notificationSoundEnabled) {
+            resolveSoundForTask(appContext, task, isOverdue)
+        } else {
+            TaskNotificationSound.SILENT
+        }
+        val effectiveVibration = settings.vibrationEnabled && mirrored.notificationVibrateEnabled
         val channelId = ensureChannel(
             context = appContext,
             sound = selectedSound,
-            vibrationEnabled = settings.vibrationEnabled,
+            vibrationEnabled = effectiveVibration,
             isOverdue = isOverdue
         )
 
@@ -198,10 +207,13 @@ object TaskNotificationHelper {
             )
 
         val soundUri = TaskSoundPlayer.soundUri(appContext, selectedSound)
-        if (selectedSound != TaskNotificationSound.SILENT && soundUri != null) {
+        if (mirrored.notificationSoundEnabled && selectedSound != TaskNotificationSound.SILENT && soundUri != null) {
             builder.setSound(soundUri)
         } else {
             builder.setSilent(true)
+        }
+        if (!effectiveVibration) {
+            builder.setVibrate(longArrayOf(0L))
         }
 
         return try {

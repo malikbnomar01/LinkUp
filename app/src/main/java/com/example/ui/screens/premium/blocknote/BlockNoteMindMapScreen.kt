@@ -190,7 +190,7 @@ fun BlockNoteMindMapScreen(
                             rich.copy(attachments = nextAttachments)
                         )
                     }
-                    ShareSoundManager.playTransferSuccess()
+                    BlockNotePrefs.playSuccessIfEnabled(context)
                     onShowMessage("Saved to Linkup/Bloc Note/Mind Maps")
                     onBack()
                 }
@@ -336,7 +336,7 @@ fun BlockNoteMindMapScreen(
                                 val nextDoc = mindMapDoc.deleteNodeAndDescendants(selectedNode.id)
                                 mindMapDoc = nextDoc
                                 selectedNodeId = nextDoc.nodes.firstOrNull()?.id ?: "root"
-                                ShareSoundManager.playClick()
+                                BlockNotePrefs.playClickIfEnabled(context)
                             },
                             modifier = Modifier.testTag("mindmap_delete_branch_btn")
                         ) {
@@ -440,7 +440,7 @@ fun BlockNoteMindMapScreen(
                         )
                         .clickable {
                             selectedNodeId = node.id
-                            ShareSoundManager.playClick()
+                            BlockNotePrefs.playClickIfEnabled(context)
                         }
                         .pointerInput(node.id) {
                             detectDragGestures(
@@ -491,7 +491,7 @@ fun BlockNoteMindMapScreen(
                         mindMapDoc = updated
                         selectedNodeId = updated.nodes.last().id
                         showAddChildDialog = false
-                        ShareSoundManager.playClick()
+                        BlockNotePrefs.playClickIfEnabled(context)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED)),
                     modifier = Modifier.testTag("mindmap_child_confirm_btn")

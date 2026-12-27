@@ -835,6 +835,40 @@ fun PrivacySecuritySettingsPage(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            listOf(
+                                AppLockAuthMethod.PIN to "PIN",
+                                AppLockAuthMethod.PASSWORD to "Password"
+                            ).forEach { (method, label) ->
+                                val selected = appSettings.appLockAuthMethod == method
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        onSelectAppLockMethod(method)
+                                        onShowMessage("App Lock method set to $label")
+                                    },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = primaryColor.copy(alpha = 0.2f),
+                                        selectedLabelColor = primaryColor
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("applock_method_${method.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Button(
                                 onClick = {
                                     if (appSettings.privateVaultEnabled) {
@@ -870,7 +904,14 @@ fun PrivacySecuritySettingsPage(
                             ) {
                                 Icon(Icons.Default.VpnKey, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isPinSet) stringResource(R.string.privacy_change_pin_btn) else stringResource(R.string.privacy_set_pin_btn), fontSize = 12.sp)
+                                Text(
+                                    text = if (appSettings.appLockAuthMethod == AppLockAuthMethod.PASSWORD) {
+                                        if (isPinSet) "Change Password" else "Set Password"
+                                    } else {
+                                        if (isPinSet) stringResource(R.string.privacy_change_pin_btn) else stringResource(R.string.privacy_set_pin_btn)
+                                    },
+                                    fontSize = 12.sp
+                                )
                             }
                         }
                     }
@@ -927,11 +968,24 @@ fun PrivacySecuritySettingsPage(
                             badgeColor = if (audit.notificationGranted) Color(0xFF10B981) else Color(0xFFF59E0B),
                             onClick = {
                                 try {
-                                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                        data = Uri.parse("package:${context.packageName}")
+                                    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        }
+                                    } else {
+                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                            data = Uri.parse("package:${context.packageName}")
+                                        }
                                     }
                                     context.startActivity(intent)
                                 } catch (_: Exception) {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                data = Uri.parse("package:${context.packageName}")
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         )
@@ -944,20 +998,32 @@ fun PrivacySecuritySettingsPage(
     }
 
     if (showPinChangeDialog) {
+        val isPasswordMethod = appSettings.appLockAuthMethod == AppLockAuthMethod.PASSWORD
+        val maxLen = if (isPasswordMethod) 64 else 12
+        val kbType = if (isPasswordMethod) KeyboardType.Password else KeyboardType.NumberPassword
         AlertDialog(
             onDismissRequest = { showPinChangeDialog = false },
-            title = { Text(if (isPinSet) stringResource(R.string.privacy_change_pin_btn) else stringResource(R.string.privacy_create_pin_title), fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    text = if (isPasswordMethod) {
+                        if (isPinSet) "Change Master Password" else "Create Master Password"
+                    } else {
+                        if (isPinSet) stringResource(R.string.privacy_change_pin_btn) else stringResource(R.string.privacy_create_pin_title)
+                    },
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (isPinSet) {
                         OutlinedTextField(
                             value = currentPinInput,
                             onValueChange = {
-                                currentPinInput = it.filter { ch -> ch.isDigit() }
+                                currentPinInput = if (isPasswordMethod) it.take(maxLen) else it.filter { ch -> ch.isDigit() }
                                 pinDialogError = null
                             },
-                            label = { Text(stringResource(R.string.privacy_current_pin_label)) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            label = { Text(if (isPasswordMethod) "Current password" else stringResource(R.string.privacy_current_pin_label)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = kbType),
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
@@ -966,11 +1032,11 @@ fun PrivacySecuritySettingsPage(
                     OutlinedTextField(
                         value = newPinInput,
                         onValueChange = {
-                            newPinInput = it.filter { ch -> ch.isDigit() }.take(12)
+                            newPinInput = if (isPasswordMethod) it.take(maxLen) else it.filter { ch -> ch.isDigit() }.take(maxLen)
                             pinDialogError = null
                         },
-                        label = { Text(stringResource(R.string.privacy_new_pin_label)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        label = { Text(if (isPasswordMethod) "New password (min 4 chars)" else stringResource(R.string.privacy_new_pin_label)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = kbType),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -978,11 +1044,11 @@ fun PrivacySecuritySettingsPage(
                     OutlinedTextField(
                         value = confirmPinInput,
                         onValueChange = {
-                            confirmPinInput = it.filter { ch -> ch.isDigit() }.take(12)
+                            confirmPinInput = if (isPasswordMethod) it.take(maxLen) else it.filter { ch -> ch.isDigit() }.take(maxLen)
                             pinDialogError = null
                         },
-                        label = { Text(stringResource(R.string.privacy_confirm_pin_label)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        label = { Text(if (isPasswordMethod) "Confirm password" else stringResource(R.string.privacy_confirm_pin_label)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = kbType),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -1001,18 +1067,37 @@ fun PrivacySecuritySettingsPage(
                     onClick = {
                         when {
                             newPinInput.length < 4 -> {
-                                pinDialogError = context.getString(R.string.privacy_pin_min_len)
+                                pinDialogError = if (isPasswordMethod) {
+                                    "Password must be at least 4 characters."
+                                } else {
+                                    context.getString(R.string.privacy_pin_min_len)
+                                }
                             }
                             newPinInput != confirmPinInput -> {
-                                pinDialogError = context.getString(R.string.privacy_pin_mismatch)
+                                pinDialogError = if (isPasswordMethod) {
+                                    "Passwords do not match."
+                                } else {
+                                    context.getString(R.string.privacy_pin_mismatch)
+                                }
                             }
                             else -> {
-                                val ok = onChangePin(currentPinInput, newPinInput)
+                                val ok = if (isPasswordMethod) {
+                                    onChangeAppLockCredential(AppLockAuthMethod.PASSWORD, currentPinInput, newPinInput)
+                                } else {
+                                    onChangePin(currentPinInput, newPinInput)
+                                }
                                 if (ok) {
                                     showPinChangeDialog = false
-                                    onShowMessage(context.getString(R.string.privacy_pin_saved))
+                                    onShowMessage(
+                                        if (isPasswordMethod) "Master password saved."
+                                        else context.getString(R.string.privacy_pin_saved)
+                                    )
                                 } else {
-                                    pinDialogError = context.getString(R.string.privacy_pin_incorrect)
+                                    pinDialogError = if (isPasswordMethod) {
+                                        "Current password is incorrect."
+                                    } else {
+                                        context.getString(R.string.privacy_pin_incorrect)
+                                    }
                                 }
                             }
                         }

@@ -130,11 +130,15 @@ fun LinkUpVaultContainer(
                         onOpenPremiumOffer = onOpenPremiumPaywall,
                         onBack = onBackToTools,
                         onStatusChange = { newStatus ->
-                            vaultManager.setSubscriptionStatus(newStatus)
-                            if (newStatus == "EXPIRED") {
-                                currentMode = VaultScreenMode.EXPIRED
+                            if (newStatus.equals("PREMIUM", ignoreCase = true) || newStatus.equals("VIP", ignoreCase = true)) {
+                                onOpenPremiumPaywall()
+                            } else {
+                                vaultManager.setSubscriptionStatus(newStatus)
+                                if (newStatus == "EXPIRED") {
+                                    currentMode = VaultScreenMode.EXPIRED
+                                }
+                                onShowMessage("Subscription state changed to $newStatus")
                             }
-                            onShowMessage("Subscription state changed to $newStatus")
                         }
                     )
                 }
@@ -149,11 +153,12 @@ fun LinkUpVaultContainer(
                         onOpenPremiumOffer = onOpenPremiumPaywall,
                         onBack = onBackToTools,
                         onStatusChange = { newStatus ->
-                            vaultManager.setSubscriptionStatus(newStatus)
-                            if (newStatus == "PREMIUM") {
-                                currentMode = VaultScreenMode.ENTRY
+                            if (newStatus.equals("PREMIUM", ignoreCase = true) || newStatus.equals("VIP", ignoreCase = true)) {
+                                onOpenPremiumPaywall()
+                            } else {
+                                vaultManager.setSubscriptionStatus(newStatus)
+                                onShowMessage("Subscription state changed to $newStatus")
                             }
-                            onShowMessage("Subscription state changed to $newStatus")
                         }
                     )
                 }

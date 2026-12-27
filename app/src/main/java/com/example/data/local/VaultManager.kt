@@ -2,6 +2,7 @@ package com.example.data.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.annotation.VisibleForTesting
 import com.example.data.model.FileItem
 import com.example.data.vip.DefaultVipServerVerifier
 import com.example.data.vip.VipConstants
@@ -127,7 +128,8 @@ class VaultManager(private val context: Context) {
 
     fun isGuestMode(): Boolean = authPrefs.getBoolean(AuthSessionStorage.KEY_GUEST_MODE, false)
 
-    fun isGuestVipActive(): Boolean = isGuestMode()
+    /** Free or temporary VIP access for Guest Mode is disabled — verified paid membership is required. */
+    fun isGuestVipActive(): Boolean = false
 
     fun getPaidVipStatus(): VipStatus {
         val raw = prefs.getString(KEY_SUB_STATUS, VipStatus.FREE.name) ?: VipStatus.FREE.name
@@ -138,8 +140,24 @@ class VaultManager(private val context: Context) {
         }
         if (parsed == VipStatus.FREE) return VipStatus.FREE
         val expiry = getOfferExpiryTime()
+        if (parsed == VipStatus.VIP && getVerificationTokenHash().isBlank()) {
+            // Tampered or unverified VIP flag without a verified payment token never grants VIP access.
+            prefs.edit()
+                .putString(KEY_SUB_STATUS, VipStatus.FREE.name)
+                .putLong(KEY_OFFER_EXPIRY_TIME, 0L)
+                .putLong(KEY_VIP_ACTIVATED_AT, 0L)
+                .remove(KEY_ACTIVE_OFFER_ID)
+                .apply()
+            logAudit("Unverified VIP Rejected", "SETTINGS", "Missing verified payment token; reverted to Free")
+            notifyEntitlementChanged()
+            return VipStatus.FREE
+        }
         if (expiry <= 0L) {
-            return if (parsed == VipStatus.EXPIRED) VipStatus.EXPIRED else VipStatus.FREE
+            return if (parsed == VipStatus.EXPIRED) VipStatus.EXPIRED else {
+                prefs.edit().putString(KEY_SUB_STATUS, VipStatus.FREE.name).apply()
+                notifyEntitlementChanged()
+                VipStatus.FREE
+            }
         }
         if (getVerifiedNowMs() >= expiry) {
             if (parsed != VipStatus.EXPIRED) {
@@ -152,22 +170,42 @@ class VaultManager(private val context: Context) {
         return if (parsed == VipStatus.VIP) VipStatus.VIP else VipStatus.EXPIRED
     }
 
-    fun getVipStatus(): VipStatus = if (isGuestVipActive()) VipStatus.VIP else getPaidVipStatus()
+    fun getVipStatus(): VipStatus = getPaidVipStatus()
 
     /** Backward-compatible string status: "VIP", "FREE", "EXPIRED". */
     fun getSubscriptionStatus(): String = getVipStatus().name
 
+    /**
+     * Restricts direct status writes to non-privileged states ("FREE", "EXPIRED").
+     * Activating VIP requires a verified payment through [applyVerifiedVipResult].
+     */
     fun setSubscriptionStatus(status: String) {
-        val normalized = when (status.uppercase(java.util.Locale.ROOT)) {
-            "VIP", "PREMIUM" -> VipStatus.VIP.name
-            "EXPIRED" -> VipStatus.EXPIRED.name
-            else -> VipStatus.FREE.name
+        when (status.uppercase(java.util.Locale.ROOT)) {
+            "VIP", "PREMIUM" -> {
+                logAudit("Blocked Unverified VIP Activation", "SETTINGS", "Direct status elevation requires verified payment")
+                return
+            }
+            "EXPIRED" -> {
+                prefs.edit()
+                    .putString(KEY_SUB_STATUS, VipStatus.EXPIRED.name)
+                    .remove(KEY_VIP_TOKEN_HASH)
+                    .apply()
+                notifyEntitlementChanged()
+            }
+            else -> {
+                prefs.edit()
+                    .putString(KEY_SUB_STATUS, VipStatus.FREE.name)
+                    .putLong(KEY_OFFER_EXPIRY_TIME, 0L)
+                    .putLong(KEY_VIP_ACTIVATED_AT, 0L)
+                    .remove(KEY_ACTIVE_OFFER_ID)
+                    .remove(KEY_VIP_TOKEN_HASH)
+                    .apply()
+                notifyEntitlementChanged()
+            }
         }
-        prefs.edit().putString(KEY_SUB_STATUS, normalized).apply()
-        notifyEntitlementChanged()
     }
 
-    fun isVipActive(): Boolean = isGuestVipActive() || getPaidVipStatus() == VipStatus.VIP
+    fun isVipActive(): Boolean = getPaidVipStatus() == VipStatus.VIP
 
     /** Delegates to centralized VIP entitlement check. */
     fun isPremiumActive(): Boolean = isVipActive()
@@ -229,7 +267,6 @@ class VaultManager(private val context: Context) {
     fun getVerificationTokenHash(): String = prefs.getString(KEY_VIP_TOKEN_HASH, "") ?: ""
 
     fun isOnlineVerificationDue(): Boolean {
-        if (isGuestVipActive() && getPaidVipStatus() != VipStatus.VIP) return false
         val status = prefs.getString(KEY_SUB_STATUS, VipStatus.FREE.name)
         if (status != VipStatus.VIP.name && status != "PREMIUM") return false
         val lastCheck = getLastOnlineCheckMs()
@@ -238,17 +275,6 @@ class VaultManager(private val context: Context) {
     }
 
     fun getVipCountdown(nowMs: Long = getVerifiedNowMs()): VipCountdown {
-        val paidStatus = getPaidVipStatus()
-        if (isGuestVipActive() && paidStatus != VipStatus.VIP) {
-            return VipCountdown(
-                months = 0,
-                days = 0,
-                hours = 0,
-                isExpired = false,
-                expiryEpochMs = 0L,
-                formattedExpiryDate = "Guest Access"
-            )
-        }
         val status = getVipStatus()
         val expiry = getOfferExpiryTime()
         if (status != VipStatus.VIP || expiry <= 0L) {
@@ -256,6 +282,9 @@ class VaultManager(private val context: Context) {
                 months = 0,
                 days = 0,
                 hours = 0,
+                minutes = 0,
+                seconds = 0,
+                remainingMillis = 0L,
                 isExpired = status == VipStatus.EXPIRED || (expiry > 0L && nowMs >= expiry),
                 expiryEpochMs = expiry,
                 formattedExpiryDate = VipCountdownCalculator.formatDate(expiry)
@@ -350,7 +379,24 @@ class VaultManager(private val context: Context) {
         val nowLocal = System.currentTimeMillis()
         return when (result) {
             is VipVerificationResult.VerifiedActive -> {
+                if (result.tokenHash.isBlank()) {
+                    logAudit("VIP Verification Rejected", "SETTINGS", "Empty verification token hash")
+                    return false
+                }
                 val clockOffset = result.serverNowMs - nowLocal
+                if (result.expiresAtMs <= result.serverNowMs) {
+                    prefs.edit()
+                        .putString(KEY_SUB_STATUS, VipStatus.EXPIRED.name)
+                        .putLong(KEY_OFFER_EXPIRY_TIME, result.expiresAtMs)
+                        .putLong(KEY_VIP_LAST_VERIFIED_AT, result.serverNowMs)
+                        .putLong(KEY_VIP_LAST_ONLINE_CHECK_MS, result.serverNowMs)
+                        .putLong(KEY_VIP_CLOCK_OFFSET_MS, clockOffset)
+                        .remove(KEY_VIP_TOKEN_HASH)
+                        .apply()
+                    logAudit("VIP Verification Expired", "SETTINGS", "Received already-expired membership; access locked")
+                    notifyEntitlementChanged()
+                    return false
+                }
                 val isFirstActivation = getVipActivatedAtMs() <= 0L || !result.isRenewal
                 val activatedAt = if (isFirstActivation) result.activatedAtMs else getVipActivatedAtMs()
 
@@ -394,6 +440,7 @@ class VaultManager(private val context: Context) {
                     .putLong(KEY_OFFER_EXPIRY_TIME, result.expiredAtMs)
                     .putLong(KEY_VIP_LAST_ONLINE_CHECK_MS, result.serverNowMs)
                     .putLong(KEY_VIP_CLOCK_OFFSET_MS, clockOffset)
+                    .remove(KEY_VIP_TOKEN_HASH)
                     .apply()
                 logAudit("VIP Expired (Verified)", "SETTINGS", "Access locked; all user data preserved")
                 notifyEntitlementChanged()
@@ -403,8 +450,12 @@ class VaultManager(private val context: Context) {
                 val clockOffset = result.serverNowMs - nowLocal
                 prefs.edit()
                     .putString(KEY_SUB_STATUS, VipStatus.FREE.name)
+                    .putLong(KEY_VIP_ACTIVATED_AT, 0L)
+                    .putLong(KEY_OFFER_EXPIRY_TIME, 0L)
                     .putLong(KEY_VIP_LAST_ONLINE_CHECK_MS, result.serverNowMs)
                     .putLong(KEY_VIP_CLOCK_OFFSET_MS, clockOffset)
+                    .remove(KEY_ACTIVE_OFFER_ID)
+                    .remove(KEY_VIP_TOKEN_HASH)
                     .apply()
                 notifyEntitlementChanged()
                 false
@@ -416,11 +467,25 @@ class VaultManager(private val context: Context) {
         }
     }
 
+    /** Immediately revokes/cancels VIP entitlement without deleting user data. */
+    fun cancelOrRevokeVipMembership(reason: String = "Membership cancelled") {
+        prefs.edit()
+            .putString(KEY_SUB_STATUS, VipStatus.FREE.name)
+            .putLong(KEY_VIP_ACTIVATED_AT, 0L)
+            .putLong(KEY_OFFER_EXPIRY_TIME, 0L)
+            .putLong(KEY_VIP_LAST_VERIFIED_AT, 0L)
+            .remove(KEY_ACTIVE_OFFER_ID)
+            .remove(KEY_VIP_TOKEN_HASH)
+            .apply()
+        logAudit("VIP Cancelled", "SETTINGS", reason)
+        notifyEntitlementChanged()
+    }
+
     /**
-     * Legacy helper preserved for backward compatibility in existing automated tests.
-     * Routes through [DefaultVipServerVerifier] using a synthetic verified-test token only.
+     * Test-only helper preserved for automated unit tests.
      * Production UI strictly uses [VipBillingGateway] + [VipServerVerifier].
      */
+    @VisibleForTesting
     fun activateOffer(planId: String) {
         val offer = VipOffer.fromId(planId) ?: return
         val now = getVerifiedNowMs()

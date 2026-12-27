@@ -12,7 +12,9 @@ import java.util.TimeZone
  * Works across all API levels supported by LinkUp (minSdk 24+).
  */
 object VipCountdownCalculator {
-    private const val MS_PER_HOUR = 60L * 60L * 1000L
+    private const val MS_PER_SECOND = 1000L
+    private const val MS_PER_MINUTE = 60L * MS_PER_SECOND
+    private const val MS_PER_HOUR = 60L * MS_PER_MINUTE
 
     /**
      * Adds exact calendar months to [baseEpochMs], clamping the day of month cleanly
@@ -47,7 +49,7 @@ object VipCountdownCalculator {
     }
 
     /**
-     * Computes remaining calendar MONTHS | DAYS | HOURS between [nowEpochMs] and [expiryEpochMs].
+     * Computes remaining calendar MONTHS | DAYS | HOURS | MINUTES | SECONDS between [nowEpochMs] and [expiryEpochMs].
      */
     fun calculateCountdown(
         nowEpochMs: Long,
@@ -61,12 +63,16 @@ object VipCountdownCalculator {
                 months = 0,
                 days = 0,
                 hours = 0,
+                minutes = 0,
+                seconds = 0,
+                remainingMillis = 0L,
                 isExpired = true,
                 expiryEpochMs = expiryEpochMs,
                 formattedExpiryDate = formattedDate
             )
         }
 
+        val totalRemainingMs = (expiryEpochMs - nowEpochMs).coerceAtLeast(0L)
         val cursor = Calendar.getInstance(timeZone).apply { timeInMillis = nowEpochMs }
         val target = Calendar.getInstance(timeZone).apply { timeInMillis = expiryEpochMs }
 
@@ -92,13 +98,18 @@ object VipCountdownCalculator {
             }
         }
 
-        val remainingMs = (target.timeInMillis - cursor.timeInMillis).coerceAtLeast(0L)
-        val hours = (remainingMs / MS_PER_HOUR).toInt()
+        val subDayMs = (target.timeInMillis - cursor.timeInMillis).coerceAtLeast(0L)
+        val hours = (subDayMs / MS_PER_HOUR).toInt()
+        val minutes = ((subDayMs % MS_PER_HOUR) / MS_PER_MINUTE).toInt()
+        val seconds = ((subDayMs % MS_PER_MINUTE) / MS_PER_SECOND).toInt()
 
         return VipCountdown(
             months = months,
             days = days,
             hours = hours,
+            minutes = minutes,
+            seconds = seconds,
+            remainingMillis = totalRemainingMs,
             isExpired = false,
             expiryEpochMs = expiryEpochMs,
             formattedExpiryDate = formattedDate

@@ -178,7 +178,7 @@ fun PremiumDashboardPage(
 
             item {
                 Text(
-                    text = "Official VIP Tools (6)",
+                    text = "Official VIP Tools (8)",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -247,22 +247,11 @@ fun PremiumDashboardPage(
             }
 
             item {
-                Text(
-                    text = "Exclusive VIP Benefits",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                VipCategorizedBenefitsList(
+                    isVip = isVip,
+                    includeToolsCategory = false,
+                    includeUpcomingCategory = true
                 )
-            }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VipBenefitRow("Background Video Playback", "Play video in background & screen-off with media controls", Icons.Default.PlayCircle, isVip, badge = "VIP")
-                    VipBenefitRow("Video Casting to TV", "Cast local videos to Google Cast & Android TV on same Wi-Fi", Icons.Default.CastConnected, isVip, badge = "VIP")
-                    VipBenefitRow("Golden VIP Theme", "Exclusive deep black & metallic gold theme in Appearance", Icons.Default.Palette, isVip, badge = "VIP")
-                    VipBenefitRow("Extended Music Playlists", "Unlimited playlists (Free max ${VipConstants.FREE_MAX_MUSIC_PLAYLISTS})", Icons.Default.LibraryMusic, isVip)
-                    VipBenefitRow("Google Drive Accounts", "Up to ${VipConstants.VIP_MAX_GOOGLE_DRIVE_ACCOUNTS} active accounts (Free max ${VipConstants.FREE_MAX_GOOGLE_DRIVE_ACCOUNTS})", Icons.Default.Cloud, isVip)
-                    VipBenefitRow("Exclusive Shortcuts & Widgets", "Android 13+ VIP quick shortcuts & interactive widgets", Icons.Default.Widgets, isVip)
-                }
             }
         }
     }

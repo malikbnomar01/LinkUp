@@ -118,8 +118,16 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     val mediaEngine get() = repository.mediaEngine
     val archiveEngine get() = repository.archiveEngine
     val utilityEngine get() = repository.utilityEngine
+    val authManager = com.example.data.local.AuthManager(application)
+    val currentUser = authManager.currentUser
+    val isIntroCompleted = authManager.isIntroCompleted
+
     val vaultManager = VaultManager(application)
-    val settingsRepository = SettingsRepository(application, vaultManager)
+    val settingsRepository = SettingsRepository(
+        context = application,
+        vaultManager = vaultManager,
+        initialAccountId = authManager.currentUser.value?.id
+    )
     val appSettings: StateFlow<AppSettings> = combine(
         settingsRepository.settingsFlow,
         VaultManager.entitlementVersion
@@ -203,10 +211,6 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     val favoritePaths: StateFlow<Set<String>> = favoriteItems
         .map { list -> list.map { it.normalizedPath }.toSet() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
-
-    val authManager = com.example.data.local.AuthManager(application)
-    val currentUser = authManager.currentUser
-    val isIntroCompleted = authManager.isIntroCompleted
 
     val cloudController = com.example.data.cloud.CloudController(
         context = application,
@@ -627,6 +631,30 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         seedInitialSecuredVaultItems()
 
         viewModelScope.launch {
+            authManager.currentUser.collect { user ->
+                val changed = settingsRepository.setActiveAccountId(user?.id)
+                if (changed) {
+                    val accountSettings = settingsRepository.getSnapshot()
+                    vaultManager.setBiometricsEnabled(accountSettings.biometricsEnabled)
+                    vaultManager.setFingerprintEnabled(accountSettings.fingerprintEnabled)
+                    vaultManager.setFaceEnabled(accountSettings.faceEnabled)
+                    vaultManager.setAppLockEnabled(accountSettings.appLockEnabled)
+                    vaultManager.setAuthMethod(accountSettings.appLockAuthMethod)
+                    vaultManager.setAutoLockTimeoutMs(accountSettings.autoLockTimeoutMs)
+                    val localizedApp = LocaleHelper.applyLocaleToContext(application, accountSettings.languageTag)
+                    com.example.util.NotificationHelper.ensureChannels(localizedApp)
+                    com.example.shortcuts.LinkUpShortcutManager.registerDynamicShortcuts(localizedApp)
+                    com.example.widget.LinkUpWidgetTheme.refreshAllAppWidgets(application)
+                    com.example.widget.TasksWidgetUpdater.refreshAllWidgetsAsync(application)
+                    com.example.widget.BlockNoteWidgetUpdater.refreshAllWidgetsAsync(application)
+                    com.example.widget.LinkUpHomeWidgetUpdater.refreshAllWidgetsAsync(application)
+                    com.example.widget.MusicWidgetUpdater.updateAllWidgets(application, musicController.state.value)
+                    com.example.music.MusicPlaybackService.refreshThemeIfActive(application)
+                }
+            }
+        }
+
+        viewModelScope.launch {
             settingsRepository.settingsFlow.collect { loaded ->
                 val effectiveTheme = if (loaded.themeMode == AppThemeMode.GOLDEN && !vaultManager.isVipActive()) {
                     AppThemeMode.BLACK
@@ -678,7 +706,12 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             recentFilesHistory.collect { entities ->
-                _recentFiles.value = entities.map { it.toFileItem() }
+                val settings = appSettings.value
+                if (!settings.incognitoBrowsing && settings.trackRecentFiles) {
+                    _recentFiles.value = entities.map { it.toFileItem() }
+                } else {
+                    _recentFiles.value = emptyList()
+                }
             }
         }
 
@@ -3938,6 +3971,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 getApplication(),
                 musicController.state.value
             )
+            com.example.music.MusicPlaybackService.refreshThemeIfActive(getApplication())
         }
     }
 
@@ -4254,6 +4288,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             forceForTest = forceForTest
         )
         if (item != null) {
+            _notifications.value = listOf(item) + _notifications.value.filterNot { it.id == item.id }
             viewModelScope.launch {
                 notificationRepository.recordNotification(
                     category = cat,
@@ -4271,6 +4306,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         val ctx = localizedContext()
         val title = ctx.getString(com.example.R.string.notif_test_title)
         val body = ctx.getString(com.example.R.string.notif_test_body)
+        val hasSystemPerm = NotificationHelper.hasNotificationPermission(getApplication())
         val item = NotificationHelper.dispatchNotification(
             context = getApplication(),
             settings = appSettings.value,
@@ -4289,7 +4325,11 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
         }
-        showSnackbar("$title: $body")
+        if (hasSystemPerm) {
+            showSnackbar("$title: $body")
+        } else {
+            showSnackbar("Saved in-app notification. Enable Android notification permission to show alerts in the shade.")
+        }
     }
 
     fun setDefaultHomeTab(tabIndex: Int) {
