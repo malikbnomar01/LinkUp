@@ -21,7 +21,8 @@ fun DigitalNotesScreen(
     onShowMessage: (String) -> Unit = {},
     externalSearchQuery: String = "",
     onClearExternalSearch: () -> Unit = {},
-    onScreenChanged: (BlockNoteScreen) -> Unit = {}
+    onScreenChanged: (BlockNoteScreen) -> Unit = {},
+    onFullScreenChanged: (Boolean) -> Unit = {}
 ) {
     BlockNoteMainContainer(
         noteRepository = noteRepository,
@@ -35,6 +36,7 @@ fun DigitalNotesScreen(
         onShowMessage = onShowMessage,
         externalSearchQuery = externalSearchQuery,
         onClearExternalSearch = onClearExternalSearch,
-        onScreenChanged = onScreenChanged
+        onScreenChanged = onScreenChanged,
+        onFullScreenChanged = onFullScreenChanged
     )
 }

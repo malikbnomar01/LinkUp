@@ -12,8 +12,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +26,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -607,6 +613,7 @@ fun MainAppContent(
     var zipActiveTab by remember { mutableIntStateOf(0) }
     var vaultMode by remember { mutableStateOf(VaultScreenMode.ENTRY) }
     var blockNoteScreen by remember { mutableStateOf(BlockNoteScreen.HOME) }
+    var isNoteEditorFullScreen by remember { mutableStateOf(false) }
     var archiveManagerMode by remember { mutableStateOf(ArchiveMode.CREATE) }
     var pendingUnifiedShareFiles by remember { mutableStateOf<List<FileItem>?>(null) }
     var stagedShareFiles by remember { mutableStateOf<List<FileItem>>(emptyList()) }
@@ -700,6 +707,7 @@ fun MainAppContent(
         }
         if (activeToolId != "block_note" && activeToolId != "digital_notes" && activeToolId != "notes") {
             blockNoteScreen = BlockNoteScreen.HOME
+            isNoteEditorFullScreen = false
         }
         if (activeToolId != "advanced_archive_manager" && activeToolId != "archive_master") {
             archiveManagerMode = ArchiveMode.CREATE
@@ -716,6 +724,9 @@ fun MainAppContent(
         settingsSubPage
     ) {
         viewModel.resetSearchState()
+        if (blockNoteScreen != BlockNoteScreen.NOTE_EDITOR) {
+            isNoteEditorFullScreen = false
+        }
     }
 
     LaunchedEffect(widgetOpenHomeCounter, authState) {
@@ -1603,6 +1614,9 @@ fun MainAppContent(
     val isVideoPlayerShowing = (videoPlaybackState.isPlayerOpen || videoPlaybackState.isFullscreen) &&
         videoPlaybackState.currentVideo != null
     val isFullMusicPlayerShowing = musicState.isFullPlayerOpen && musicState.currentTrack != null
+    val effectiveNoteEditorFullScreen = isNoteEditorFullScreen &&
+        activeToolId in setOf("block_note", "digital_notes", "notes") &&
+        blockNoteScreen == BlockNoteScreen.NOTE_EDITOR
     val navigationState = remember(
         selectedTab,
         secondaryRouteStack,
@@ -1614,7 +1628,8 @@ fun MainAppContent(
         isNotificationCenterOpen,
         isProfileOpen,
         isVaultDialogOpen,
-        isAppLocked
+        isAppLocked,
+        effectiveNoteEditorFullScreen
     ) {
         LinkUpNavigationState(
             selectedTab = selectedTab,
@@ -1627,7 +1642,8 @@ fun MainAppContent(
             isNotificationCenterOpen = isNotificationCenterOpen,
             isProfileOverlayOpen = isProfileOpen,
             isVaultDialogOpen = isVaultDialogOpen,
-            isAppLocked = isAppLocked
+            isAppLocked = isAppLocked,
+            isNoteEditorFullScreen = effectiveNoteEditorFullScreen
         )
     }
     val isSettingsInSubPage = navigationState.isSettingsInSubPage
@@ -1642,6 +1658,7 @@ fun MainAppContent(
         isFullScreenDocReaderOpen,
         isVideoPlayerShowing,
         isFullMusicPlayerShowing,
+        effectiveNoteEditorFullScreen,
         cloudBrowserState.activeAccountId,
         activeCloudAccountName,
         musicActiveSection,
@@ -1654,7 +1671,7 @@ fun MainAppContent(
         appSettings.privateVaultEnabled,
         appSettings.languageTag
     ) {
-        if (isFullScreenDocReaderOpen || isVideoPlayerShowing || isFullMusicPlayerShowing) {
+        if (isFullScreenDocReaderOpen || isVideoPlayerShowing || isFullMusicPlayerShowing || effectiveNoteEditorFullScreen) {
             UnifiedSearchContext("", showTypeFilters = false, isSearchAvailable = false)
         } else if (activeToolId != null) {
             when (activeToolId) {
@@ -1799,7 +1816,11 @@ fun MainAppContent(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
-            if (navigationState.shouldShowTopBarAndFooter) {
+            AnimatedVisibility(
+                visible = navigationState.shouldShowTopBarAndFooter,
+                enter = expandVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                exit = shrinkVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+            ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     LinkUpTopBar(
                         onThemeToggleClick = { viewModel.toggleTheme() },
@@ -1875,6 +1896,7 @@ fun MainAppContent(
                 Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
             }
         ) {
             BackgroundAtmosphere()
@@ -1959,7 +1981,8 @@ fun MainAppContent(
                     onPickSystemRestoreFolder = {
                         restoreTreePickerLauncher.launch(null)
                     },
-                    onFileMoreClick = { file -> sheetFileItem = file }
+                    onFileMoreClick = { file -> sheetFileItem = file },
+                    onNoteEditorFullScreenChanged = { isNoteEditorFullScreen = it }
                     )
                 } else {
                 val perfProfile = com.example.util.LocalDevicePerformanceProfile.current

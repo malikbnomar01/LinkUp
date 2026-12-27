@@ -93,7 +93,8 @@ internal fun ActiveToolRouteHost(
     onRequestMusicPermissions: () -> Unit,
     onRequestGalleryPermissions: () -> Unit,
     onPickSystemRestoreFolder: () -> Unit,
-    onFileMoreClick: (FileItem) -> Unit = {}
+    onFileMoreClick: (FileItem) -> Unit = {},
+    onNoteEditorFullScreenChanged: (Boolean) -> Unit = {}
 ) {
     when (toolId) {
         "linkup_share", "linkup_share_send", "linkup_share_receive", "nearby_devices", "share_anything",
@@ -175,7 +176,8 @@ internal fun ActiveToolRouteHost(
                 onClearFocusedNoteId = onClearFocusedNoteId,
                 onClearOpenNewBlockNote = onClearOpenNewBlockNote,
                 requestStorageAccess = requestStorageAccess,
-                openFileItem = openFileItem
+                openFileItem = openFileItem,
+                onNoteEditorFullScreenChanged = onNoteEditorFullScreenChanged
             )
         }
 
@@ -948,7 +950,8 @@ private fun PremiumAndStudioToolRoute(
     onClearFocusedNoteId: () -> Unit = {},
     onClearOpenNewBlockNote: () -> Unit = {},
     requestStorageAccess: () -> Unit,
-    openFileItem: (FileItem) -> Unit
+    openFileItem: (FileItem) -> Unit,
+    onNoteEditorFullScreenChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val currentPath by viewModel.currentPath.collectAsState()
@@ -1241,7 +1244,8 @@ private fun PremiumAndStudioToolRoute(
             onShowMessage = { msg -> viewModel.showSnackbar(msg) },
             externalSearchQuery = searchQuery,
             onClearExternalSearch = { viewModel.clearSearchQuery() },
-            onScreenChanged = onSetBlockNoteScreen
+            onScreenChanged = onSetBlockNoteScreen,
+            onFullScreenChanged = onNoteEditorFullScreenChanged
         )
 
         "tasks_tool", "tasks" -> TasksToolRoute(

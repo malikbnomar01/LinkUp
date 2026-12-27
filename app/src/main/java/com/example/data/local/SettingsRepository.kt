@@ -252,18 +252,21 @@ class SettingsRepository(
         com.example.widget.WidgetThemePrefsStore.updateThemeModeSync(context, effectiveMode)
         dataStore.edit { it[Keys.THEME_MODE] = effectiveMode.name }
         com.example.widget.LinkUpWidgetTheme.refreshAllAppWidgets(context)
+        com.example.music.MusicPlaybackService.refreshThemeIfActive(context)
     }
 
     suspend fun setAccentColorArgb(argb: Long) {
         com.example.widget.WidgetThemePrefsStore.updateAccentColorSync(context, argb)
         dataStore.edit { it[Keys.ACCENT_COLOR] = argb }
         com.example.widget.LinkUpWidgetTheme.refreshAllAppWidgets(context)
+        com.example.music.MusicPlaybackService.refreshThemeIfActive(context)
     }
 
     suspend fun setFrostedGlassEnabled(enabled: Boolean) {
         com.example.widget.WidgetThemePrefsStore.updateFrostedGlassSync(context, enabled)
         dataStore.edit { it[Keys.FROSTED_GLASS] = enabled }
         com.example.widget.LinkUpWidgetTheme.refreshAllAppWidgets(context)
+        com.example.music.MusicPlaybackService.refreshThemeIfActive(context)
     }
 
     suspend fun setAnimatedWavesEnabled(enabled: Boolean) {

@@ -38,7 +38,8 @@ data class LinkUpNavigationState(
     val isNotificationCenterOpen: Boolean = false,
     val isProfileOverlayOpen: Boolean = false,
     val isVaultDialogOpen: Boolean = false,
-    val isAppLocked: Boolean = false
+    val isAppLocked: Boolean = false,
+    val isNoteEditorFullScreen: Boolean = false
 ) {
     val activeToolId: String?
         get() = secondaryRouteStack.lastOrNull()
@@ -57,11 +58,12 @@ data class LinkUpNavigationState(
             !isNotificationCenterOpen &&
             !isProfileOverlayOpen &&
             !isVaultDialogOpen &&
-            !isAppLocked
+            !isAppLocked &&
+            !isNoteEditorFullScreen
 
     val shouldShowBottomNav: Boolean
         get() = isMainDestination
 
     val shouldShowTopBarAndFooter: Boolean
-        get() = !isDocumentReaderOpen && !isVideoPlayerOpen
+        get() = !isDocumentReaderOpen && !isVideoPlayerOpen && !isNoteEditorFullScreen
 }

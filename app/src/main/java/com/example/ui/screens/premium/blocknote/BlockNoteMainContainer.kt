@@ -73,7 +73,8 @@ fun BlockNoteMainContainer(
     onShowMessage: (String) -> Unit,
     externalSearchQuery: String = "",
     onClearExternalSearch: () -> Unit = {},
-    onScreenChanged: (BlockNoteScreen) -> Unit = {}
+    onScreenChanged: (BlockNoteScreen) -> Unit = {},
+    onFullScreenChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -118,6 +119,9 @@ fun BlockNoteMainContainer(
 
     LaunchedEffect(currentScreen) {
         onScreenChanged(currentScreen)
+        if (currentScreen != BlockNoteScreen.NOTE_EDITOR) {
+            onFullScreenChanged(false)
+        }
     }
 
     if (!isPremiumActive) {
@@ -242,7 +246,8 @@ fun BlockNoteMainContainer(
                         returnToEditorAfterMindMap = true
                         currentScreen = BlockNoteScreen.MIND_MAP
                     },
-                    onShowMessage = onShowMessage
+                    onShowMessage = onShowMessage,
+                    onFullScreenChanged = onFullScreenChanged
                 )
             }
             BlockNoteScreen.DRAWING -> {

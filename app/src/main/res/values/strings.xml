@@ -2596,4 +2596,7 @@
     <string name="vm_no_usb_otg">No USB / OTG storage connected</string>
     <string name="vm_open_cloud_quick_access">Open Cloud Storage in Quick Access to connect Google Drive</string>
     <string name="linkup_home_widget_name">LinkUp Clock &amp; Wisdom</string>
+    <string name="editor_enter_fullscreen">Enter full screen</string>
+    <string name="editor_exit_fullscreen">Exit full screen</string>
+    <string name="editor_formatting_toolbar_desc">Formatting toolbar</string>
 </resources>
