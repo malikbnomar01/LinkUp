@@ -8,6 +8,11 @@ import com.example.localshare.model.LocalShareManifest
 import com.example.localshare.model.LocalTransferProgress
 import com.example.localshare.model.LocalTransferRole
 import com.example.localshare.model.LocalTransferStatus
+import com.example.sharecore.BandwidthThrottle
+import com.example.sharecore.FolderTransferProgress
+import com.example.sharecore.ShareFormatters
+import com.example.sharecore.TransferItemStatus
+import com.example.sharecore.TransferPathUtils
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedOutputStream
@@ -29,13 +34,16 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLServerSocket
 
 /**
- * Pure local HTTPS (TLS 1.2/1.3) streaming file server running on the SENDER device.
+ * Pure local HTTPS (TLS 1.2/1.3) streaming file & folder server running on the SENDER device.
  * - Uses an ephemeral EC P-256 certificate pinned by SHA-256 fingerprint in the QR code / offer.
- * - Eliminates Android CLEARTEXT network security errors without weakening global app security.
  * - Requires a cryptographically random session token on every request (constant-time verified).
  * - Blocks all file downloads with 403 Forbidden until the receiver explicitly POSTs /v1/accept.
- * - Streams files directly from ContentResolver/File with 256 KB buffers (zero full-file RAM load).
- * - Supports HTTP Range (206 Partial Content) for safe resume after connection drops.
+ * - Preserves full nested folder hierarchies (`relativePath`) and empty folders (`emptyFolders`).
+ * - Streams files directly from ContentResolver/File (zero full-file RAM load) with HTTP Range (206).
+ * - Enforces live VIP membership transfer speed control:
+ *   - Normal members: max 3 Mbps (375,000 bytes/sec)
+ *   - VIP members (incl. Guest VIP): Unlimited
+ *   - Checked dynamically on every slice so activation/expiry takes effect immediately mid-transfer.
  */
 class LocalShareServer(
     private val context: Context,
@@ -45,7 +53,12 @@ class LocalShareServer(
     private val onReceiverConnected: () -> Unit = {},
     private val onReceiverAccepted: () -> Unit = {},
     private val onReceiverDeclined: () -> Unit = {},
-    private val onTransferCompleted: () -> Unit = {}
+    private val onTransferCompleted: () -> Unit = {},
+    private val isVipProvider: () -> Boolean = { false },
+    private val bandwidthThrottle: BandwidthThrottle = BandwidthThrottle(
+        maxBytesPerSecond = BandwidthThrottle.NORMAL_MAX_BYTES_PER_SEC,
+        isUnlimitedProvider = isVipProvider
+    )
 ) {
     val sessionToken: String = generateToken()
     private val tlsIdentity = LocalShareTls.generateEphemeralIdentity(manifest.senderName)
@@ -58,15 +71,25 @@ class LocalShareServer(
     private val declined = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     private val completed = AtomicBoolean(false)
+    private val paused = AtomicBoolean(false)
 
     private val sentPerFile = ConcurrentHashMap<String, AtomicLong>().apply {
         manifest.files.forEach { put(it.id, AtomicLong(0L)) }
+    }
+    private val statusPerFile = ConcurrentHashMap<String, TransferItemStatus>().apply {
+        manifest.files.forEach { put(it.id, TransferItemStatus.PENDING) }
     }
     private val verifiedPerFile = ConcurrentHashMap<String, Boolean>()
     private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
 
     @Volatile
     private var transferStartMs: Long = 0L
+
+    @Volatile
+    private var lastActiveFileName: String = ""
+
+    @Volatile
+    private var lastActiveFileIndex: Int = 0
 
     private var serverSocket: ServerSocket? = null
     private var acceptExecutor: ExecutorService? = null
@@ -75,13 +98,39 @@ class LocalShareServer(
     val port: Int
         get() = serverSocket?.localPort ?: -1
 
+    val isPaused: Boolean
+        get() = paused.get()
+
+    fun pause() {
+        if (paused.compareAndSet(false, true)) {
+            emitProgress(
+                status = LocalTransferStatus.PAUSED,
+                currentFileName = lastActiveFileName,
+                currentIndex = lastActiveFileIndex,
+                message = "Transfer paused"
+            )
+        }
+    }
+
+    fun resume() {
+        if (paused.compareAndSet(true, false)) {
+            bandwidthThrottle.reset()
+            emitProgress(
+                status = LocalTransferStatus.TRANSFERRING,
+                currentFileName = lastActiveFileName,
+                currentIndex = lastActiveFileIndex,
+                message = "Resuming transfer…"
+            )
+        }
+    }
+
     fun start(bindAddress: String? = null): Int {
         if (closed.get()) throw IllegalStateException("Server already closed")
         val sslFactory = tlsIdentity.sslContext.serverSocketFactory
         val sock = (if (!bindAddress.isNullOrBlank()) {
-            sslFactory.createServerSocket(0, 16, InetAddress.getByName(bindAddress))
+            sslFactory.createServerSocket(0, 32, InetAddress.getByName(bindAddress))
         } else {
-            sslFactory.createServerSocket(0, 16)
+            sslFactory.createServerSocket(0, 32)
         }) as SSLServerSocket
         sock.reuseAddress = true
         sock.enabledProtocols = sock.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }
@@ -99,7 +148,7 @@ class LocalShareServer(
                         runCatching { client.close() }
                         break
                     }
-                    client.soTimeout = 30_000
+                    client.soTimeout = 60_000
                     client.tcpNoDelay = true
                     activeSockets.add(client)
                     workerExecutor?.execute {
@@ -124,6 +173,7 @@ class LocalShareServer(
 
     fun stop() {
         if (!closed.compareAndSet(false, true)) return
+        paused.set(false)
         runCatching { serverSocket?.close() }
         serverSocket = null
         activeSockets.forEach { socket -> runCatching { socket.close() } }
@@ -156,16 +206,17 @@ class LocalShareServer(
             }
         }
 
-        val contentLength = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 64 * 1024) ?: 0
-        if (contentLength > 0) {
-            val discard = CharArray(contentLength)
+        val contentLength = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 256 * 1024) ?: 0
+        val bodyText = if (contentLength > 0) {
+            val buf = CharArray(contentLength)
             var read = 0
             while (read < contentLength) {
-                val n = reader.read(discard, read, contentLength - read)
+                val n = reader.read(buf, read, contentLength - read)
                 if (n <= 0) break
                 read += n
             }
-        }
+            String(buf, 0, read)
+        } else ""
 
         val pathOnly = rawTarget.substringBefore('?')
         val query = rawTarget.substringAfter('?', "")
@@ -184,11 +235,15 @@ class LocalShareServer(
                     put("transferId", manifest.transferId)
                     put("senderName", manifest.senderName)
                     put("totalBytes", manifest.totalBytes)
+                    put("emptyFolders", JSONArray().apply {
+                        manifest.emptyFolders.forEach { put(it) }
+                    })
                     put("files", JSONArray().apply {
                         manifest.files.forEach { f ->
                             put(JSONObject().apply {
                                 put("id", f.id)
                                 put("name", f.name)
+                                put("relativePath", f.effectiveRelativePath)
                                 put("sizeBytes", f.sizeBytes)
                                 put("mimeType", f.mimeType)
                                 put("sha256", f.sha256)
@@ -210,7 +265,7 @@ class LocalShareServer(
                     emitProgress(
                         LocalTransferStatus.TRANSFERRING,
                         currentFileName = manifest.files.firstOrNull()?.name.orEmpty(),
-                        currentIndex = 1
+                        currentIndex = if (manifest.files.isNotEmpty()) 1 else 0
                     )
                 }
                 writeJson(output, 200, "OK", JSONObject().put("accepted", true))
@@ -224,6 +279,49 @@ class LocalShareServer(
                 writeJson(output, 200, "OK", JSONObject().put("declined", true))
             }
 
+            method == "POST" && pathOnly == "/v1/pause" -> {
+                pause()
+                writeJson(output, 200, "OK", JSONObject().put("paused", true))
+            }
+
+            method == "POST" && pathOnly == "/v1/resume" -> {
+                resume()
+                writeJson(output, 200, "OK", JSONObject().put("paused", false))
+            }
+
+            method == "GET" && pathOnly == "/v1/status" -> {
+                writeJson(
+                    output,
+                    200,
+                    "OK",
+                    JSONObject()
+                        .put("paused", paused.get())
+                        .put("completed", completed.get())
+                        .put("isVipUnlimited", bandwidthThrottle.isUnlimited())
+                        .put("maxBytesPerSecond", bandwidthThrottle.currentMode().maxBytesPerSecond)
+                )
+            }
+
+            method == "POST" && pathOnly == "/v1/file-done" -> {
+                if (!accepted.get()) {
+                    writeJson(output, 403, "Forbidden", JSONObject().put("error", "not_accepted"))
+                    return
+                }
+                val fileId = runCatching { JSONObject(bodyText).optString("fileId") }.getOrDefault("")
+                val meta = manifestById[fileId]
+                if (meta != null) {
+                    verifiedPerFile[fileId] = true
+                    sentPerFile[fileId]?.set(meta.sizeBytes)
+                    statusPerFile[fileId] = TransferItemStatus.COMPLETED
+                    emitProgress(
+                        status = if (paused.get()) LocalTransferStatus.PAUSED else LocalTransferStatus.TRANSFERRING,
+                        currentFileName = meta.name,
+                        currentIndex = lastActiveFileIndex
+                    )
+                }
+                writeJson(output, 200, "OK", JSONObject().put("ok", true))
+            }
+
             method == "POST" && pathOnly == "/v1/complete" -> {
                 if (!accepted.get()) {
                     writeJson(output, 403, "Forbidden", JSONObject().put("error", "not_accepted"))
@@ -232,6 +330,7 @@ class LocalShareServer(
                 manifest.files.forEach { f ->
                     verifiedPerFile[f.id] = true
                     sentPerFile[f.id]?.set(f.sizeBytes)
+                    statusPerFile[f.id] = TransferItemStatus.COMPLETED
                 }
                 if (completed.compareAndSet(false, true)) {
                     emitProgress(LocalTransferStatus.COMPLETED, currentIndex = manifest.files.size)
@@ -284,6 +383,9 @@ class LocalShareServer(
         val isPartial = rangeHeader != null && rangeStart > 0L
         val lengthToSend = (totalSize - rangeStart).coerceAtLeast(0L)
         val fileIndex = (manifest.files.indexOfFirst { it.id == meta.id } + 1).coerceAtLeast(1)
+        lastActiveFileName = meta.name
+        lastActiveFileIndex = fileIndex
+        statusPerFile[meta.id] = TransferItemStatus.TRANSFERRING
 
         val headers = buildString {
             if (isPartial) {
@@ -296,6 +398,7 @@ class LocalShareServer(
             append("Content-Length: $lengthToSend\r\n")
             append("Accept-Ranges: bytes\r\n")
             append("X-Content-SHA256: ${meta.sha256}\r\n")
+            append("X-LinkUp-Speed-Mode: ${bandwidthThrottle.currentMode().name}\r\n")
             append("Cache-Control: no-store\r\n")
             append("Connection: close\r\n\r\n")
         }
@@ -304,6 +407,7 @@ class LocalShareServer(
 
         if (lengthToSend == 0L) {
             sentPerFile[meta.id]?.set(totalSize)
+            statusPerFile[meta.id] = TransferItemStatus.VERIFYING
             emitProgress(LocalTransferStatus.TRANSFERRING, currentFileName = meta.name, currentIndex = fileIndex)
             return
         }
@@ -318,10 +422,31 @@ class LocalShareServer(
             }
             var remaining = lengthToSend
             while (remaining > 0L && !closed.get() && !socket.isClosed) {
-                val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                // Honor pause cleanly without dropping or corrupting the transfer session
+                while (paused.get() && !closed.get() && !socket.isClosed) {
+                    statusPerFile[meta.id] = TransferItemStatus.PAUSED
+                    try {
+                        Thread.sleep(60L)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return
+                    }
+                }
+                if (closed.get() || socket.isClosed) break
+                statusPerFile[meta.id] = TransferItemStatus.TRANSFERRING
+
+                // Dynamically re-evaluate VIP status on every slice!
+                val sliceLimit = bandwidthThrottle.recommendedSliceSize(buffer.size)
+                val toRead = minOf(sliceLimit.toLong(), remaining).toInt()
                 val read = input.read(buffer, 0, toRead)
                 if (read <= 0) break
+
+                // Enforce 3 Mbps outgoing limit for Normal members; instant bypass for VIP members
+                bandwidthThrottle.consume(read) { closed.get() || socket.isClosed || paused.get() }
+                if (closed.get() || socket.isClosed) break
+
                 output.write(buffer, 0, read)
+                output.flush()
                 remaining -= read
                 sentForThisFile += read
                 sentPerFile[meta.id]?.set(sentForThisFile)
@@ -330,13 +455,16 @@ class LocalShareServer(
                 if (now - lastEmitAt >= 120L || remaining == 0L) {
                     lastEmitAt = now
                     emitProgress(
-                        status = LocalTransferStatus.TRANSFERRING,
+                        status = if (paused.get()) LocalTransferStatus.PAUSED else LocalTransferStatus.TRANSFERRING,
                         currentFileName = meta.name,
                         currentIndex = fileIndex
                     )
                 }
             }
             output.flush()
+        }
+        if (sentForThisFile >= totalSize && verifiedPerFile[meta.id] != true) {
+            statusPerFile[meta.id] = TransferItemStatus.VERIFYING
         }
     }
 
@@ -349,15 +477,41 @@ class LocalShareServer(
         val totalSent = sentPerFile.values.sumOf { it.get() }.coerceAtMost(manifest.totalBytes)
         val elapsedMs = if (transferStartMs > 0L) (System.currentTimeMillis() - transferStartMs).coerceAtLeast(1L) else 1L
         val speed = if (status == LocalTransferStatus.TRANSFERRING) (totalSent * 1000L) / elapsedMs else 0L
+        val remaining = (manifest.totalBytes - totalSent).coerceAtLeast(0L)
+        val eta = if (status == LocalTransferStatus.TRANSFERRING) {
+            ShareFormatters.formatEtaSeconds(remaining, speed)
+        } else {
+            null
+        }
+        val mode = bandwidthThrottle.currentMode()
+        val isVip = bandwidthThrottle.isUnlimited()
+
+        var completedCount = 0
+        var failedCount = 0
+        var pendingCount = 0
+
         val items = manifest.files.map { f ->
+            val sent = (sentPerFile[f.id]?.get() ?: 0L).coerceAtMost(f.sizeBytes)
+            val isVerified = verifiedPerFile[f.id] == true
+            val st = if (isVerified) TransferItemStatus.COMPLETED else statusPerFile[f.id] ?: TransferItemStatus.PENDING
+            when (st) {
+                TransferItemStatus.COMPLETED, TransferItemStatus.SKIPPED -> completedCount++
+                TransferItemStatus.FAILED -> failedCount++
+                else -> pendingCount++
+            }
             LocalFileProgress(
                 fileId = f.id,
                 name = f.name,
                 sizeBytes = f.sizeBytes,
-                transferredBytes = (sentPerFile[f.id]?.get() ?: 0L).coerceAtMost(f.sizeBytes),
-                verified = verifiedPerFile[f.id] == true
+                transferredBytes = sent,
+                verified = isVerified,
+                relativePath = f.effectiveRelativePath,
+                status = st
             )
         }
+
+        val folders = buildFolderProgress(items)
+
         onProgressUpdate(
             LocalTransferProgress(
                 role = LocalTransferRole.SENDER,
@@ -368,10 +522,34 @@ class LocalShareServer(
                 transferredBytes = totalSent,
                 totalBytes = manifest.totalBytes,
                 bytesPerSecond = speed,
+                etaSeconds = eta,
+                completedCount = completedCount,
+                pendingCount = pendingCount,
+                failedCount = failedCount,
                 files = items,
+                folderProgress = folders,
+                speedMode = mode,
+                isVipUnlimited = isVip,
                 message = message
             )
         )
+    }
+
+    private fun buildFolderProgress(items: List<LocalFileProgress>): List<FolderTransferProgress> {
+        val grouped = LinkedHashMap<String, MutableList<LocalFileProgress>>()
+        items.forEach { fp ->
+            val top = TransferPathUtils.topLevelFolderName(fp.effectiveRelativePath) ?: return@forEach
+            grouped.getOrPut(top) { mutableListOf() }.add(fp)
+        }
+        return grouped.map { (name, list) ->
+            FolderTransferProgress(
+                folderName = name,
+                completedFiles = list.count { it.status == TransferItemStatus.COMPLETED || it.verified },
+                totalFiles = list.size,
+                transferredBytes = list.sumOf { it.transferredBytes },
+                totalBytes = list.sumOf { it.sizeBytes }
+            )
+        }
     }
 
     private fun parseRangeStart(rangeHeader: String?, totalSize: Long): Long {

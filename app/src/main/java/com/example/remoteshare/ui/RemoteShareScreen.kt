@@ -5,8 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,32 +18,36 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,17 +68,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.localshare.model.LocalSelectedFile
+import com.example.localshare.ui.LocalShareFileBrowserScreen
 import com.example.remoteshare.engine.RemoteShareController
 import com.example.remoteshare.engine.RemoteShareIncomingLinkBridge
 import com.example.remoteshare.engine.RemoteShareStorage
 import com.example.remoteshare.model.RemoteCompletedFile
 import com.example.remoteshare.model.RemoteFormatters
 import com.example.remoteshare.model.RemoteGeneratedLink
-import com.example.remoteshare.model.RemoteSelectedFile
 import com.example.remoteshare.model.RemoteShareInfo
 import com.example.remoteshare.model.RemoteShareStage
 import com.example.remoteshare.model.RemoteTransferKind
 import com.example.remoteshare.model.RemoteTransferProgress
+import com.example.sharecore.TransferItemStatus
+import com.example.sharecore.ui.InsufficientStorageBanner
+import com.example.sharecore.ui.TransferConflictDialog
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.GoldenPrimary
@@ -86,9 +92,12 @@ import com.example.ui.theme.LocalIsGoldenTheme
 import kotlinx.coroutines.delay
 
 /**
- * Rebuilt Remote Share (strictly internet-based HTTPS file sharing).
- * Completely independent from LinkUp Share (`com.example.localshare.*`) and legacy code.
- * Home screen intentionally shows ONLY two main buttons: Send and Receive.
+ * Rebuilt Remote Share (strictly internet-based HTTPS file & folder sharing).
+ * Completely independent from LinkUp Share (`com.example.localshare.*`).
+ * - Home screen intentionally shows ONLY two main buttons: Send and Receive.
+ * - No artificial file size limits or membership speed throttling.
+ * - Supports universal browsing, native folder hierarchy, empty folders, pause/resume,
+ *   per-file retry, conflict confirmation, and foreground service execution.
  */
 @Composable
 fun RemoteShareScreen(
@@ -138,21 +147,38 @@ fun RemoteShareScreen(
     }
 
     val stage by controller.stage.collectAsState()
+    val browserCategory by controller.browserCategory.collectAsState()
+    val browserItems by controller.browserItems.collectAsState()
+    val browserQuery by controller.browserQuery.collectAsState()
+    val browserSort by controller.browserSort.collectAsState()
+    val currentFolderPath by controller.currentFolderPath.collectAsState()
+    val isBrowserLoading by controller.isBrowserLoading.collectAsState()
     val selectedFiles by controller.selectedFiles.collectAsState()
     val linkInput by controller.linkInput.collectAsState()
     val generatedLink by controller.generatedLink.collectAsState()
     val incomingInfo by controller.incomingInfo.collectAsState()
+    val pendingConflicts by controller.pendingConflicts.collectAsState()
+    val availableStorageBytes by controller.availableStorageBytes.collectAsState()
     val progress by controller.progress.collectAsState()
     val completedFiles by controller.completedFiles.collectAsState()
     val errorMessage by controller.errorMessage.collectAsState()
     val retryKind by controller.retryKind.collectAsState()
     val isBusy by controller.isBusy.collectAsState()
 
-    val multiFilePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            controller.addSelectedUris(uris)
+    val mappedSelectedFiles = remember(selectedFiles) {
+        selectedFiles.map { f ->
+            LocalSelectedFile(
+                id = f.id,
+                name = f.name,
+                sizeBytes = f.sizeBytes,
+                mimeType = f.mimeType,
+                uri = f.uri,
+                filePath = f.filePath,
+                relativePath = f.relativePath,
+                isFolder = f.isFolder,
+                folderFileCount = f.folderFileCount,
+                folderEmptyCount = f.folderEmptyCount
+            )
         }
     }
 
@@ -166,6 +192,17 @@ fun RemoteShareScreen(
         if (!controller.navigateBack()) {
             onBack()
         }
+    }
+
+    if (pendingConflicts.isNotEmpty()) {
+        TransferConflictDialog(
+            conflicts = pendingConflicts,
+            accent = accent,
+            onAccent = onAccent,
+            onResolve = { resolution ->
+                controller.resolveConflictsAndDownload(resolution, onSaved = onFilesChanged)
+            }
+        )
     }
 
     ToolPageLayout(
@@ -185,25 +222,35 @@ fun RemoteShareScreen(
                 RemoteShareHomeView(
                     accent = accent,
                     onAccent = onAccent,
-                    onSendClick = {
-                        controller.openSendPicker()
-                        multiFilePicker.launch(arrayOf("*/*"))
-                    },
-                    onReceiveClick = {
-                        controller.openReceiveInput()
-                    }
+                    onSendClick = { controller.openSendPicker() },
+                    onReceiveClick = { controller.openReceiveInput() }
                 )
             }
 
             RemoteShareStage.SENDER_SELECT -> {
-                RemoteShareSelectView(
-                    files = selectedFiles,
+                LocalShareFileBrowserScreen(
+                    category = browserCategory,
+                    items = browserItems,
+                    selectedFiles = mappedSelectedFiles,
+                    searchQuery = browserQuery,
+                    sortOrder = browserSort,
+                    currentFolderPath = currentFolderPath,
+                    isLoading = isBrowserLoading,
                     accent = accent,
                     onAccent = onAccent,
-                    isBusy = isBusy,
-                    onAddFiles = { multiFilePicker.launch(arrayOf("*/*")) },
-                    onRemoveFile = { controller.removeSelectedFile(it) },
-                    onSend = { controller.startUpload() }
+                    onSelectCategory = { controller.selectBrowserCategory(it) },
+                    onSearchChange = { controller.updateBrowserQuery(it) },
+                    onSortChange = { controller.updateBrowserSort(it) },
+                    onOpenFolder = { controller.openBrowserFolder(it) },
+                    onNavigateFolderUp = { controller.navigateBrowserFolderUp() },
+                    onToggleItem = { controller.toggleBrowserItem(it) },
+                    onRemoveSelected = { controller.removeSelectedFile(it) },
+                    onClearSelection = { controller.clearSelectedFiles() },
+                    onRefreshBrowser = { controller.refreshBrowser() },
+                    onContinue = { controller.startUpload() },
+                    onSystemFilesPicked = { controller.addSelectedUris(it) },
+                    onSystemFolderPicked = { controller.addSelectedFolderTreeUri(it) },
+                    continueLabel = "Send"
                 )
             }
 
@@ -212,7 +259,11 @@ fun RemoteShareScreen(
                 RemoteShareProgressView(
                     progress = progress,
                     accent = accent,
-                    onCancel = { controller.cancelActiveTransfer() }
+                    onAccent = onAccent,
+                    onPause = { controller.pauseTransfer() },
+                    onResume = { controller.resumeTransfer() },
+                    onRetryFile = { fileId -> controller.retryFailedFile(fileId) },
+                    onCancel = { controller.cancelActiveTransfer(cleanPartialFiles = true) }
                 )
             }
 
@@ -259,9 +310,10 @@ fun RemoteShareScreen(
                 if (info != null) {
                     RemoteShareConfirmView(
                         info = info,
+                        availableStorageBytes = availableStorageBytes,
                         accent = accent,
                         onAccent = onAccent,
-                        onAccept = { controller.acceptAndDownload() },
+                        onAccept = { controller.acceptAndDownload(onSaved = onFilesChanged) },
                         onDecline = { controller.declineIncoming() }
                     )
                 }
@@ -347,134 +399,6 @@ private fun RemoteShareHomeView(
 }
 
 @Composable
-private fun RemoteShareSelectView(
-    files: List<RemoteSelectedFile>,
-    accent: Color,
-    onAccent: Color,
-    isBusy: Boolean,
-    onAddFiles: () -> Unit,
-    onRemoveFile: (String) -> Unit,
-    onSend: () -> Unit
-) {
-    val totalBytes = files.sumOf { it.sizeBytes }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag("remote_share_select"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (files.isEmpty()) "No files selected"
-                else "${files.size} file${if (files.size == 1) "" else "s"} • ${RemoteFormatters.formatBytes(totalBytes)}",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            OutlinedButton(
-                onClick = onAddFiles,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("remote_share_add_files_btn")
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Add", color = accent, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(files, key = { it.id }) { file ->
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.InsertDriveFile,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = file.name,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = RemoteFormatters.formatBytes(file.sizeBytes),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = { onRemoveFile(file.id) },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("remote_share_remove_${file.name}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Remove ${file.name}",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Button(
-            onClick = onSend,
-            enabled = files.isNotEmpty() && !isBusy,
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp)
-                .testTag("remote_share_confirm_send_btn")
-        ) {
-            if (isBusy) {
-                CircularProgressIndicator(
-                    color = onAccent,
-                    strokeWidth = 2.5.dp,
-                    modifier = Modifier.size(22.dp)
-                )
-            } else {
-                Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Send", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-}
-
-@Composable
 private fun RemoteShareLinkReadyView(
     link: RemoteGeneratedLink,
     accent: Color,
@@ -505,6 +429,7 @@ private fun RemoteShareLinkReadyView(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp)
             .testTag("remote_share_link_ready"),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -676,11 +601,15 @@ private fun RemoteShareInputView(
 @Composable
 private fun RemoteShareConfirmView(
     info: RemoteShareInfo,
+    availableStorageBytes: Long,
     accent: Color,
     onAccent: Color,
     onAccept: () -> Unit,
     onDecline: () -> Unit
 ) {
+    val hasLowSpace = availableStorageBytes >= 0L && availableStorageBytes < info.totalBytes
+    val folderCount = info.folderNames.size
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -689,11 +618,18 @@ private fun RemoteShareConfirmView(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Incoming files",
+            text = if (folderCount > 0) "Incoming files & folders" else "Incoming files",
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground
         )
+
+        if (hasLowSpace) {
+            InsufficientStorageBanner(
+                requiredBytes = info.totalBytes,
+                availableBytes = availableStorageBytes
+            )
+        }
 
         Surface(
             shape = RoundedCornerShape(14.dp),
@@ -709,12 +645,26 @@ private fun RemoteShareConfirmView(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Total (${info.files.size} file${if (info.files.size == 1) "" else "s"})",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = buildString {
+                            append("${info.files.size} file${if (info.files.size == 1) "" else "s"}")
+                            if (folderCount > 0) {
+                                append(" • $folderCount folder${if (folderCount == 1) "" else "s"}")
+                            }
+                        },
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (availableStorageBytes >= 0L) {
+                        Text(
+                            text = "Available: ${RemoteFormatters.formatBytes(availableStorageBytes)}",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 Text(
                     text = RemoteFormatters.formatBytes(info.totalBytes),
                     fontSize = 15.sp,
@@ -730,7 +680,47 @@ private fun RemoteShareConfirmView(
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(info.files, key = { it.fileId.ifBlank { it.name } }) { file ->
+            if (info.emptyFolders.isNotEmpty()) {
+                items(info.emptyFolders, key = { "empty_$it" }) { folderPath ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Folder,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = folderPath,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Empty folder",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(info.files, key = { it.fileId.ifBlank { it.effectiveRelativePath } }) { file ->
+                val displayName = file.effectiveRelativePath
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -743,14 +733,14 @@ private fun RemoteShareConfirmView(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Default.InsertDriveFile,
+                            imageVector = if (displayName.contains('/')) Icons.Default.FolderOpen else Icons.Default.InsertDriveFile,
                             contentDescription = null,
                             tint = accent,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            text = file.name,
+                            text = displayName,
                             fontSize = 14.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -784,6 +774,7 @@ private fun RemoteShareConfirmView(
             }
             Button(
                 onClick = onAccept,
+                enabled = !hasLowSpace,
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
                 modifier = Modifier
@@ -801,19 +792,31 @@ private fun RemoteShareConfirmView(
 private fun RemoteShareProgressView(
     progress: RemoteTransferProgress,
     accent: Color,
+    onAccent: Color,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRetryFile: (String) -> Unit,
     onCancel: () -> Unit
 ) {
+    val failedItems = remember(progress.files) {
+        progress.files.filter { it.status == TransferItemStatus.FAILED }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp)
             .testTag("remote_share_progress"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)
+        verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
     ) {
         Text(
-            text = progress.statusNote.ifBlank {
-                if (progress.kind == RemoteTransferKind.UPLOAD) "Uploading…" else "Downloading…"
+            text = when {
+                progress.isPaused -> "Paused"
+                progress.statusNote.isNotBlank() -> progress.statusNote
+                progress.kind == RemoteTransferKind.UPLOAD -> "Uploading…"
+                else -> "Downloading…"
             },
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
@@ -856,48 +859,159 @@ private fun RemoteShareProgressView(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Transferred", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        RemoteFormatters.formatBytes(progress.transferredBytes),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                ProgressStatRow("Transferred", RemoteFormatters.formatBytes(progress.transferredBytes))
+                ProgressStatRow("Remaining", RemoteFormatters.formatBytes(progress.remainingBytes))
+                if (progress.bytesPerSecond > 0L && !progress.isPaused) {
+                    ProgressStatRow("Speed", RemoteFormatters.formatSpeed(progress.bytesPerSecond), valueColor = accent)
+                }
+                if (progress.etaSeconds != null && !progress.isPaused) {
+                    ProgressStatRow("Estimated time", RemoteFormatters.formatEta(progress.etaSeconds))
+                }
+                if (progress.totalFiles > 0) {
+                    ProgressStatRow(
+                        "Files",
+                        "${progress.completedCount} done • ${progress.pendingCount} pending" +
+                            if (progress.failedCount > 0) " • ${progress.failedCount} failed" else ""
                     )
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Remaining", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        if (progress.folderProgress.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        RemoteFormatters.formatBytes(progress.remainingBytes),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = "Folders",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-                if (progress.bytesPerSecond > 0L) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Speed", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            "${RemoteFormatters.formatBytes(progress.bytesPerSecond)}/s",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = accent
-                        )
+                    progress.folderProgress.forEach { fp ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = fp.folderName,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${fp.completedFiles}/${fp.totalFiles} • ${RemoteFormatters.formatBytes(fp.transferredBytes)}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { fp.fraction },
+                                color = accent,
+                                trackColor = accent.copy(alpha = 0.16f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                            )
+                        }
                     }
                 }
             }
         }
 
-        OutlinedButton(
-            onClick = onCancel,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-                .testTag("remote_share_cancel_transfer_btn")
-        ) {
-            Text("Cancel", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+        if (failedItems.isNotEmpty() && progress.kind == RemoteTransferKind.DOWNLOAD) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    failedItems.take(4).forEach { failed ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = failed.name,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { onRetryFile(failed.fileId) },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("remote_share_retry_file_${failed.fileId}")
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Retry", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
         }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Button(
+                onClick = if (progress.isPaused) onResume else onPause,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp)
+                    .testTag("remote_share_pause_resume_btn")
+            ) {
+                Icon(
+                    imageVector = if (progress.isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (progress.isPaused) "Resume" else "Pause", fontWeight = FontWeight.Bold)
+            }
+
+            OutlinedButton(
+                onClick = onCancel,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp)
+                    .testTag("remote_share_cancel_transfer_btn")
+            ) {
+                Text("Cancel", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProgressStatRow(
+    label: String,
+    value: String,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = valueColor)
     }
 }
 
@@ -931,7 +1045,7 @@ private fun RemoteShareCompletedView(
             color = MaterialTheme.colorScheme.onBackground
         )
 
-        val totalBytes = files.sumOf { it.sizeBytes }
+        val totalBytes = files.fold(0L) { acc, f -> acc + f.sizeBytes }
         Text(
             text = "${files.size} file${if (files.size == 1) "" else "s"} • ${RemoteFormatters.formatBytes(totalBytes)}",
             fontSize = 14.sp,

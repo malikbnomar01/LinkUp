@@ -15,13 +15,15 @@ import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 
 object RemoteShareServiceBridge {
+    @Volatile var onPauseRequested: (() -> Unit)? = null
+    @Volatile var onResumeRequested: (() -> Unit)? = null
     @Volatile var onCancelRequested: (() -> Unit)? = null
 }
 
 /**
  * Android 13+ compatible foreground service (foregroundServiceType="dataSync")
  * keeping Remote Share internet uploads and downloads running reliably while LinkUp
- * is temporarily in the background, and posting completion notifications.
+ * is temporarily in the background or screen is locked, with Pause/Resume/Cancel controls.
  */
 class RemoteShareTransferService : Service() {
 
@@ -34,6 +36,14 @@ class RemoteShareTransferService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_PAUSE -> {
+                RemoteShareServiceBridge.onPauseRequested?.invoke()
+                return START_NOT_STICKY
+            }
+            ACTION_RESUME -> {
+                RemoteShareServiceBridge.onResumeRequested?.invoke()
+                return START_NOT_STICKY
+            }
             ACTION_CANCEL -> {
                 RemoteShareServiceBridge.onCancelRequested?.invoke()
                 stopSelfClean()
@@ -49,7 +59,8 @@ class RemoteShareTransferService : Service() {
                 val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Transferring files securely…"
                 val percent = intent?.getIntExtra(EXTRA_PERCENT, 0) ?: 0
                 val isUpload = intent?.getBooleanExtra(EXTRA_IS_UPLOAD, true) ?: true
-                val notification = buildProgressNotification(title, text, percent, isUpload)
+                val isPaused = intent?.getBooleanExtra(EXTRA_IS_PAUSED, false) ?: false
+                val notification = buildProgressNotification(title, text, percent, isUpload, isPaused)
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -75,13 +86,20 @@ class RemoteShareTransferService : Service() {
         title: String,
         text: String,
         percent: Int,
-        isUpload: Boolean
+        isUpload: Boolean,
+        isPaused: Boolean
     ): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val openPending = PendingIntent.getActivity(
             this, 10, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val toggleIntent = Intent(this, RemoteShareTransferService::class.java).apply {
+            action = if (isPaused) ACTION_RESUME else ACTION_PAUSE
+        }
+        val togglePending = PendingIntent.getService(
+            this, 13, toggleIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val cancelIntent = Intent(this, RemoteShareTransferService::class.java).apply {
             action = ACTION_CANCEL
@@ -99,8 +117,9 @@ class RemoteShareTransferService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openPending)
-            .setProgress(100, percent.coerceIn(0, 100), percent <= 0)
+            .setProgress(100, percent.coerceIn(0, 100), percent <= 0 && !isPaused)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(0, if (isPaused) "Resume" else "Pause", togglePending)
             .addAction(0, "Cancel", cancelPending)
             .build()
     }
@@ -111,9 +130,9 @@ class RemoteShareTransferService : Service() {
                 val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
                 wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LinkUp::RemoteShareWakeLock")?.apply {
                     setReferenceCounted(false)
-                    acquire(60 * 60 * 1000L)
                 }
             }
+            wakeLock?.acquire(60 * 60 * 1000L)
         } catch (_: Exception) {
         }
     }
@@ -134,12 +153,15 @@ class RemoteShareTransferService : Service() {
         const val NOTIFICATION_ID = 44028
         const val COMPLETION_NOTIFICATION_ID = 44029
         const val ACTION_UPDATE = "com.example.share.remote.UPDATE"
+        const val ACTION_PAUSE = "com.example.share.remote.PAUSE"
+        const val ACTION_RESUME = "com.example.share.remote.RESUME"
         const val ACTION_CANCEL = "com.example.share.remote.CANCEL"
         const val ACTION_STOP = "com.example.share.remote.STOP"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_TEXT = "extra_text"
         const val EXTRA_PERCENT = "extra_percent"
         const val EXTRA_IS_UPLOAD = "extra_is_upload"
+        const val EXTRA_IS_PAUSED = "extra_is_paused"
 
         fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -148,7 +170,7 @@ class RemoteShareTransferService : Service() {
                     val channel = NotificationChannel(
                         CHANNEL_ID,
                         "Remote Share Transfers",
-                        NotificationManager.IMPORTANCE_DEFAULT
+                        NotificationManager.IMPORTANCE_LOW
                     ).apply {
                         description = "Shows progress and completion alerts for internet Remote Share transfers."
                     }
@@ -162,7 +184,8 @@ class RemoteShareTransferService : Service() {
             title: String,
             text: String,
             percent: Int,
-            isUpload: Boolean
+            isUpload: Boolean,
+            isPaused: Boolean = false
         ) {
             val intent = Intent(context.applicationContext, RemoteShareTransferService::class.java).apply {
                 action = ACTION_UPDATE
@@ -170,6 +193,7 @@ class RemoteShareTransferService : Service() {
                 putExtra(EXTRA_TEXT, text)
                 putExtra(EXTRA_PERCENT, percent.coerceIn(0, 100))
                 putExtra(EXTRA_IS_UPLOAD, isUpload)
+                putExtra(EXTRA_IS_PAUSED, isPaused)
             }
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

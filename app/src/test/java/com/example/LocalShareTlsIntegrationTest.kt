@@ -40,9 +40,10 @@ class LocalShareTlsIntegrationTest {
 
         val port = serverSocket.localPort
         val exec = Executors.newSingleThreadExecutor()
+        val serverErrors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
         val serverTask = exec.submit {
             repeat(2) {
-                runCatching {
+                try {
                     serverSocket.accept().use { sock ->
                         val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
                         val reqLine = reader.readLine().orEmpty()
@@ -72,6 +73,8 @@ class LocalShareTlsIntegrationTest {
                             out.flush()
                         }
                     }
+                } catch (t: Throwable) {
+                    serverErrors.add(t)
                 }
             }
         }
@@ -79,16 +82,20 @@ class LocalShareTlsIntegrationTest {
         try {
             // 1. Pinned client with MATCHING SHA-256 fingerprint succeeds (including Range 206)
             val goodClient = LocalShareTls.createPinnedClient("127.0.0.1", identity.fingerprintSha256)
-            goodClient.newCall(
-                Request.Builder()
-                    .url("https://127.0.0.1:$port/file")
-                    .header("Range", "bytes=100000-")
-                    .get()
-                    .build()
-            ).execute().use { res ->
-                assertEquals(206, res.code)
-                val received = res.body!!.bytes()
-                assertArrayEquals(payload.copyOfRange(100_000, payload.size), received)
+            try {
+                goodClient.newCall(
+                    Request.Builder()
+                        .url("https://127.0.0.1:$port/file")
+                        .header("Range", "bytes=100000-")
+                        .get()
+                        .build()
+                ).execute().use { res ->
+                    assertEquals(206, res.code)
+                    val received = res.body!!.bytes()
+                    assertArrayEquals(payload.copyOfRange(100_000, payload.size), received)
+                }
+            } catch (e: Exception) {
+                throw AssertionError("Client failed (${e.message}); serverErrors=${serverErrors.map { "${it.javaClass.name}: ${it.message}" }}", e)
             }
 
             // 2. Pinned client with WRONG SHA-256 fingerprint MUST fail TLS handshake

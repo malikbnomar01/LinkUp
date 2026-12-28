@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import com.example.data.local.StorageScannerEngine
@@ -14,6 +15,7 @@ import com.example.localshare.model.LocalBrowserSort
 import com.example.localshare.model.LocalSelectedFile
 import com.example.localshare.model.LocalShareFormatters
 import com.example.localshare.model.LocalStorageVolume
+import com.example.sharecore.FolderScanner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -21,23 +23,24 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Real Android filesystem & MediaStore discovery engine for LinkUp Share -> Send.
- * Supports internal storage and removable SD cards across all 6 categories without
- * requiring manual scanning or loading entire files into memory.
+ * Universal Android filesystem & MediaStore discovery engine shared cleanly for browsing
+ * Videos, Music, Pictures, Documents, Downloads, Applications, Other Files, and Folders
+ * across internal storage and removable SD card / USB volumes without artificial size limits.
  */
 object LocalShareFileBrowser {
 
-    private val VIDEO_EXTS = setOf("mp4", "mkv", "avi", "mov", "webm", "3gp", "m4v", "wmv", "flv", "ts")
-    private val AUDIO_EXTS = setOf("mp3", "wav", "aac", "flac", "m4a", "ogg", "opus", "wma", "amr", "mid")
-    private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "dng", "raw")
+    private val VIDEO_EXTS = setOf("mp4", "mkv", "avi", "mov", "webm", "3gp", "m4v", "wmv", "flv", "ts", "mts")
+    private val AUDIO_EXTS = setOf("mp3", "wav", "aac", "flac", "m4a", "ogg", "opus", "wma", "amr", "mid", "aiff")
+    private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "dng", "raw", "svg")
+    private val APP_EXTS = setOf("apk", "apks", "xapk", "aab", "apkm")
     private val DOC_EXTS = setOf(
         "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "csv",
         "odt", "ods", "odp", "epub", "md", "json", "xml", "html", "htm", "log"
     )
 
     private val SKIP_DIRS = setOf("Android", ".thumbnails", ".trash", "lost+found", ".cache")
-    private const val MAX_FALLBACK_FILES = 600
-    private const val MAX_FALLBACK_DEPTH = 4
+    private const val MAX_CATEGORY_SCAN_FILES = 5_000
+    private const val MAX_FALLBACK_DEPTH = 10
 
     suspend fun discoverVolumes(context: Context): List<LocalStorageVolume> = withContext(Dispatchers.IO) {
         try {
@@ -75,6 +78,8 @@ object LocalShareFileBrowser {
             LocalBrowserCategory.MUSIC -> loadMusic(context, volumes)
             LocalBrowserCategory.PICTURES -> loadPictures(context, volumes)
             LocalBrowserCategory.DOCUMENTS -> loadMediaStoreFiles(context, LocalBrowserCategory.DOCUMENTS, volumes)
+            LocalBrowserCategory.DOWNLOADS -> loadDownloads(context, volumes)
+            LocalBrowserCategory.APPLICATIONS -> loadMediaStoreFiles(context, LocalBrowserCategory.APPLICATIONS, volumes)
             LocalBrowserCategory.OTHER -> loadMediaStoreFiles(context, LocalBrowserCategory.OTHER, volumes)
             LocalBrowserCategory.FOLDERS -> loadFolderContents(context, currentFolderPath, volumes)
         }
@@ -109,16 +114,33 @@ object LocalShareFileBrowser {
     }
 
     fun toSelectedFile(item: LocalBrowserItem): LocalSelectedFile {
+        val cleanName = LocalShareStorage.sanitizeFileName(item.name)
+        if (item.isDirectory) {
+            val summary = if (item.path.isNotBlank()) FolderScanner.computeFolderSummary(item.path) else null
+            return LocalSelectedFile(
+                id = UUID.randomUUID().toString(),
+                name = cleanName,
+                sizeBytes = summary?.totalBytes ?: item.sizeBytes.coerceAtLeast(0L),
+                mimeType = "inode/directory",
+                filePath = item.path.takeIf { it.isNotBlank() },
+                sourceKey = item.key,
+                relativePath = cleanName,
+                isFolder = true,
+                folderFileCount = summary?.fileCount ?: item.childCount,
+                folderEmptyCount = summary?.emptyFolderCount ?: 0
+            )
+        }
         val mime = item.mimeType.ifBlank { guessMimeType(item.name) }
         val filePath = item.path.takeIf { it.isNotBlank() && File(it).let { f -> f.exists() && f.isFile && f.canRead() } }
         return LocalSelectedFile(
             id = UUID.randomUUID().toString(),
-            name = LocalShareStorage.sanitizeFileName(item.name),
+            name = cleanName,
             sizeBytes = item.sizeBytes.coerceAtLeast(0L),
             mimeType = mime,
             uri = item.uri,
             filePath = filePath,
-            sourceKey = item.key
+            sourceKey = item.key,
+            relativePath = cleanName
         )
     }
 
@@ -128,6 +150,7 @@ object LocalShareFileBrowser {
             ext in VIDEO_EXTS -> LocalBrowserCategory.VIDEOS
             ext in AUDIO_EXTS -> LocalBrowserCategory.MUSIC
             ext in IMAGE_EXTS -> LocalBrowserCategory.PICTURES
+            ext in APP_EXTS -> LocalBrowserCategory.APPLICATIONS
             ext in DOC_EXTS -> LocalBrowserCategory.DOCUMENTS
             else -> LocalBrowserCategory.OTHER
         }
@@ -138,7 +161,7 @@ object LocalShareFileBrowser {
         if (ext.isBlank()) return "application/octet-stream"
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
             ?: when (ext) {
-                "apk" -> "application/vnd.android.package-archive"
+                "apk", "apks", "xapk", "apkm" -> "application/vnd.android.package-archive"
                 "mkv" -> "video/x-matroska"
                 "md" -> "text/markdown"
                 "json" -> "application/json"
@@ -146,6 +169,100 @@ object LocalShareFileBrowser {
                 "rar" -> "application/vnd.rar"
                 else -> "application/octet-stream"
             }
+    }
+
+    private fun loadDownloads(context: Context, volumes: List<LocalStorageVolume>): List<LocalBrowserItem> {
+        val results = linkedMapOf<String, LocalBrowserItem>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val uri = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                val projection = arrayOf(
+                    MediaStore.Downloads._ID,
+                    MediaStore.Downloads.DISPLAY_NAME,
+                    MediaStore.Downloads.SIZE,
+                    MediaStore.Downloads.DATE_MODIFIED,
+                    MediaStore.Downloads.MIME_TYPE,
+                    MediaStore.Downloads.DATA
+                )
+                context.contentResolver.query(
+                    uri, projection, "${MediaStore.Downloads.SIZE} >= 0", null,
+                    "${MediaStore.Downloads.DATE_MODIFIED} DESC"
+                )?.use { cursor ->
+                    val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
+                    val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)
+                    val dateIdx = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DATE_MODIFIED)
+                    val mimeIdx = cursor.getColumnIndexOrThrow(MediaStore.Downloads.MIME_TYPE)
+                    val dataIdx = cursor.getColumnIndex(MediaStore.Downloads.DATA)
+                    while (cursor.moveToNext() && results.size < MAX_CATEGORY_SCAN_FILES) {
+                        val id = cursor.getLong(idIdx)
+                        val name = cursor.getString(nameIdx).orEmpty().ifBlank { "download_$id" }
+                        val size = cursor.getLong(sizeIdx).coerceAtLeast(0L)
+                        val modMs = cursor.getLong(dateIdx) * 1000L
+                        val mime = cursor.getString(mimeIdx).orEmpty().ifBlank { guessMimeType(name) }
+                        val path = if (dataIdx >= 0) cursor.getString(dataIdx).orEmpty() else ""
+                        val contentUri = ContentUris.withAppendedId(uri, id)
+                        val key = path.ifBlank { contentUri.toString() }
+                        results[key] = LocalBrowserItem(
+                            key = key,
+                            name = name,
+                            path = path,
+                            uri = contentUri,
+                            sizeBytes = size,
+                            modifiedTimeMs = modMs,
+                            mimeType = mime,
+                            category = classifyExtension(name),
+                            subtitle = name.substringAfterLast('.', "").uppercase(Locale.ROOT).ifBlank { "Download" }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Also walk Download folders directly on every accessible volume (internal + SD card)
+        val candidateDirs = buildList {
+            runCatching { add(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)) }
+            volumes.forEach { vol ->
+                add(File(vol.rootPath, "Download"))
+                add(File(vol.rootPath, "Downloads"))
+            }
+        }.distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
+
+        for (dir in candidateDirs) {
+            if (!dir.exists() || !dir.isDirectory || !dir.canRead()) continue
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: continue
+            for (child in children) {
+                if (child.name.startsWith('.') || results.size >= MAX_CATEGORY_SCAN_FILES) continue
+                val key = child.absolutePath
+                if (results.containsKey(key)) continue
+                if (child.isDirectory) {
+                    val count = runCatching { child.listFiles()?.size ?: 0 }.getOrDefault(0)
+                    results[key] = LocalBrowserItem(
+                        key = key,
+                        name = child.name,
+                        path = key,
+                        isDirectory = true,
+                        modifiedTimeMs = child.lastModified(),
+                        category = LocalBrowserCategory.FOLDERS,
+                        childCount = count,
+                        subtitle = "$count item${if (count == 1) "" else "s"} • Folder"
+                    )
+                } else if (child.isFile && child.canRead()) {
+                    results[key] = LocalBrowserItem(
+                        key = key,
+                        name = child.name,
+                        path = key,
+                        uri = Uri.fromFile(child),
+                        sizeBytes = child.length().coerceAtLeast(0L),
+                        modifiedTimeMs = child.lastModified(),
+                        mimeType = guessMimeType(child.name),
+                        category = classifyExtension(child.name),
+                        subtitle = child.extension.uppercase(Locale.ROOT).ifBlank { "Download" }
+                    )
+                }
+            }
+        }
+        return results.values.toList()
     }
 
     private fun loadVideos(context: Context, volumes: List<LocalStorageVolume>): List<LocalBrowserItem> {
@@ -334,7 +451,6 @@ object LocalShareFileBrowser {
         volumes: List<LocalStorageVolume>
     ): List<LocalBrowserItem> {
         val results = linkedMapOf<String, LocalBrowserItem>()
-        // Scan accessible files directly first so Documents & Other include SD card files too
         scanFilesystemFallback(context, volumes, targetCategory, results)
 
         runCatching {
@@ -357,7 +473,7 @@ object LocalShareFileBrowser {
                 val dateIdx = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_MODIFIED)
                 val mimeIdx = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MIME_TYPE)
                 val dataIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
-                while (cursor.moveToNext() && results.size < MAX_FALLBACK_FILES * 2) {
+                while (cursor.moveToNext() && results.size < MAX_CATEGORY_SCAN_FILES) {
                     val path = if (dataIdx >= 0) cursor.getString(dataIdx).orEmpty() else ""
                     if (path.isNotBlank() && File(path).isDirectory) continue
                     val id = cursor.getLong(idIdx)
@@ -380,7 +496,9 @@ object LocalShareFileBrowser {
                         modifiedTimeMs = modMs,
                         mimeType = mime,
                         category = targetCategory,
-                        subtitle = name.substringAfterLast('.', "").uppercase(Locale.ROOT).ifBlank { "File" }
+                        subtitle = name.substringAfterLast('.', "").uppercase(Locale.ROOT).ifBlank {
+                            if (targetCategory == LocalBrowserCategory.APPLICATIONS) "APK" else "File"
+                        }
                     )
                 }
             }
@@ -400,7 +518,6 @@ object LocalShareFileBrowser {
         }.getOrDefault(emptyList())
 
         if (folderPath.isNullOrBlank()) {
-            // Show all mounted storage roots (Internal Storage + SD card + USB)
             return activeVolumes.mapNotNull { vol ->
                 val dir = File(vol.rootPath)
                 if (!dir.exists() || !dir.isDirectory) return@mapNotNull null
@@ -413,7 +530,7 @@ object LocalShareFileBrowser {
                     modifiedTimeMs = dir.lastModified(),
                     category = LocalBrowserCategory.FOLDERS,
                     childCount = count,
-                    subtitle = "$count items"
+                    subtitle = "$count item${if (count == 1) "" else "s"}"
                 )
             }
         }
@@ -466,16 +583,24 @@ object LocalShareFileBrowser {
             runCatching { listOf(StorageScannerEngine(context).getPrimaryStorageRoot()) }.getOrDefault(emptyList())
         }
 
-        fun walk(dir: File, depth: Int) {
-            if (depth > MAX_FALLBACK_DEPTH || out.size >= MAX_FALLBACK_FILES) return
-            val files = runCatching { dir.listFiles() }.getOrNull() ?: return
+        // Iterative walk so deep directory trees never cause StackOverflowError
+        val stack = ArrayDeque<Pair<File, Int>>()
+        roots.forEach { root ->
+            if (root.exists() && root.isDirectory && root.canRead()) {
+                stack.addLast(root to 0)
+            }
+        }
+        while (stack.isNotEmpty() && out.size < MAX_CATEGORY_SCAN_FILES) {
+            val (dir, depth) = stack.removeLast()
+            if (depth > MAX_FALLBACK_DEPTH) continue
+            val files = runCatching { dir.listFiles() }.getOrNull() ?: continue
             for (f in files) {
-                if (out.size >= MAX_FALLBACK_FILES) return
+                if (out.size >= MAX_CATEGORY_SCAN_FILES) break
                 val name = f.name
                 if (name.startsWith('.') || name in SKIP_DIRS) continue
                 if (f.isDirectory) {
-                    walk(f, depth + 1)
-                } else if (f.isFile && f.canRead() && f.length() > 0L) {
+                    stack.addLast(f to (depth + 1))
+                } else if (f.isFile && f.canRead()) {
                     val cat = classifyExtension(name)
                     if (cat == targetCategory) {
                         val key = f.absolutePath
@@ -486,7 +611,7 @@ object LocalShareFileBrowser {
                                 path = key,
                                 uri = Uri.fromFile(f),
                                 isDirectory = false,
-                                sizeBytes = f.length(),
+                                sizeBytes = f.length().coerceAtLeast(0L),
                                 modifiedTimeMs = f.lastModified(),
                                 mimeType = guessMimeType(name),
                                 category = cat,
@@ -495,12 +620,6 @@ object LocalShareFileBrowser {
                         }
                     }
                 }
-            }
-        }
-
-        roots.forEach { root ->
-            if (root.exists() && root.isDirectory && root.canRead()) {
-                walk(root, 0)
             }
         }
     }

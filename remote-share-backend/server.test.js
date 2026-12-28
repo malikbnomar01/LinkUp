@@ -277,3 +277,91 @@ test('invalid tokens and landing page HTML escaping', async () => {
     await srv.cleanup();
   }
 });
+
+test('folder hierarchy, relativePath sanitization, emptyFolders preservation & scrubbing, and >100 files session', async () => {
+  const srv = await startTestServer({ chunkSizeBytes: 16 * 1024 });
+  try {
+    const manifestFiles = [];
+    for (let i = 0; i < 150; i += 1) {
+      const rel = i === 0
+        ? '../../escape/Trip/Photos/img_0.jpg'
+        : `Trip/Sub${i % 5}/file_${i}.bin`;
+      manifestFiles.push({
+        clientFileId: `c-${i}`,
+        fileName: `file_${i}.bin`,
+        relativePath: rel,
+        sizeBytes: 12,
+        mimeType: 'application/octet-stream',
+        sha256: sha256(Buffer.from(`payload-${String(i).padStart(4, '0')}`))
+      });
+    }
+
+    const createRes = await fetch(`${srv.baseUrl}/api/v1/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        files: manifestFiles,
+        emptyFolders: [
+          'Trip/EmptySub',
+          '../../bad/EmptyNested/Leaf',
+          'SoloEmpty'
+        ]
+      })
+    });
+    assert.equal(createRes.status, 201);
+    const created = await createRes.json();
+    assert.equal(created.files.length, 150);
+    assert.equal(created.files[0].relativePath, 'escape/Trip/Photos/img_0.jpg');
+    assert.equal(created.files[0].relativePath.includes('..'), false);
+    assert.deepEqual(created.emptyFolders, [
+      'Trip/EmptySub',
+      'bad/EmptyNested/Leaf',
+      'SoloEmpty'
+    ]);
+
+    for (let i = 0; i < 150; i += 1) {
+      const body = Buffer.from(`payload-${String(i).padStart(4, '0')}`);
+      const up = await fetch(`${srv.baseUrl}/api/v1/shares/${created.sessionId}/files/${created.files[i].fileId}/chunks/0`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${created.uploadToken}`,
+          'X-Chunk-SHA256': sha256(body)
+        },
+        body
+      });
+      assert.equal(up.status, 200);
+    }
+
+    const finRes = await fetch(`${srv.baseUrl}/api/v1/shares/${created.sessionId}/finalize`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${created.uploadToken}` }
+    });
+    assert.equal(finRes.status, 200);
+    const finalized = await finRes.json();
+
+    const metaRes = await fetch(`${srv.baseUrl}/api/v1/shares/${finalized.shareToken}`);
+    assert.equal(metaRes.status, 200);
+    const meta = await metaRes.json();
+    assert.equal(meta.fileCount, 150);
+    assert.equal(meta.items[0].relativePath, 'escape/Trip/Photos/img_0.jpg');
+    assert.equal(meta.items[1].relativePath, 'Trip/Sub1/file_1.bin');
+    assert.deepEqual(meta.emptyFolders, [
+      'Trip/EmptySub',
+      'bad/EmptyNested/Leaf',
+      'SoloEmpty'
+    ]);
+
+    // Revoke and verify emptyFolders are scrubbed from persisted session metadata
+    const delRes = await fetch(`${srv.baseUrl}/api/v1/shares/${created.sessionId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${created.uploadToken}` }
+    });
+    assert.equal(delRes.status, 200);
+
+    const sessionsJson = JSON.parse(fs.readFileSync(path.join(srv.dir, 'meta', 'sessions.json'), 'utf8'));
+    const stored = Object.values(sessionsJson.sessions ?? sessionsJson).find((s) => s.sessionId === created.sessionId);
+    assert.equal((stored?.emptyFolders ?? []).length, 0);
+  } finally {
+    await srv.cleanup();
+  }
+});

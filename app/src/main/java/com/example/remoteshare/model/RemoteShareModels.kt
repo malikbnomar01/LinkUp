@@ -1,6 +1,9 @@
 package com.example.remoteshare.model
 
 import android.net.Uri
+import com.example.sharecore.FolderTransferProgress
+import com.example.sharecore.ShareFormatters
+import com.example.sharecore.TransferItemStatus
 
 enum class RemoteShareStage {
     HOME,
@@ -25,8 +28,15 @@ data class RemoteSelectedFile(
     val sizeBytes: Long,
     val mimeType: String,
     val uri: Uri? = null,
-    val filePath: String? = null
-)
+    val filePath: String? = null,
+    val relativePath: String = "",
+    val isFolder: Boolean = false,
+    val folderFileCount: Int = 0,
+    val folderEmptyCount: Int = 0
+) {
+    val effectiveRelativePath: String
+        get() = relativePath.ifBlank { name }
+}
 
 data class RemoteShareFileInfo(
     val fileId: String,
@@ -36,8 +46,12 @@ data class RemoteShareFileInfo(
     val mimeType: String,
     val sha256: String,
     val receivedBytes: Long = 0L,
-    val complete: Boolean = false
-)
+    val complete: Boolean = false,
+    val relativePath: String = ""
+) {
+    val effectiveRelativePath: String
+        get() = relativePath.ifBlank { name }
+}
 
 data class RemoteShareInfo(
     val baseUrl: String,
@@ -47,8 +61,27 @@ data class RemoteShareInfo(
     val totalBytes: Long,
     val expiresAtMs: Long,
     val remainingMs: Long,
-    val files: List<RemoteShareFileInfo>
-)
+    val files: List<RemoteShareFileInfo>,
+    val emptyFolders: List<String> = emptyList()
+) {
+    val folderNames: List<String>
+        get() {
+            val tops = LinkedHashSet<String>()
+            files.forEach { f ->
+                val rel = f.effectiveRelativePath
+                val slash = rel.indexOf('/')
+                if (slash > 0) tops.add(rel.substring(0, slash))
+            }
+            emptyFolders.forEach { dir ->
+                val clean = dir.trim('/')
+                if (clean.isNotEmpty()) {
+                    val slash = clean.indexOf('/')
+                    tops.add(if (slash > 0) clean.substring(0, slash) else clean)
+                }
+            }
+            return tops.toList()
+        }
+}
 
 data class RemoteGeneratedLink(
     val baseUrl: String,
@@ -61,6 +94,16 @@ data class RemoteGeneratedLink(
     val expiresAtMs: Long
 )
 
+data class RemoteFileProgress(
+    val fileId: String,
+    val name: String,
+    val relativePath: String,
+    val sizeBytes: Long,
+    val transferredBytes: Long = 0L,
+    val status: TransferItemStatus = TransferItemStatus.PENDING,
+    val errorMessage: String = ""
+)
+
 data class RemoteTransferProgress(
     val kind: RemoteTransferKind,
     val currentFileName: String = "",
@@ -69,6 +112,13 @@ data class RemoteTransferProgress(
     val transferredBytes: Long = 0L,
     val totalBytes: Long = 0L,
     val bytesPerSecond: Long = 0L,
+    val etaSeconds: Long? = null,
+    val completedCount: Int = 0,
+    val pendingCount: Int = 0,
+    val failedCount: Int = 0,
+    val isPaused: Boolean = false,
+    val files: List<RemoteFileProgress> = emptyList(),
+    val folderProgress: List<FolderTransferProgress> = emptyList(),
     val statusNote: String = ""
 ) {
     val remainingBytes: Long
@@ -88,7 +138,8 @@ data class RemoteTransferProgress(
 data class RemoteCompletedFile(
     val name: String,
     val sizeBytes: Long,
-    val savedPath: String
+    val savedPath: String,
+    val relativePath: String = ""
 )
 
 enum class RemoteErrorReason {
@@ -111,16 +162,9 @@ class RemoteShareException(
 ) : java.io.IOException(message)
 
 object RemoteFormatters {
-    fun formatBytes(bytes: Long): String {
-        val value = bytes.coerceAtLeast(0L).toDouble()
-        if (value < 1024.0) return "${value.toLong()} B"
-        val kb = value / 1024.0
-        if (kb < 1024.0) return "%.1f KB".format(kb)
-        val mb = kb / 1024.0
-        if (mb < 1024.0) return "%.1f MB".format(mb)
-        val gb = mb / 1024.0
-        return "%.2f GB".format(gb)
-    }
+    fun formatBytes(bytes: Long): String = ShareFormatters.formatBytes(bytes)
+    fun formatEta(etaSeconds: Long?): String = ShareFormatters.formatEta(etaSeconds)
+    fun formatSpeed(bytesPerSecond: Long): String = ShareFormatters.formatSpeed(bytesPerSecond)
 
     fun formatRemaining(expiresAtMs: Long, nowMs: Long = System.currentTimeMillis()): String {
         val diffSec = ((expiresAtMs - nowMs) / 1000L).coerceAtLeast(0L)

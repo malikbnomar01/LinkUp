@@ -9,10 +9,10 @@ import { pathToFileURL } from 'node:url';
 const EIGHT_HOURS_MS = 8 * 60 * 60 * 1000;
 const DEFAULT_PENDING_TTL_MS = 2 * 60 * 60 * 1000;
 const DEFAULT_CHUNK_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB
-const DEFAULT_MAX_FILE_BYTES = 20 * 1024 * 1024 * 1024; // 20 GB
-const DEFAULT_MAX_SESSION_BYTES = 50 * 1024 * 1024 * 1024; // 50 GB
-const DEFAULT_MAX_FILES_PER_SESSION = 100;
-const DEFAULT_MAX_JSON_BYTES = 256 * 1024; // 256 KB
+const DEFAULT_MAX_FILE_BYTES = Number.MAX_SAFE_INTEGER;
+const DEFAULT_MAX_SESSION_BYTES = Number.MAX_SAFE_INTEGER;
+const DEFAULT_MAX_FILES_PER_SESSION = Number.MAX_SAFE_INTEGER;
+const DEFAULT_MAX_JSON_BYTES = 16 * 1024 * 1024; // 16 MB for manifests with thousands of files
 const DEFAULT_MAX_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MB per single HTTP chunk upload
 const DEFAULT_SWEEP_INTERVAL_MS = 60 * 1000;
 const TOMBSTONE_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -38,6 +38,32 @@ function sanitizeFileName(raw) {
     }
   }
   return clean;
+}
+
+function normalizePathSegments(raw) {
+  let normalized = String(raw ?? '').trim().replaceAll('\\', '/');
+  normalized = normalized.replace(/^[A-Za-z]:/, '');
+  normalized = normalized.replace(/[\u0000-\u001F\u007F]/g, '');
+  if (!normalized) return [];
+  const out = [];
+  for (const part of normalized.split('/')) {
+    const trimmed = part.trim();
+    if (!trimmed || trimmed === '.' || trimmed === '..') continue;
+    const cleanSeg = trimmed.replace(/[\\/:*?"<>|\u0000-\u001F\u007F]/g, '_').trim().replace(/\.+$/, '');
+    if (!cleanSeg || cleanSeg === '.' || cleanSeg === '..') continue;
+    out.push(cleanSeg.length > 150 ? cleanSeg.slice(0, 150) : cleanSeg);
+  }
+  return out;
+}
+
+function sanitizeRelativePath(raw, fallbackFileName = 'shared_file') {
+  const segs = normalizePathSegments(raw);
+  if (segs.length === 0) return sanitizeFileName(fallbackFileName);
+  return segs.join('/');
+}
+
+function sanitizeFolderRelativePath(raw) {
+  return normalizePathSegments(raw).join('/');
 }
 
 function sanitizeMimeType(raw) {
@@ -243,9 +269,12 @@ export function createRemoteShareServer(options = {}) {
   const pendingUploadTtlMs = Math.max(1000, options.pendingUploadTtlMs ?? Number(process.env.PENDING_UPLOAD_TTL_HOURS || 2) * 3600 * 1000);
   const chunkSizeBytes = Math.max(16 * 1024, Math.min(options.chunkSizeBytes ?? DEFAULT_CHUNK_SIZE_BYTES, DEFAULT_MAX_CHUNK_BYTES));
   const maxChunkBytes = Math.max(chunkSizeBytes, options.maxChunkBytes ?? DEFAULT_MAX_CHUNK_BYTES);
-  const maxFileBytes = Math.max(1, options.maxFileBytes ?? Number(process.env.MAX_FILE_BYTES || DEFAULT_MAX_FILE_BYTES));
-  const maxSessionBytes = Math.max(maxFileBytes, options.maxSessionBytes ?? Number(process.env.MAX_SESSION_BYTES || DEFAULT_MAX_SESSION_BYTES));
-  const maxFilesPerSession = Math.max(1, options.maxFilesPerSession ?? Number(process.env.MAX_FILES_PER_SESSION || DEFAULT_MAX_FILES_PER_SESSION));
+  const envMaxFile = Number(process.env.MAX_FILE_BYTES);
+  const maxFileBytes = options.maxFileBytes ?? (Number.isFinite(envMaxFile) && envMaxFile > 0 ? envMaxFile : DEFAULT_MAX_FILE_BYTES);
+  const envMaxSession = Number(process.env.MAX_SESSION_BYTES);
+  const maxSessionBytes = options.maxSessionBytes ?? (Number.isFinite(envMaxSession) && envMaxSession > 0 ? Math.max(maxFileBytes, envMaxSession) : DEFAULT_MAX_SESSION_BYTES);
+  const envMaxFiles = Number(process.env.MAX_FILES_PER_SESSION);
+  const maxFilesPerSession = options.maxFilesPerSession ?? (Number.isFinite(envMaxFiles) && envMaxFiles > 0 ? envMaxFiles : DEFAULT_MAX_FILES_PER_SESSION);
   const sweepIntervalMs = Math.max(250, options.sweepIntervalMs ?? DEFAULT_SWEEP_INTERVAL_MS);
   const trustProxy = String(options.trustProxy ?? process.env.TRUST_PROXY ?? 'false').toLowerCase() === 'true';
   const nowFn = options.nowFn || (() => Date.now());
@@ -327,6 +356,7 @@ export function createRemoteShareServer(options = {}) {
     session.deletedAt = now;
     // Scrub private file metadata once storage is permanently deleted
     session.files = [];
+    session.emptyFolders = [];
     session.totalBytes = 0;
     session.fileCount = 0;
     await schedulePersist();
@@ -394,10 +424,12 @@ export function createRemoteShareServer(options = {}) {
       items: session.files.map((f) => ({
         fileId: f.fileId,
         fileName: f.fileName,
+        relativePath: f.relativePath || f.fileName,
         sizeBytes: f.declaredSizeBytes,
         mimeType: f.mimeType,
         sha256: f.sha256
-      }))
+      })),
+      emptyFolders: Array.isArray(session.emptyFolders) ? session.emptyFolders : []
     };
   }
 
@@ -475,8 +507,12 @@ export function createRemoteShareServer(options = {}) {
         }
         const body = await readJsonBody(req);
         const rawFiles = Array.isArray(body.files) ? body.files : [];
-        if (rawFiles.length === 0) {
-          return sendError(res, 400, 'EMPTY_FILE_LIST', 'At least one file is required to create a share session.');
+        const rawEmptyFolders = Array.isArray(body.emptyFolders) ? body.emptyFolders : [];
+        const emptyFolders = Array.from(new Set(
+          rawEmptyFolders.map((d) => sanitizeFolderRelativePath(d)).filter((d) => d.length > 0)
+        ));
+        if (rawFiles.length === 0 && emptyFolders.length === 0) {
+          return sendError(res, 400, 'EMPTY_FILE_LIST', 'At least one file or folder is required to create a share session.');
         }
         if (rawFiles.length > maxFilesPerSession) {
           return sendError(res, 400, 'TOO_MANY_FILES', `Maximum ${maxFilesPerSession} files per share session.`);
@@ -505,10 +541,15 @@ export function createRemoteShareServer(options = {}) {
             return sendError(res, 413, 'SESSION_TOO_LARGE', `Total transfer exceeds maximum allowed size of ${formatBytes(maxSessionBytes)}.`);
           }
           const rawSha = typeof item?.sha256 === 'string' ? item.sha256.trim().toLowerCase() : '';
+          const cleanName = sanitizeFileName(item?.fileName);
+          const cleanRelPath = item?.relativePath
+            ? sanitizeRelativePath(item.relativePath, cleanName)
+            : cleanName;
           files.push({
             fileId: crypto.randomUUID(),
             clientFileId: typeof item?.clientFileId === 'string' ? item.clientFileId.slice(0, 128) : '',
-            fileName: sanitizeFileName(item?.fileName),
+            fileName: cleanName,
+            relativePath: cleanRelPath,
             declaredSizeBytes: sizeBytes,
             mimeType: sanitizeMimeType(item?.mimeType),
             expectedSha256: SHA256_REGEX.test(rawSha) ? rawSha : '',
@@ -544,6 +585,7 @@ export function createRemoteShareServer(options = {}) {
           acceptCount: 0,
           denyCount: 0,
           downloadCount: 0,
+          emptyFolders,
           files
         };
         sessions.set(sessionId, session);
@@ -555,10 +597,12 @@ export function createRemoteShareServer(options = {}) {
           chunkSizeBytes,
           maxTtlMs,
           requestedTtlMs,
+          emptyFolders,
           files: files.map((f) => ({
             fileId: f.fileId,
             clientFileId: f.clientFileId,
             fileName: f.fileName,
+            relativePath: f.relativePath || f.fileName,
             sizeBytes: f.declaredSizeBytes,
             mimeType: f.mimeType,
             receivedBytes: f.receivedBytes,

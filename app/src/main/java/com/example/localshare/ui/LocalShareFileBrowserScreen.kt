@@ -2,6 +2,7 @@ package com.example.localshare.ui
 
 import android.graphics.Bitmap
 import android.media.ThumbnailUtils
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Size
@@ -35,14 +36,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Search
@@ -123,6 +127,9 @@ fun LocalShareFileBrowserScreen(
     onClearSelection: () -> Unit,
     onRefreshBrowser: () -> Unit,
     onContinue: () -> Unit,
+    onSystemFilesPicked: ((List<Uri>) -> Unit)? = null,
+    onSystemFolderPicked: ((Uri) -> Unit)? = null,
+    continueLabel: String = "Continue",
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -147,15 +154,39 @@ fun LocalShareFileBrowserScreen(
         onRefreshBrowser()
     }
 
+    val systemFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onSystemFilesPicked?.invoke(uris)
+        }
+    }
+
+    val systemFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            onSystemFolderPicked?.invoke(treeUri)
+        }
+    }
+
     val selectedKeys = remember(selectedFiles) {
         selectedFiles.map { it.dedupKey }.toSet()
     }
     val visibleItems = remember(items, searchQuery, sortOrder) {
         LocalShareFileBrowser.filterAndSort(items, searchQuery, sortOrder)
     }
+    // Deduplicate total byte calculation with 64-bit Long precision
     val totalSelectedBytes = remember(selectedFiles) {
-        selectedFiles.sumOf { it.sizeBytes }
+        selectedFiles.fold(0L) { acc, item -> acc + item.sizeBytes.coerceAtLeast(0L) }
     }
+    val selectedFolderCount = remember(selectedFiles) {
+        selectedFiles.count { it.isFolder }
+    }
+    val selectedFileCount = remember(selectedFiles) {
+        selectedFiles.count { !it.isFolder }
+    }
+    val isAtVolumeRoot = category == LocalBrowserCategory.FOLDERS && currentFolderPath.isNullOrBlank()
 
     LaunchedEffect(Unit) {
         if (items.isEmpty() && !isLoading) {
@@ -168,7 +199,7 @@ fun LocalShareFileBrowserScreen(
             .fillMaxSize()
             .testTag("local_share_browser")
     ) {
-        // 1. Category chips row
+        // 1. Category chips row (Videos, Music, Pictures, Documents, Downloads, Apps, Other Files, Folders)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -273,6 +304,47 @@ fun LocalShareFileBrowserScreen(
             }
         }
 
+        // 2b. Optional SAF System Files / System Folder actions for strict Scoped Storage access
+        if (onSystemFilesPicked != null || onSystemFolderPicked != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (onSystemFilesPicked != null) {
+                    OutlinedButton(
+                        onClick = { systemFilesLauncher.launch(arrayOf("*/*")) },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("local_share_system_files_btn")
+                    ) {
+                        Icon(Icons.Default.FolderOpen, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Pick Files", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = accent, maxLines = 1)
+                    }
+                }
+                if (onSystemFolderPicked != null) {
+                    OutlinedButton(
+                        onClick = { systemFolderLauncher.launch(null) },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("local_share_system_folder_btn")
+                    ) {
+                        Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Pick Folder", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = accent, maxLines = 1)
+                    }
+                }
+            }
+        }
+
         // 3. Permission notice (only shown when device storage/media permission isn't granted yet)
         if (!hasMediaOrStorageAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             Surface(
@@ -290,7 +362,7 @@ fun LocalShareFileBrowserScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Allow access to view all files",
+                        text = "Allow access to view all files & folders",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
@@ -334,19 +406,27 @@ fun LocalShareFileBrowserScreen(
                         tint = accent
                     )
                 }
-                Text(
-                    text = File(currentFolderPath).name.ifBlank { currentFolderPath },
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = File(currentFolderPath).name.ifBlank { currentFolderPath },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = currentFolderPath,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 
-        // 5. Real files list / compact thumbnail grid
+        // 5. Real files & folders list / compact thumbnail grid
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -409,13 +489,18 @@ fun LocalShareFileBrowserScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(visibleItems, key = { it.key }) { item ->
+                            val canSelectFolder = item.isDirectory && !isAtVolumeRoot
                             BrowserListRow(
                                 item = item,
                                 isSelected = item.key in selectedKeys,
+                                showCheckbox = !item.isDirectory || canSelectFolder,
                                 accent = accent,
-                                onClick = {
+                                onRowClick = {
                                     if (item.isDirectory) onOpenFolder(item.path)
                                     else onToggleItem(item)
+                                },
+                                onToggleSelect = {
+                                    onToggleItem(item)
                                 }
                             )
                         }
@@ -445,11 +530,20 @@ fun LocalShareFileBrowserScreen(
                         .padding(vertical = 4.dp, horizontal = 4.dp)
                         .testTag("local_share_selection_summary")
                 ) {
+                    val summaryLabel = when {
+                        selectedFiles.isEmpty() -> "0 selected"
+                        selectedFolderCount > 0 && selectedFileCount > 0 ->
+                            "$selectedFolderCount folder${if (selectedFolderCount == 1) "" else "s"}, $selectedFileCount file${if (selectedFileCount == 1) "" else "s"}"
+                        selectedFolderCount > 0 ->
+                            "$selectedFolderCount folder${if (selectedFolderCount == 1) "" else "s"} selected"
+                        else -> "${selectedFiles.size} selected"
+                    }
                     Text(
-                        text = if (selectedFiles.isEmpty()) "0 selected"
-                        else "${selectedFiles.size} selected",
-                        fontSize = 15.sp,
+                        text = summaryLabel,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         color = if (selectedFiles.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else accent
                     )
                     if (selectedFiles.isNotEmpty()) {
@@ -473,7 +567,7 @@ fun LocalShareFileBrowserScreen(
                         .height(50.dp)
                         .testTag("local_share_continue_btn")
                 ) {
-                    Text("Continue", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(continueLabel, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -542,6 +636,13 @@ fun LocalShareFileBrowserScreen(
                                 .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Icon(
+                                imageVector = if (file.isFolder) Icons.Default.Folder else Icons.Default.Description,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = file.name,
@@ -550,8 +651,15 @@ fun LocalShareFileBrowserScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val subtitle = if (file.isFolder) {
+                                    val countText = "${file.folderFileCount} file${if (file.folderFileCount == 1) "" else "s"}"
+                                    val emptyText = if (file.folderEmptyCount > 0) " • ${file.folderEmptyCount} empty" else ""
+                                    "Folder • $countText$emptyText • ${LocalShareFormatters.formatBytes(file.sizeBytes)}"
+                                } else {
+                                    LocalShareFormatters.formatBytes(file.sizeBytes)
+                                }
                                 Text(
-                                    text = LocalShareFormatters.formatBytes(file.sizeBytes),
+                                    text = subtitle,
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -645,8 +753,10 @@ private fun PictureGridTile(
 private fun BrowserListRow(
     item: LocalBrowserItem,
     isSelected: Boolean,
+    showCheckbox: Boolean,
     accent: Color,
-    onClick: () -> Unit
+    onRowClick: () -> Unit,
+    onToggleSelect: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -658,7 +768,7 @@ private fun BrowserListRow(
                 color = if (isSelected) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
                 shape = RoundedCornerShape(12.dp)
             )
-            .clickable(onClick = onClick)
+            .clickable(onClick = onRowClick)
             .testTag("local_share_item_${item.name}")
     ) {
         Row(
@@ -679,7 +789,11 @@ private fun BrowserListRow(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 val metaText = if (item.isDirectory) {
-                    item.subtitle
+                    if (item.sizeBytes > 0L) {
+                        "${item.subtitle} • ${LocalShareFormatters.formatBytes(item.sizeBytes)}"
+                    } else {
+                        item.subtitle
+                    }
                 } else {
                     listOf(
                         LocalShareFormatters.formatBytes(item.sizeBytes),
@@ -694,12 +808,14 @@ private fun BrowserListRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            if (!item.isDirectory) {
+            if (showCheckbox) {
                 Checkbox(
                     checked = isSelected,
-                    onCheckedChange = { onClick() },
+                    onCheckedChange = { onToggleSelect() },
                     colors = CheckboxDefaults.colors(checkedColor = accent),
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("local_share_check_${item.name}")
                 )
             }
         }
@@ -807,6 +923,8 @@ private fun categoryIcon(category: LocalBrowserCategory): ImageVector = when (ca
     LocalBrowserCategory.MUSIC -> Icons.Default.AudioFile
     LocalBrowserCategory.PICTURES -> Icons.Default.Image
     LocalBrowserCategory.DOCUMENTS -> Icons.Default.Description
+    LocalBrowserCategory.DOWNLOADS -> Icons.Default.Download
+    LocalBrowserCategory.APPLICATIONS -> Icons.Default.Android
     LocalBrowserCategory.OTHER -> Icons.Default.Inventory2
     LocalBrowserCategory.FOLDERS -> Icons.Default.Folder
 }

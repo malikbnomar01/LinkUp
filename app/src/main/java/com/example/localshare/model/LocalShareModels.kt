@@ -1,6 +1,10 @@
 package com.example.localshare.model
 
 import android.net.Uri
+import com.example.sharecore.FolderTransferProgress
+import com.example.sharecore.ShareFormatters
+import com.example.sharecore.TransferItemStatus
+import com.example.sharecore.TransferSpeedMode
 
 enum class LocalShareStage {
     HOME,
@@ -24,6 +28,7 @@ enum class LocalTransferStatus {
     WAITING,
     CONNECTING,
     TRANSFERRING,
+    PAUSED,
     VERIFYING,
     COMPLETED,
     DECLINED,
@@ -36,6 +41,8 @@ enum class LocalBrowserCategory(val label: String) {
     MUSIC("Music"),
     PICTURES("Pictures"),
     DOCUMENTS("Documents"),
+    DOWNLOADS("Downloads"),
+    APPLICATIONS("Apps"),
     OTHER("Other Files"),
     FOLDERS("Folders")
 }
@@ -88,12 +95,19 @@ data class LocalSelectedFile(
     val mimeType: String,
     val uri: Uri? = null,
     val filePath: String? = null,
-    val sourceKey: String = ""
+    val sourceKey: String = "",
+    val relativePath: String = "",
+    val isFolder: Boolean = false,
+    val folderFileCount: Int = 0,
+    val folderEmptyCount: Int = 0
 ) {
     val dedupKey: String
         get() = sourceKey.takeIf { it.isNotBlank() }
             ?: filePath?.takeIf { it.isNotBlank() }
             ?: uri?.toString().orEmpty().ifBlank { id }
+
+    val effectiveRelativePath: String
+        get() = relativePath.ifBlank { name }
 }
 
 data class LocalManifestFile(
@@ -101,15 +115,38 @@ data class LocalManifestFile(
     val name: String,
     val sizeBytes: Long,
     val mimeType: String,
-    val sha256: String
-)
+    val sha256: String,
+    val relativePath: String = ""
+) {
+    val effectiveRelativePath: String
+        get() = relativePath.ifBlank { name }
+}
 
 data class LocalShareManifest(
     val transferId: String,
     val senderName: String,
     val files: List<LocalManifestFile>,
-    val totalBytes: Long
-)
+    val totalBytes: Long,
+    val emptyFolders: List<String> = emptyList()
+) {
+    val folderNames: List<String>
+        get() {
+            val tops = LinkedHashSet<String>()
+            files.forEach { f ->
+                val rel = f.effectiveRelativePath
+                val slash = rel.indexOf('/')
+                if (slash > 0) tops.add(rel.substring(0, slash))
+            }
+            emptyFolders.forEach { dir ->
+                val clean = dir.trim('/')
+                if (clean.isNotEmpty()) {
+                    val slash = clean.indexOf('/')
+                    tops.add(if (slash > 0) clean.substring(0, slash) else clean)
+                }
+            }
+            return tops.toList()
+        }
+}
 
 data class LocalQrPayload(
     val ipAddress: String,
@@ -127,8 +164,23 @@ data class LocalFileProgress(
     val name: String,
     val sizeBytes: Long,
     val transferredBytes: Long = 0L,
-    val verified: Boolean = false
-)
+    val verified: Boolean = false,
+    val relativePath: String = "",
+    val status: TransferItemStatus = TransferItemStatus.PENDING,
+    val errorMessage: String = ""
+) {
+    val effectiveRelativePath: String
+        get() = relativePath.ifBlank { name }
+
+    val fraction: Float
+        get() = if (sizeBytes > 0L) {
+            (transferredBytes.toDouble() / sizeBytes.toDouble()).toFloat().coerceIn(0f, 1f)
+        } else if (status == TransferItemStatus.COMPLETED || verified) {
+            1f
+        } else {
+            0f
+        }
+}
 
 data class LocalTransferProgress(
     val role: LocalTransferRole,
@@ -139,7 +191,14 @@ data class LocalTransferProgress(
     val transferredBytes: Long = 0L,
     val totalBytes: Long = 0L,
     val bytesPerSecond: Long = 0L,
+    val etaSeconds: Long? = null,
+    val completedCount: Int = 0,
+    val pendingCount: Int = 0,
+    val failedCount: Int = 0,
     val files: List<LocalFileProgress> = emptyList(),
+    val folderProgress: List<FolderTransferProgress> = emptyList(),
+    val speedMode: TransferSpeedMode = TransferSpeedMode.LIMITED_3_MBPS,
+    val isVipUnlimited: Boolean = false,
     val message: String = ""
 ) {
     val remainingBytes: Long
@@ -162,27 +221,13 @@ data class LocalCompletedFile(
     val name: String,
     val sizeBytes: Long,
     val savedPath: String,
-    val sha256Verified: Boolean
+    val sha256Verified: Boolean,
+    val relativePath: String = ""
 )
 
 object LocalShareFormatters {
-    fun formatBytes(bytes: Long): String {
-        val value = bytes.coerceAtLeast(0L).toDouble()
-        if (value < 1024.0) return "${value.toLong()} B"
-        val kb = value / 1024.0
-        if (kb < 1024.0) return "%.1f KB".format(kb)
-        val mb = kb / 1024.0
-        if (mb < 1024.0) return "%.1f MB".format(mb)
-        val gb = mb / 1024.0
-        return "%.2f GB".format(gb)
-    }
-
-    fun formatDuration(durationMs: Long): String {
-        if (durationMs <= 0L) return ""
-        val totalSec = durationMs / 1000L
-        val h = totalSec / 3600L
-        val m = (totalSec % 3600L) / 60L
-        val s = totalSec % 60L
-        return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
-    }
+    fun formatBytes(bytes: Long): String = ShareFormatters.formatBytes(bytes)
+    fun formatDuration(durationMs: Long): String = ShareFormatters.formatDuration(durationMs)
+    fun formatEta(etaSeconds: Long?): String = ShareFormatters.formatEta(etaSeconds)
+    fun formatSpeed(bytesPerSecond: Long): String = ShareFormatters.formatSpeed(bytesPerSecond)
 }

@@ -11,8 +11,14 @@ import com.example.localshare.model.LocalShareManifest
 import com.example.localshare.model.LocalTransferProgress
 import com.example.localshare.model.LocalTransferRole
 import com.example.localshare.model.LocalTransferStatus
+import com.example.sharecore.ConflictResolution
+import com.example.sharecore.FolderTransferProgress
+import com.example.sharecore.ShareFormatters
+import com.example.sharecore.TransferItemStatus
+import com.example.sharecore.TransferPathUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -29,30 +35,38 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownServiceException
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLException
 
 /**
- * Pure local streaming HTTPS (TLS 1.2/1.3) client running on the RECEIVER (and used by SENDER
- * to push an authenticated transfer offer to a discovered nearby receiver).
+ * Pure local streaming HTTPS (TLS 1.2/1.3) client running on the RECEIVER.
  * - Strictly restricted to private LAN / Hotspot / link-local IPv4 addresses (never internet).
  * - Pins the exact peer TLS certificate SHA-256 fingerprint from the QR code or NSD TXT record.
- * - Eliminates Android CLEARTEXT network security errors without enabling cleartext app-wide.
- * - Retrieves manifest before downloading any bytes.
- * - Streams files with Range resume into isolated `.part` files inside Linkup/received.
- * - Verifies exact byte length and SHA-256 checksum before atomically finalizing files.
+ * - Recreates full nested folder hierarchies and empty folders inside Linkup/received.
+ * - Enforces ConflictResolution (KEEP_BOTH / OVERWRITE) so existing data is never silently overwritten.
+ * - Supports pause/resume, exact HTTP Range resume on `.part` files, skipping already-completed
+ *   files, retrying individual failed files, and streaming SHA-256 verification before finalizing.
  */
 class LocalShareClient(
     private val context: Context,
     private val allowLoopback: Boolean = false
 ) {
     private val activeCall = AtomicReference<Call?>(null)
+    private val pausedFlag = AtomicBoolean(false)
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val clientCache = HashMap<String, OkHttpClient>()
 
     fun cancelActiveCall() {
+        pausedFlag.set(false)
         activeCall.getAndSet(null)?.cancel()
     }
+
+    fun setPaused(paused: Boolean) {
+        pausedFlag.set(paused)
+    }
+
+    fun isPaused(): Boolean = pausedFlag.get()
 
     private fun getPinnedClient(host: String, fingerprint: String): OkHttpClient {
         val key = "$host|${fingerprint.lowercase()}"
@@ -69,9 +83,6 @@ class LocalShareClient(
     private fun baseUrl(payload: LocalQrPayload): String =
         "https://${payload.ipAddress}:${payload.port}"
 
-    /**
-     * Pushes a secure transfer offer to a nearby receiver discovered via NSD.
-     */
     suspend fun sendOfferToNearbyReceiver(
         receiver: LocalNearbyDevice,
         offerPayload: LocalQrPayload
@@ -138,18 +149,33 @@ class LocalShareClient(
                     )
                 }
                 val json = JSONObject(raw)
+                val emptyArr = json.optJSONArray("emptyFolders")
+                val emptyFolders = buildList {
+                    if (emptyArr != null) {
+                        for (i in 0 until emptyArr.length()) {
+                            val clean = LocalShareStorage.sanitizeFolderRelativePath(emptyArr.optString(i))
+                            if (clean.isNotEmpty()) add(clean)
+                        }
+                    }
+                }
                 val filesArr = json.optJSONArray("files")
                 val files = buildList {
                     if (filesArr != null) {
                         for (i in 0 until filesArr.length()) {
                             val obj = filesArr.optJSONObject(i) ?: continue
+                            val safeName = LocalShareStorage.sanitizeFileName(obj.optString("name", "file"))
+                            val relPath = LocalShareStorage.sanitizeRelativePath(
+                                obj.optString("relativePath", safeName),
+                                safeName
+                            )
                             add(
                                 LocalManifestFile(
                                     id = obj.getString("id"),
-                                    name = LocalShareStorage.sanitizeFileName(obj.optString("name", "file")),
+                                    name = TransferPathUtils.leafName(relPath).ifBlank { safeName },
                                     sizeBytes = obj.optLong("sizeBytes", 0L).coerceAtLeast(0L),
                                     mimeType = obj.optString("mimeType", "application/octet-stream"),
-                                    sha256 = obj.optString("sha256", "")
+                                    sha256 = obj.optString("sha256", ""),
+                                    relativePath = relPath
                                 )
                             )
                         }
@@ -161,7 +187,8 @@ class LocalShareClient(
                         transferId = json.optString("transferId", ""),
                         senderName = json.optString("senderName", payload.senderName),
                         files = files,
-                        totalBytes = totalBytes
+                        totalBytes = totalBytes,
+                        emptyFolders = emptyFolders
                     )
                 )
             }
@@ -198,6 +225,33 @@ class LocalShareClient(
         }
     }
 
+    suspend fun sendPauseState(payload: LocalQrPayload, paused: Boolean) = withContext(Dispatchers.IO) {
+        pausedFlag.set(paused)
+        runCatching {
+            val endpoint = if (paused) "pause" else "resume"
+            val http = getPinnedClient(payload.ipAddress, payload.certFingerprint)
+            val request = Request.Builder()
+                .url("${baseUrl(payload)}/v1/$endpoint")
+                .header("X-LinkUp-Token", payload.sessionToken)
+                .post("{}".toRequestBody(jsonType))
+                .build()
+            http.newCall(request).execute().close()
+        }
+    }
+
+    suspend fun notifyFileDone(payload: LocalQrPayload, fileId: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            val http = getPinnedClient(payload.ipAddress, payload.certFingerprint)
+            val body = JSONObject().put("fileId", fileId).toString()
+            val request = Request.Builder()
+                .url("${baseUrl(payload)}/v1/file-done")
+                .header("X-LinkUp-Token", payload.sessionToken)
+                .post(body.toRequestBody(jsonType))
+                .build()
+            http.newCall(request).execute().close()
+        }
+    }
+
     suspend fun notifyComplete(payload: LocalQrPayload) = withContext(Dispatchers.IO) {
         runCatching {
             val http = getPinnedClient(payload.ipAddress, payload.certFingerprint)
@@ -214,93 +268,211 @@ class LocalShareClient(
         payload: LocalQrPayload,
         manifest: LocalShareManifest,
         targetDir: File? = null,
+        conflictResolution: ConflictResolution = ConflictResolution.KEEP_BOTH,
+        alreadyCompletedIds: MutableSet<String> = mutableSetOf(),
+        onlyRetryFileIds: Set<String>? = null,
+        topLevelFolderRemap: MutableMap<String, String> = mutableMapOf(),
+        onFileVerified: (LocalManifestFile, LocalCompletedFile) -> Unit = { _, _ -> },
         onProgress: (LocalTransferProgress) -> Unit
     ): Result<List<LocalCompletedFile>> = withContext(Dispatchers.IO) {
         validatePayload(payload)?.let { return@withContext Result.failure(it) }
+        if (conflictResolution == ConflictResolution.CANCEL) {
+            return@withContext Result.failure(IOException("Transfer cancelled."))
+        }
         val receivedDir = (targetDir ?: LocalShareStorage.resolveReceivedDir(context)).apply { mkdirs() }
-        if (!LocalShareStorage.hasEnoughSpace(receivedDir, manifest.totalBytes)) {
+        val remainingNeeded = manifest.files
+            .filter { it.id !in alreadyCompletedIds }
+            .sumOf { it.sizeBytes }
+        if (!LocalShareStorage.hasEnoughSpace(receivedDir, remainingNeeded)) {
             return@withContext Result.failure(
-                IOException("Not enough storage space for ${LocalShareFormatters.formatBytes(manifest.totalBytes)}.")
+                IOException("Not enough storage space for ${LocalShareFormatters.formatBytes(remainingNeeded)}.")
             )
         }
 
+        // Recreate empty folders first so even empty directories are guaranteed preserved
+        LocalShareStorage.recreateEmptyFolders(
+            receivedDir = receivedDir,
+            emptyFolders = manifest.emptyFolders,
+            resolution = conflictResolution,
+            topLevelFolderRemap = topLevelFolderRemap
+        )
+
         val startTime = System.currentTimeMillis()
-        val fileStates = manifest.files.map {
-            LocalFileProgress(fileId = it.id, name = it.name, sizeBytes = it.sizeBytes)
+        val fileStates = manifest.files.map { f ->
+            val done = f.id in alreadyCompletedIds
+            LocalFileProgress(
+                fileId = f.id,
+                name = f.name,
+                sizeBytes = f.sizeBytes,
+                transferredBytes = if (done) f.sizeBytes else 0L,
+                verified = done,
+                relativePath = f.effectiveRelativePath,
+                status = if (done) TransferItemStatus.COMPLETED else TransferItemStatus.PENDING
+            )
         }.toMutableList()
-        var completedBytesBefore = 0L
+
         val completedFiles = mutableListOf<LocalCompletedFile>()
+        val failedIds = mutableListOf<String>()
+
+        fun emitSnapshot(
+            status: LocalTransferStatus,
+            currentName: String,
+            currentIdx: Int,
+            message: String = ""
+        ) {
+            val totalDone = fileStates.sumOf { it.transferredBytes }.coerceAtMost(manifest.totalBytes)
+            val elapsed = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
+            val speed = if (status == LocalTransferStatus.TRANSFERRING) (totalDone * 1000L) / elapsed else 0L
+            val remaining = (manifest.totalBytes - totalDone).coerceAtLeast(0L)
+            val eta = if (status == LocalTransferStatus.TRANSFERRING) {
+                ShareFormatters.formatEtaSeconds(remaining, speed)
+            } else {
+                null
+            }
+            val completedCount = fileStates.count { it.status == TransferItemStatus.COMPLETED || it.verified }
+            val failedCount = fileStates.count { it.status == TransferItemStatus.FAILED }
+            val pendingCount = (fileStates.size - completedCount - failedCount).coerceAtLeast(0)
+            onProgress(
+                LocalTransferProgress(
+                    role = LocalTransferRole.RECEIVER,
+                    status = status,
+                    currentFileName = currentName,
+                    currentFileIndex = currentIdx,
+                    totalFiles = manifest.files.size,
+                    transferredBytes = totalDone,
+                    totalBytes = manifest.totalBytes,
+                    bytesPerSecond = speed,
+                    etaSeconds = eta,
+                    completedCount = completedCount,
+                    pendingCount = pendingCount,
+                    failedCount = failedCount,
+                    files = fileStates.toList(),
+                    folderProgress = buildFolderProgress(fileStates),
+                    message = message
+                )
+            )
+        }
 
         try {
             for ((index, meta) in manifest.files.withIndex()) {
                 currentCoroutineContext().ensureActive()
-                val partFile = LocalShareStorage.getPartialFile(receivedDir, manifest.transferId, meta.id)
 
-                val dlResult = downloadSingleFileWithResume(
-                    payload = payload,
-                    meta = meta,
-                    partFile = partFile,
-                    onFileBytes = { bytesForFile ->
-                        fileStates[index] = fileStates[index].copy(transferredBytes = bytesForFile.coerceAtMost(meta.sizeBytes))
-                        val totalDone = (completedBytesBefore + bytesForFile).coerceAtMost(manifest.totalBytes)
-                        val elapsed = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
-                        val speed = (totalDone * 1000L) / elapsed
-                        onProgress(
-                            LocalTransferProgress(
-                                role = LocalTransferRole.RECEIVER,
-                                status = LocalTransferStatus.TRANSFERRING,
-                                currentFileName = meta.name,
-                                currentFileIndex = index + 1,
-                                totalFiles = manifest.files.size,
-                                transferredBytes = totalDone,
-                                totalBytes = manifest.totalBytes,
-                                bytesPerSecond = speed,
-                                files = fileStates.toList()
-                            )
-                        )
-                    }
-                )
-                if (dlResult.isFailure) {
-                    return@withContext Result.failure(
-                        dlResult.exceptionOrNull() ?: IOException("Failed to receive ${meta.name}.")
-                    )
+                if (meta.id in alreadyCompletedIds) {
+                    continue
+                }
+                if (onlyRetryFileIds != null && meta.id !in onlyRetryFileIds) {
+                    continue
                 }
 
-                val destFile = LocalShareStorage.createUniqueDestination(receivedDir, meta.name)
+                // Wait while paused without tearing down or discarding partial progress
+                while (pausedFlag.get()) {
+                    currentCoroutineContext().ensureActive()
+                    fileStates[index] = fileStates[index].copy(status = TransferItemStatus.PAUSED)
+                    emitSnapshot(LocalTransferStatus.PAUSED, meta.name, index + 1, "Transfer paused")
+                    delay(120L)
+                }
+
+                val partFile = LocalShareStorage.getPartialFile(receivedDir, manifest.transferId, meta.id)
+                fileStates[index] = fileStates[index].copy(status = TransferItemStatus.TRANSFERRING)
+
+                var dlResult: Result<File>? = null
+                var attempt = 0
+                while (attempt < MAX_FILE_RETRIES) {
+                    currentCoroutineContext().ensureActive()
+                    dlResult = downloadSingleFileWithResume(
+                        payload = payload,
+                        meta = meta,
+                        partFile = partFile,
+                        onFileBytes = { bytesForFile ->
+                            fileStates[index] = fileStates[index].copy(
+                                transferredBytes = bytesForFile.coerceAtMost(meta.sizeBytes),
+                                status = if (pausedFlag.get()) TransferItemStatus.PAUSED else TransferItemStatus.TRANSFERRING
+                            )
+                            emitSnapshot(
+                                status = if (pausedFlag.get()) LocalTransferStatus.PAUSED else LocalTransferStatus.TRANSFERRING,
+                                currentName = meta.name,
+                                currentIdx = index + 1
+                            )
+                        }
+                    )
+                    if (dlResult.isSuccess) break
+                    val errMsg = dlResult.exceptionOrNull()?.message.orEmpty()
+                    // Do not blindly retry checksum tampering or forbidden rejections
+                    if (errMsg.contains("integrity", ignoreCase = true) ||
+                        errMsg.contains("not accepted", ignoreCase = true)
+                    ) {
+                        break
+                    }
+                    attempt++
+                    if (attempt < MAX_FILE_RETRIES) {
+                        emitSnapshot(
+                            LocalTransferStatus.CONNECTING,
+                            meta.name,
+                            index + 1,
+                            "Reconnecting to resume ${meta.name}…"
+                        )
+                        delay(450L * attempt)
+                    }
+                }
+
+                if (dlResult == null || dlResult.isFailure) {
+                    val errMsg = dlResult?.exceptionOrNull()?.message ?: "Failed to receive ${meta.name}."
+                    fileStates[index] = fileStates[index].copy(
+                        status = TransferItemStatus.FAILED,
+                        errorMessage = errMsg
+                    )
+                    failedIds.add(meta.id)
+                    emitSnapshot(LocalTransferStatus.TRANSFERRING, meta.name, index + 1, errMsg)
+                    continue
+                }
+
+                // Finalize verified file into its exact relative folder inside Linkup/received
+                fileStates[index] = fileStates[index].copy(status = TransferItemStatus.VERIFYING)
+                val destFile = LocalShareStorage.resolveDestinationForRelativePath(
+                    receivedDir = receivedDir,
+                    relativePath = meta.effectiveRelativePath,
+                    resolution = conflictResolution,
+                    topLevelFolderRemap = topLevelFolderRemap
+                )
+                if (conflictResolution == ConflictResolution.OVERWRITE && destFile.exists()) {
+                    destFile.delete()
+                }
                 if (!partFile.renameTo(destFile)) {
-                    partFile.copyTo(destFile, overwrite = false)
+                    partFile.copyTo(destFile, overwrite = conflictResolution == ConflictResolution.OVERWRITE)
                     partFile.delete()
                 }
                 LocalShareStorage.notifyMediaScanner(context, destFile)
 
-                completedBytesBefore += destFile.length()
+                val doneRecord = LocalCompletedFile(
+                    name = destFile.name,
+                    sizeBytes = destFile.length(),
+                    savedPath = destFile.absolutePath,
+                    sha256Verified = true,
+                    relativePath = meta.effectiveRelativePath
+                )
+                alreadyCompletedIds.add(meta.id)
+                completedFiles.add(doneRecord)
                 fileStates[index] = fileStates[index].copy(
                     transferredBytes = destFile.length(),
-                    verified = true
+                    verified = true,
+                    status = TransferItemStatus.COMPLETED,
+                    errorMessage = ""
                 )
-                completedFiles.add(
-                    LocalCompletedFile(
-                        name = destFile.name,
-                        sizeBytes = destFile.length(),
-                        savedPath = destFile.absolutePath,
-                        sha256Verified = true
-                    )
-                )
+                onFileVerified(meta, doneRecord)
+                notifyFileDone(payload, meta.id)
+                emitSnapshot(LocalTransferStatus.TRANSFERRING, meta.name, index + 1)
+            }
+
+            if (failedIds.isNotEmpty()) {
+                val firstErr = fileStates.firstOrNull { it.status == TransferItemStatus.FAILED }?.errorMessage
+                    ?: "${failedIds.size} file(s) failed."
+                emitSnapshot(LocalTransferStatus.FAILED, "", manifest.files.size, firstErr)
+                return@withContext Result.failure(IOException(firstErr))
             }
 
             LocalShareStorage.cleanupPartialDirIfEmpty(receivedDir)
             notifyComplete(payload)
-            onProgress(
-                LocalTransferProgress(
-                    role = LocalTransferRole.RECEIVER,
-                    status = LocalTransferStatus.COMPLETED,
-                    currentFileIndex = manifest.files.size,
-                    totalFiles = manifest.files.size,
-                    transferredBytes = manifest.totalBytes,
-                    totalBytes = manifest.totalBytes,
-                    files = fileStates.toList()
-                )
-            )
+            emitSnapshot(LocalTransferStatus.COMPLETED, "", manifest.files.size)
             Result.success(completedFiles)
         } catch (e: kotlinx.coroutines.CancellationException) {
             cancelActiveCall()
@@ -322,7 +494,20 @@ class LocalShareClient(
             partFile.delete()
         }
 
-        if (partFile.exists() && partFile.length() == meta.sizeBytes && meta.sizeBytes > 0L) {
+        if (meta.sizeBytes == 0L) {
+            if (!partFile.exists()) partFile.createNewFile()
+            if (meta.sha256.isNotBlank()) {
+                val actual = LocalShareStorage.computeFileSha256(partFile)
+                if (!actual.equals(meta.sha256, ignoreCase = true)) {
+                    partFile.delete()
+                    return Result.failure(IOException("File integrity check failed for ${meta.name}."))
+                }
+            }
+            onFileBytes(0L)
+            return Result.success(partFile)
+        }
+
+        if (partFile.exists() && partFile.length() == meta.sizeBytes) {
             val actual = LocalShareStorage.computeFileSha256(partFile)
             if (meta.sha256.isBlank() || actual.equals(meta.sha256, ignoreCase = true)) {
                 onFileBytes(meta.sizeBytes)
@@ -370,6 +555,11 @@ class LocalShareClient(
                     BufferedOutputStream(FileOutputStream(partFile, isPartial), LocalShareStorage.STREAM_BUFFER_SIZE).use { out ->
                         while (true) {
                             currentCoroutineContext().ensureActive()
+                            while (pausedFlag.get()) {
+                                currentCoroutineContext().ensureActive()
+                                out.flush()
+                                delay(80L)
+                            }
                             val read = input.read(buffer)
                             if (read <= 0) break
                             out.write(buffer, 0, read)
@@ -385,7 +575,7 @@ class LocalShareClient(
                     }
                 }
 
-                if (meta.sizeBytes > 0L && partFile.length() != meta.sizeBytes) {
+                if (partFile.length() != meta.sizeBytes) {
                     return Result.failure(
                         IOException("Connection interrupted (${LocalShareFormatters.formatBytes(partFile.length())} of ${LocalShareFormatters.formatBytes(meta.sizeBytes)} received). Tap Retry to resume.")
                     )
@@ -410,6 +600,23 @@ class LocalShareClient(
             Result.failure(IOException(formatNetworkError(payload.ipAddress, e)))
         } finally {
             activeCall.set(null)
+        }
+    }
+
+    private fun buildFolderProgress(items: List<LocalFileProgress>): List<FolderTransferProgress> {
+        val grouped = LinkedHashMap<String, MutableList<LocalFileProgress>>()
+        items.forEach { fp ->
+            val top = TransferPathUtils.topLevelFolderName(fp.effectiveRelativePath) ?: return@forEach
+            grouped.getOrPut(top) { mutableListOf() }.add(fp)
+        }
+        return grouped.map { (name, list) ->
+            FolderTransferProgress(
+                folderName = name,
+                completedFiles = list.count { it.status == TransferItemStatus.COMPLETED || it.verified },
+                totalFiles = list.size,
+                transferredBytes = list.sumOf { it.transferredBytes },
+                totalBytes = list.sumOf { it.sizeBytes }
+            )
         }
     }
 
@@ -441,5 +648,9 @@ class LocalShareClient(
         is SocketTimeoutException ->
             "Connection to $ip timed out. Check Wi-Fi signal or router client isolation."
         else -> e.message ?: "Unable to connect to $ip."
+    }
+
+    companion object {
+        private const val MAX_FILE_RETRIES = 3
     }
 }

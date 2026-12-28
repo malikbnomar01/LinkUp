@@ -159,8 +159,11 @@ class LocalShareSystemTest {
         val docs = LocalShareFileBrowser.loadCategory(context, LocalBrowserCategory.DOCUMENTS, vols)
         assertTrue(docs.any { it.name == "report.pdf" })
 
+        val apps = LocalShareFileBrowser.loadCategory(context, LocalBrowserCategory.APPLICATIONS, vols)
+        assertTrue(apps.any { it.name == "app.apk" })
+
         val other = LocalShareFileBrowser.loadCategory(context, LocalBrowserCategory.OTHER, vols)
-        assertTrue(other.any { it.name == "app.apk" })
+        assertFalse(other.any { it.name == "app.apk" })
 
         val roots = LocalShareFileBrowser.loadCategory(context, LocalBrowserCategory.FOLDERS, vols, null)
         assertEquals(1, roots.size)

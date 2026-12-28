@@ -26,10 +26,16 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,6 +74,9 @@ import com.example.localshare.model.LocalShareStage
 import com.example.localshare.model.LocalTransferProgress
 import com.example.localshare.model.LocalTransferRole
 import com.example.localshare.model.LocalTransferStatus
+import com.example.sharecore.TransferItemStatus
+import com.example.sharecore.ui.InsufficientStorageBanner
+import com.example.sharecore.ui.TransferConflictDialog
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.theme.DarkElectricBlue
 import com.example.ui.theme.GoldenPrimary
@@ -78,8 +87,9 @@ import com.example.ui.theme.LocalIsGoldenTheme
 /**
  * Rebuilt LinkUp Share (strictly local encrypted TLS Wi-Fi / Hotspot sharing).
  * - Home screen intentionally shows ONLY two main buttons: Send and Receive.
- * - Send immediately opens the full multi-category real file browser.
- * - Continue opens the Device Connection page (QR code + Nearby Wi-Fi receivers).
+ * - Live VIP membership speed badge (Normal: 3 Mbps max / VIP: Unlimited) on outgoing transfers.
+ * - Native folder hierarchy sharing (including empty folders), pause/resume, per-file retry,
+ *   conflict confirmation, and foreground service background execution.
  */
 @Composable
 fun LocalShareScreen(
@@ -88,6 +98,7 @@ fun LocalShareScreen(
     onOpenFolder: (String) -> Unit = {},
     initialStagedFilePaths: List<Pair<String, String>> = emptyList(),
     initialStage: LocalShareStage = LocalShareStage.HOME,
+    isVipProvider: () -> Boolean = { false },
     controllerOverride: LocalShareController? = null,
     modifier: Modifier = Modifier
 ) {
@@ -98,7 +109,10 @@ fun LocalShareScreen(
     val onAccent = if (isGolden) Color(0xFF111111) else Color.White
 
     val controller = remember(controllerOverride) {
-        controllerOverride ?: LocalShareController(context.applicationContext)
+        controllerOverride ?: LocalShareController(
+            context = context.applicationContext,
+            isVipProvider = isVipProvider
+        )
     }
 
     DisposableEffect(controller, controllerOverride) {
@@ -132,10 +146,13 @@ fun LocalShareScreen(
     val qrBitmap by controller.qrBitmap.collectAsState()
     val payload by controller.activePayload.collectAsState()
     val incomingManifest by controller.incomingManifest.collectAsState()
+    val pendingConflicts by controller.pendingConflicts.collectAsState()
+    val availableStorageBytes by controller.availableStorageBytes.collectAsState()
     val progress by controller.progress.collectAsState()
     val completedFiles by controller.completedFiles.collectAsState()
     val errorMessage by controller.errorMessage.collectAsState()
     val isBusy by controller.isBusy.collectAsState()
+    val isPaused by controller.isPaused.collectAsState()
     val retryRole by controller.retryAction.collectAsState()
 
     LaunchedEffect(stage) {
@@ -148,6 +165,15 @@ fun LocalShareScreen(
         if (!controller.navigateBack()) {
             onBack()
         }
+    }
+
+    if (pendingConflicts.isNotEmpty()) {
+        TransferConflictDialog(
+            conflicts = pendingConflicts,
+            accent = accent,
+            onAccent = onAccent,
+            onResolve = { resolution -> controller.resolveConflictsAndAccept(resolution) }
+        )
     }
 
     ToolPageLayout(
@@ -196,7 +222,9 @@ fun LocalShareScreen(
                     onRemoveSelected = { controller.removeSelectedFile(it) },
                     onClearSelection = { controller.clearSelectedFiles() },
                     onRefreshBrowser = { controller.refreshBrowser() },
-                    onContinue = { controller.startSendingWithQr() }
+                    onContinue = { controller.startSendingWithQr() },
+                    onSystemFilesPicked = { uris -> controller.addSelectedUris(uris) },
+                    onSystemFolderPicked = { treeUri -> controller.addSelectedFolderTreeUri(treeUri) }
                 )
             }
 
@@ -208,6 +236,7 @@ fun LocalShareScreen(
                     connectingStatus = connectingDeviceName,
                     errorText = errorMessage,
                     ipAddress = payload?.ipAddress.orEmpty(),
+                    isVipUnlimited = controller.isVipUnlimitedNow,
                     isBusy = isBusy,
                     accent = accent,
                     onSelectNearbyDevice = { controller.sendOfferToNearbyDevice(it) },
@@ -220,7 +249,11 @@ fun LocalShareScreen(
             LocalShareStage.RECEIVER_PROGRESS -> {
                 LocalShareProgressView(
                     progress = progress,
+                    isPaused = isPaused,
                     accent = accent,
+                    onPause = { controller.pauseTransfer() },
+                    onResume = { controller.resumeTransfer() },
+                    onRetryFile = { fileId -> controller.retryFailedFile(fileId) },
                     onCancel = { controller.cancelActiveTransfer() }
                 )
             }
@@ -239,6 +272,7 @@ fun LocalShareScreen(
                 if (manifest != null) {
                     LocalShareConfirmView(
                         manifest = manifest,
+                        availableStorageBytes = availableStorageBytes,
                         accent = accent,
                         onAccent = onAccent,
                         onAccept = { controller.acceptIncoming() },
@@ -335,13 +369,21 @@ private fun LocalShareConnectView(
     connectingStatus: String?,
     errorText: String,
     ipAddress: String,
+    isVipUnlimited: Boolean,
     isBusy: Boolean,
     accent: Color,
     onSelectNearbyDevice: (LocalNearbyDevice) -> Unit,
     onBackToSelection: () -> Unit,
     onCancel: () -> Unit
 ) {
-    val totalBytes = selectedFiles.sumOf { it.sizeBytes }
+    val totalBytes = selectedFiles.fold(0L) { acc, f -> acc + f.sizeBytes }
+    val folderCount = selectedFiles.count { it.isFolder }
+    val fileCount = selectedFiles.count { !it.isFolder }
+    val readyText = when {
+        folderCount > 0 && fileCount > 0 -> "$folderCount folder(s), $fileCount file(s) ready"
+        folderCount > 0 -> "$folderCount folder(s) ready"
+        else -> "${selectedFiles.size} file${if (selectedFiles.size == 1) "" else "s"} ready"
+    }
 
     Column(
         modifier = Modifier
@@ -352,7 +394,6 @@ private fun LocalShareConnectView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Selected files & total size summary
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -369,7 +410,7 @@ private fun LocalShareConnectView(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${selectedFiles.size} file${if (selectedFiles.size == 1) "" else "s"} ready",
+                        text = readyText,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -391,7 +432,9 @@ private fun LocalShareConnectView(
             }
         }
 
-        // QR Code section
+        // Live VIP speed tier indicator (actual throttle enforced on server stream)
+        SpeedTierBadge(isVipUnlimited = isVipUnlimited, accent = accent)
+
         Text(
             text = "Scan to receive",
             fontSize = 16.sp,
@@ -450,7 +493,6 @@ private fun LocalShareConnectView(
             )
         }
 
-        // Nearby Wi-Fi receivers (discovered via mDNS/NSD)
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -555,13 +597,47 @@ private fun LocalShareConnectView(
 }
 
 @Composable
+private fun SpeedTierBadge(isVipUnlimited: Boolean, accent: Color) {
+    val bgColor = if (isVipUnlimited) GoldenPrimary.copy(alpha = 0.16f) else accent.copy(alpha = 0.10f)
+    val contentColor = if (isVipUnlimited) GoldenPrimary else accent
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = bgColor,
+        modifier = Modifier.testTag("local_share_speed_badge")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = if (isVipUnlimited) Icons.Default.WorkspacePremium else Icons.Default.Speed,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = if (isVipUnlimited) "VIP Speed: Unlimited" else "Standard Speed: Max 3 Mbps",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor
+            )
+        }
+    }
+}
+
+@Composable
 private fun LocalShareConfirmView(
     manifest: LocalShareManifest,
+    availableStorageBytes: Long,
     accent: Color,
     onAccent: Color,
     onAccept: () -> Unit,
     onDecline: () -> Unit
 ) {
+    val hasInsufficientSpace = availableStorageBytes in 0L until manifest.totalBytes
+    val folderNames = manifest.folderNames
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -575,6 +651,13 @@ private fun LocalShareConfirmView(
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground
         )
+
+        if (hasInsufficientSpace) {
+            InsufficientStorageBanner(
+                requiredBytes = manifest.totalBytes,
+                availableBytes = availableStorageBytes
+            )
+        }
 
         Surface(
             shape = RoundedCornerShape(14.dp),
@@ -590,12 +673,21 @@ private fun LocalShareConfirmView(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Total (${manifest.files.size} file${if (manifest.files.size == 1) "" else "s"})",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Total (${manifest.files.size} file${if (manifest.files.size == 1) "" else "s"})",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (folderNames.isNotEmpty() || manifest.emptyFolders.isNotEmpty()) {
+                        Text(
+                            text = "${folderNames.size} folder(s) • structure preserved",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 Text(
                     text = LocalShareFormatters.formatBytes(manifest.totalBytes),
                     fontSize = 15.sp,
@@ -612,6 +704,7 @@ private fun LocalShareConfirmView(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(manifest.files, key = { it.id }) { file ->
+                val hasParent = file.effectiveRelativePath.contains('/')
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -624,20 +717,30 @@ private fun LocalShareConfirmView(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Default.InsertDriveFile,
+                            imageVector = if (hasParent) Icons.Default.Folder else Icons.Default.InsertDriveFile,
                             contentDescription = null,
                             tint = accent,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = file.name,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = file.name,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (hasParent) {
+                                Text(
+                                    text = file.effectiveRelativePath,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = LocalShareFormatters.formatBytes(file.sizeBytes),
@@ -665,6 +768,7 @@ private fun LocalShareConfirmView(
             }
             Button(
                 onClick = onAccept,
+                enabled = !hasInsufficientSpace,
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
                 modifier = Modifier
@@ -681,23 +785,36 @@ private fun LocalShareConfirmView(
 @Composable
 private fun LocalShareProgressView(
     progress: LocalTransferProgress,
+    isPaused: Boolean,
     accent: Color,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRetryFile: (String) -> Unit,
     onCancel: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp)
             .testTag("local_share_progress"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            text = if (progress.role == LocalTransferRole.SENDER) "Sending…" else "Receiving…",
+            text = when {
+                isPaused || progress.status == LocalTransferStatus.PAUSED -> "Paused"
+                progress.role == LocalTransferRole.SENDER -> "Sending…"
+                else -> "Receiving…"
+            },
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground
         )
+
+        if (progress.role == LocalTransferRole.SENDER) {
+            SpeedTierBadge(isVipUnlimited = progress.isVipUnlimited, accent = accent)
+        }
 
         Text(
             text = "${progress.percent}%",
@@ -735,50 +852,171 @@ private fun LocalShareProgressView(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Transferred", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        LocalShareFormatters.formatBytes(progress.transferredBytes),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Remaining", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        LocalShareFormatters.formatBytes(progress.remainingBytes),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
+                ProgressMetricRow("Transferred", LocalShareFormatters.formatBytes(progress.transferredBytes))
+                ProgressMetricRow("Remaining", LocalShareFormatters.formatBytes(progress.remainingBytes))
+                ProgressMetricRow(
+                    "Items",
+                    "${progress.completedCount} done • ${progress.pendingCount} left" +
+                        if (progress.failedCount > 0) " • ${progress.failedCount} failed" else ""
+                )
                 if (progress.bytesPerSecond > 0L) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Speed", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            "${LocalShareFormatters.formatBytes(progress.bytesPerSecond)}/s",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = accent
-                        )
+                    ProgressMetricRow(
+                        "Speed",
+                        LocalShareFormatters.formatSpeed(progress.bytesPerSecond),
+                        valueColor = accent
+                    )
+                }
+                if (progress.etaSeconds != null && progress.status == LocalTransferStatus.TRANSFERRING) {
+                    ProgressMetricRow("ETA", LocalShareFormatters.formatEta(progress.etaSeconds))
+                }
+            }
+        }
+
+        // Folder-level progress breakdown when sharing nested directories
+        if (progress.folderProgress.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Folders",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    progress.folderProgress.forEach { fp ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = fp.folderName,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${fp.completedFiles}/${fp.totalFiles}",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { fp.fraction },
+                                color = accent,
+                                trackColor = accent.copy(alpha = 0.16f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Show failed files with individual retry buttons
+        val failedItems = progress.files.filter { it.status == TransferItemStatus.FAILED }
+        if (failedItems.isNotEmpty() && progress.role == LocalTransferRole.RECEIVER) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("Failed items", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                    failedItems.forEach { item ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = item.name,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = { onRetryFile(item.fileId) },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Retry", fontSize = 12.sp)
+                            }
+                        }
                     }
                 }
             }
         }
 
         if (progress.status != LocalTransferStatus.COMPLETED) {
-            OutlinedButton(
-                onClick = onCancel,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("local_share_cancel_transfer_btn")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Cancel", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+                OutlinedButton(
+                    onClick = if (isPaused || progress.status == LocalTransferStatus.PAUSED) onResume else onPause,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("local_share_pause_resume_btn")
+                ) {
+                    Icon(
+                        imageVector = if (isPaused || progress.status == LocalTransferStatus.PAUSED) {
+                            Icons.Default.PlayArrow
+                        } else {
+                            Icons.Default.Pause
+                        },
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isPaused || progress.status == LocalTransferStatus.PAUSED) "Resume" else "Pause",
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent
+                    )
+                }
+                OutlinedButton(
+                    onClick = onCancel,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("local_share_cancel_transfer_btn")
+                ) {
+                    Text("Cancel", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ProgressMetricRow(
+    label: String,
+    value: String,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = valueColor)
     }
 }
 
@@ -813,7 +1051,7 @@ private fun LocalShareCompletedView(
             color = MaterialTheme.colorScheme.onBackground
         )
 
-        val totalBytes = files.sumOf { it.sizeBytes }
+        val totalBytes = files.fold(0L) { acc, f -> acc + f.sizeBytes }
         Text(
             text = "${files.size} file${if (files.size == 1) "" else "s"} • ${LocalShareFormatters.formatBytes(totalBytes)}",
             fontSize = 14.sp,

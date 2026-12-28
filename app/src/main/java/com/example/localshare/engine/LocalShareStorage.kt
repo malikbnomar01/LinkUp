@@ -7,6 +7,11 @@ import android.provider.OpenableColumns
 import com.example.data.local.LinkupFolderCategory
 import com.example.data.local.LinkupStorageManager
 import com.example.localshare.model.LocalSelectedFile
+import com.example.localshare.model.LocalShareManifest
+import com.example.sharecore.ConflictResolution
+import com.example.sharecore.FolderScanner
+import com.example.sharecore.TransferConflict
+import com.example.sharecore.TransferPathUtils
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -16,7 +21,7 @@ import java.util.UUID
 
 /**
  * Streaming-only storage helpers for LinkUp Share (local).
- * Never loads entire files into RAM. Saves received files strictly inside Linkup/received.
+ * Never loads entire files into RAM. Saves received files & nested folders strictly inside Linkup/received.
  */
 object LocalShareStorage {
 
@@ -30,15 +35,14 @@ object LocalShareStorage {
         return dir
     }
 
-    fun sanitizeFileName(raw: String): String {
-        var name = raw.trim().replace('\\', '/').substringAfterLast('/')
-        name = name.replace("..", "")
-        name = name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]"), "_").trim()
-        if (name.isBlank() || name == ".") {
-            name = "file_${System.currentTimeMillis()}"
-        }
-        return name
-    }
+    fun sanitizeFileName(raw: String): String =
+        TransferPathUtils.sanitizeFileName(raw, "file")
+
+    fun sanitizeRelativePath(raw: String, fallbackName: String = "file"): String =
+        TransferPathUtils.sanitizeRelativePath(raw, fallbackName)
+
+    fun sanitizeFolderRelativePath(raw: String): String =
+        TransferPathUtils.sanitizeFolderRelativePath(raw)
 
     fun getPartialFile(receivedDir: File, transferId: String, fileId: String): File {
         val partDir = File(receivedDir, PARTIAL_DIR_NAME).apply { mkdirs() }
@@ -47,9 +51,62 @@ object LocalShareStorage {
         return File(partDir, "${safeTid}_${safeFid}.part")
     }
 
+    fun deletePartialFilesForTransfer(receivedDir: File, transferId: String) {
+        val partDir = File(receivedDir, PARTIAL_DIR_NAME)
+        if (!partDir.exists() || !partDir.isDirectory) return
+        val prefix = "${sanitizeFileName(transferId).take(40)}_"
+        partDir.listFiles()?.forEach { f ->
+            if (f.name.startsWith(prefix) && f.name.endsWith(".part")) {
+                runCatching { f.delete() }
+            }
+        }
+        cleanupPartialDirIfEmpty(receivedDir)
+    }
+
     fun createUniqueDestination(receivedDir: File, rawFileName: String): File {
         val clean = sanitizeFileName(rawFileName)
         return LinkupStorageManager.resolveUniqueFile(receivedDir, clean)
+    }
+
+    fun detectConflicts(receivedDir: File, manifest: LocalShareManifest): List<TransferConflict> {
+        return TransferPathUtils.detectConflicts(
+            receivedDir = receivedDir,
+            relativePaths = manifest.files.map { it.effectiveRelativePath },
+            emptyFolders = manifest.emptyFolders
+        )
+    }
+
+    fun resolveDestinationForRelativePath(
+        receivedDir: File,
+        relativePath: String,
+        resolution: ConflictResolution,
+        topLevelFolderRemap: MutableMap<String, String>
+    ): File = TransferPathUtils.resolveDestinationFile(
+        receivedDir = receivedDir,
+        relativePath = relativePath,
+        resolution = resolution,
+        topLevelFolderRemap = topLevelFolderRemap
+    )
+
+    fun recreateEmptyFolders(
+        receivedDir: File,
+        emptyFolders: List<String>,
+        resolution: ConflictResolution,
+        topLevelFolderRemap: MutableMap<String, String>
+    ): Int {
+        var created = 0
+        for (raw in emptyFolders) {
+            val target = TransferPathUtils.resolveDestinationEmptyFolder(
+                receivedDir = receivedDir,
+                emptyFolderRelPath = raw,
+                resolution = resolution,
+                topLevelFolderRemap = topLevelFolderRemap
+            ) ?: continue
+            if (target.exists() || target.mkdirs()) {
+                created++
+            }
+        }
+        return created
     }
 
     fun notifyMediaScanner(context: Context, file: File) {
@@ -85,6 +142,71 @@ object LocalShareStorage {
         }
     }
 
+    fun expandSelectionToFilesAndEmptyFolders(
+        context: Context,
+        selected: List<LocalSelectedFile>,
+        isCancelled: () -> Boolean = { false }
+    ): Pair<List<LocalSelectedFile>, List<String>> {
+        val expandedFiles = ArrayList<LocalSelectedFile>()
+        val seenKeys = HashSet<String>()
+        val emptyFolders = LinkedHashSet<String>()
+
+        for (item in selected) {
+            if (isCancelled()) break
+            if (item.isFolder) {
+                val scanned = when {
+                    !item.filePath.isNullOrBlank() && File(item.filePath).isDirectory -> {
+                        FolderScanner.scanFolder(
+                            rootDir = File(item.filePath),
+                            mimeGuesser = { LocalShareFileBrowser.guessMimeType(it) },
+                            isCancelled = isCancelled
+                        )
+                    }
+                    item.uri != null -> {
+                        FolderScanner.scanDocumentTree(
+                            context = context,
+                            treeUri = item.uri,
+                            mimeGuesser = { LocalShareFileBrowser.guessMimeType(it) },
+                            isCancelled = isCancelled
+                        )
+                    }
+                    else -> null
+                }
+                if (scanned != null) {
+                    emptyFolders.addAll(scanned.emptyFolders)
+                    for (entry in scanned.files) {
+                        val key = entry.filePath ?: entry.uri?.toString() ?: entry.relativePath
+                        if (seenKeys.add(key)) {
+                            expandedFiles.add(
+                                LocalSelectedFile(
+                                    id = UUID.randomUUID().toString(),
+                                    name = entry.name,
+                                    sizeBytes = entry.sizeBytes,
+                                    mimeType = entry.mimeType,
+                                    uri = entry.uri,
+                                    filePath = entry.filePath,
+                                    sourceKey = key,
+                                    relativePath = entry.relativePath,
+                                    isFolder = false
+                                )
+                            )
+                        }
+                    }
+                }
+            } else {
+                val key = item.filePath ?: item.uri?.toString() ?: item.dedupKey
+                if (seenKeys.add(key)) {
+                    expandedFiles.add(
+                        item.copy(
+                            relativePath = sanitizeRelativePath(item.effectiveRelativePath, item.name)
+                        )
+                    )
+                }
+            }
+        }
+        return expandedFiles to emptyFolders.toList()
+    }
+
     fun resolveSelectedFileFromUri(context: Context, uri: Uri): LocalSelectedFile? {
         return try {
             var displayName = ""
@@ -113,12 +235,14 @@ object LocalShareStorage {
             }
             val mime = context.contentResolver.getType(uri)?.ifBlank { "application/octet-stream" }
                 ?: "application/octet-stream"
+            val clean = sanitizeFileName(displayName)
             LocalSelectedFile(
                 id = UUID.randomUUID().toString(),
-                name = sanitizeFileName(displayName),
+                name = clean,
                 sizeBytes = sizeBytes.coerceAtLeast(0L),
                 mimeType = mime,
-                uri = uri
+                uri = uri,
+                relativePath = clean
             )
         } catch (_: Exception) {
             null
@@ -127,13 +251,32 @@ object LocalShareStorage {
 
     fun resolveSelectedFileFromPath(filePath: String, mimeType: String = "application/octet-stream"): LocalSelectedFile? {
         val file = File(filePath)
-        if (!file.exists() || !file.isFile || !file.canRead()) return null
+        if (!file.exists() || !file.canRead()) return null
+        if (file.isDirectory) {
+            val summary = FolderScanner.computeFolderSummary(file.absolutePath)
+            val clean = TransferPathUtils.sanitizeFileName(file.name, "folder")
+            return LocalSelectedFile(
+                id = UUID.randomUUID().toString(),
+                name = clean,
+                sizeBytes = summary.totalBytes,
+                mimeType = "inode/directory",
+                filePath = file.absolutePath,
+                sourceKey = file.absolutePath,
+                relativePath = clean,
+                isFolder = true,
+                folderFileCount = summary.fileCount,
+                folderEmptyCount = summary.emptyFolderCount
+            )
+        }
+        val clean = sanitizeFileName(file.name)
         return LocalSelectedFile(
             id = UUID.randomUUID().toString(),
-            name = sanitizeFileName(file.name),
+            name = clean,
             sizeBytes = file.length().coerceAtLeast(0L),
-            mimeType = mimeType.ifBlank { "application/octet-stream" },
-            filePath = file.absolutePath
+            mimeType = mimeType.ifBlank { LocalShareFileBrowser.guessMimeType(clean) },
+            filePath = file.absolutePath,
+            sourceKey = file.absolutePath,
+            relativePath = clean
         )
     }
 
@@ -153,7 +296,7 @@ object LocalShareStorage {
     }
 
     /**
-     * Streams the file to compute both exact byte size and SHA-256 without buffering it in memory.
+     * Streams the file to compute both exact 64-bit byte size and SHA-256 without buffering it in memory.
      */
     fun computeSizeAndSha256(context: Context, item: LocalSelectedFile): Pair<Long, String> {
         val md = MessageDigest.getInstance("SHA-256")

@@ -6,8 +6,10 @@ import com.example.remoteshare.model.RemoteGeneratedLink
 import com.example.remoteshare.model.RemoteShareException
 import com.example.remoteshare.model.RemoteShareFileInfo
 import com.example.remoteshare.model.RemoteShareInfo
+import com.example.sharecore.TransferPathUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -24,6 +26,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 data class CreatedRemoteUpload(
@@ -31,7 +34,8 @@ data class CreatedRemoteUpload(
     val sessionId: String,
     val uploadToken: String,
     val chunkSizeBytes: Int,
-    val files: List<RemoteShareFileInfo>
+    val files: List<RemoteShareFileInfo>,
+    val emptyFolders: List<String> = emptyList()
 )
 
 data class ParsedRemoteLink(
@@ -41,9 +45,10 @@ data class ParsedRemoteLink(
 
 /**
  * Strict HTTPS client for the real LinkUp Remote Share backend (`remote-share-backend/server.js`).
- * - Zero embedded secrets or API keys. Server base URL comes strictly from BuildConfig/Secrets.
+ * - Preserves nested folder structure (`relativePath`) and empty folders (`emptyFolders`).
  * - Supports chunked resumable uploads, SHA-256 verification, Range resumable downloads,
- *   expiration validation, and immediate sender deletion.
+ *   pause/resume gating, expiration validation, and immediate sender deletion.
+ * - NO artificial speed limit or file/folder size limit.
  */
 class RemoteShareHttpClient(
     private val baseUrlProvider: () -> String = { BuildConfig.LINKUP_REMOTE_SHARE_BASE_URL },
@@ -58,9 +63,15 @@ class RemoteShareHttpClient(
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val binaryType = "application/octet-stream".toMediaType()
     private val activeCall = AtomicReference<Call?>(null)
+    private val pausedFlag = AtomicBoolean(false)
 
     fun cancelActiveCall() {
+        pausedFlag.set(false)
         activeCall.getAndSet(null)?.cancel()
+    }
+
+    fun setPaused(paused: Boolean) {
+        pausedFlag.set(paused)
     }
 
     fun getConfiguredBaseUrl(): String? {
@@ -136,16 +147,19 @@ class RemoteShareHttpClient(
 
     suspend fun createUploadSession(
         files: List<RemoteShareFileInfo>,
+        emptyFolders: List<String> = emptyList(),
         ttlMs: Long = MAX_TTL_MS
     ): Result<CreatedRemoteUpload> = withContext(Dispatchers.IO) {
         val baseUrl = getConfiguredBaseUrl() ?: return@withContext Result.failure(notConfiguredError())
         val payload = JSONObject().apply {
             put("ttlMs", ttlMs.coerceIn(60_000L, MAX_TTL_MS))
+            put("emptyFolders", JSONArray(emptyFolders))
             put("files", JSONArray().apply {
                 files.forEach { f ->
                     put(JSONObject().apply {
                         put("clientFileId", f.clientFileId)
                         put("fileName", f.name)
+                        put("relativePath", f.effectiveRelativePath)
                         put("sizeBytes", f.sizeBytes)
                         put("mimeType", f.mimeType)
                         if (f.sha256.isNotBlank()) put("sha256", f.sha256)
@@ -163,7 +177,8 @@ class RemoteShareHttpClient(
                 sessionId = json.getString("sessionId"),
                 uploadToken = json.getString("uploadToken"),
                 chunkSizeBytes = json.optInt("chunkSizeBytes", DEFAULT_CHUNK_BYTES).coerceIn(64 * 1024, 4 * 1024 * 1024),
-                files = parseFiles(json.optJSONArray("files"))
+                files = parseFiles(json.optJSONArray("files")),
+                emptyFolders = parseStringArray(json.optJSONArray("emptyFolders"))
             )
         }
     }
@@ -258,7 +273,8 @@ class RemoteShareHttpClient(
                 totalBytes = json.optLong("totalBytes", files.sumOf { it.sizeBytes }),
                 expiresAtMs = json.optLong("expiresAt", 0L),
                 remainingMs = json.optLong("remainingMs", 0L),
-                files = files
+                files = files,
+                emptyFolders = parseStringArray(json.optJSONArray("emptyFolders"))
             )
         }
     }
@@ -286,7 +302,21 @@ class RemoteShareHttpClient(
         if (partFile.exists() && partFile.length() > file.sizeBytes) {
             partFile.delete()
         }
-        if (partFile.exists() && partFile.length() == file.sizeBytes && file.sizeBytes > 0L) {
+        if (file.sizeBytes == 0L) {
+            if (!partFile.exists()) partFile.createNewFile()
+            if (file.sha256.isNotBlank()) {
+                val actual = RemoteShareStorage.sha256File(partFile)
+                if (!actual.equals(file.sha256, ignoreCase = true)) {
+                    partFile.delete()
+                    return@withContext Result.failure(
+                        RemoteShareException(RemoteErrorReason.INTEGRITY_FAILED, "Integrity check failed for ${file.name}.")
+                    )
+                }
+            }
+            onBytes(0L)
+            return@withContext Result.success(partFile)
+        }
+        if (partFile.exists() && partFile.length() == file.sizeBytes) {
             val actual = RemoteShareStorage.sha256File(partFile)
             if (file.sha256.isBlank() || actual.equals(file.sha256, ignoreCase = true)) {
                 onBytes(file.sizeBytes)
@@ -329,6 +359,11 @@ class RemoteShareHttpClient(
                     BufferedOutputStream(FileOutputStream(partFile, append), RemoteShareStorage.BUFFER_SIZE).use { out ->
                         while (true) {
                             currentCoroutineContext().ensureActive()
+                            while (pausedFlag.get()) {
+                                currentCoroutineContext().ensureActive()
+                                out.flush()
+                                delay(100L)
+                            }
                             val read = input.read(buf)
                             if (read <= 0) break
                             out.write(buf, 0, read)
@@ -344,7 +379,7 @@ class RemoteShareHttpClient(
                     }
                 }
 
-                if (file.sizeBytes > 0L && partFile.length() != file.sizeBytes) {
+                if (partFile.length() != file.sizeBytes) {
                     return@withContext Result.failure(
                         RemoteShareException(
                             RemoteErrorReason.NETWORK_INTERRUPTED,
@@ -438,18 +473,34 @@ class RemoteShareHttpClient(
         return buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
+                val cleanName = RemoteShareStorage.sanitizeName(o.optString("fileName", "shared_file"))
+                val relPath = RemoteShareStorage.sanitizeRelativePath(
+                    o.optString("relativePath", cleanName),
+                    cleanName
+                )
                 add(
                     RemoteShareFileInfo(
                         fileId = o.optString("fileId"),
                         clientFileId = o.optString("clientFileId"),
-                        name = RemoteShareStorage.sanitizeName(o.optString("fileName", "shared_file")),
+                        name = TransferPathUtils.leafName(relPath).ifBlank { cleanName },
                         sizeBytes = o.optLong("sizeBytes", 0L).coerceAtLeast(0L),
                         mimeType = o.optString("mimeType", "application/octet-stream"),
                         sha256 = o.optString("sha256", ""),
                         receivedBytes = o.optLong("receivedBytes", 0L).coerceAtLeast(0L),
-                        complete = o.optBoolean("complete", false)
+                        complete = o.optBoolean("complete", false),
+                        relativePath = relPath
                     )
                 )
+            }
+        }
+    }
+
+    private fun parseStringArray(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val clean = RemoteShareStorage.sanitizeFolderRelativePath(arr.optString(i))
+                if (clean.isNotEmpty()) add(clean)
             }
         }
     }

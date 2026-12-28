@@ -11,12 +11,25 @@ import com.example.localshare.model.LocalManifestFile
 import com.example.localshare.model.LocalNearbyDevice
 import com.example.localshare.model.LocalQrPayload
 import com.example.localshare.model.LocalSelectedFile
+import com.example.localshare.model.LocalShareFormatters
 import com.example.localshare.model.LocalShareManifest
 import com.example.localshare.model.LocalShareStage
 import com.example.localshare.model.LocalStorageVolume
 import com.example.localshare.model.LocalTransferProgress
 import com.example.localshare.model.LocalTransferRole
 import com.example.localshare.model.LocalTransferStatus
+import com.example.share.model.TransferDirection
+import com.example.share.model.TransferProgressSnapshot
+import com.example.share.model.TransferState
+import com.example.share.service.LinkUpShareTransferService
+import com.example.share.service.TransferServiceBridge
+import com.example.sharecore.ConflictResolution
+import com.example.sharecore.FolderScanner
+import com.example.sharecore.TransferCheckpoint
+import com.example.sharecore.TransferCheckpointStore
+import com.example.sharecore.TransferConflict
+import com.example.sharecore.TransferItemStatus
+import com.example.sharecore.TransferSpeedMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,15 +45,21 @@ import java.util.UUID
 
 /**
  * Self-contained controller for the rebuilt local-only LinkUp Share system.
- * Uses ephemeral TLS 1.2/1.3 with SHA-256 certificate pinning (zero CLEARTEXT errors),
- * full multi-category file browsing, QR pairing, and NSD nearby Wi-Fi receiver discovery.
+ * - Uses ephemeral TLS 1.2/1.3 with SHA-256 certificate pinning.
+ * - Full universal multi-category file & folder browser (incl. nested & empty folders).
+ * - Live VIP membership speed control (3 Mbps Normal / Unlimited VIP) on outgoing transfers.
+ * - Foreground service integration (LinkUpShareTransferService) with Pause / Resume / Cancel.
+ * - Safe overwrite conflict confirmation (Keep Both / Overwrite / Cancel).
+ * - Resumable Range downloads, checkpoint persistence, and per-file failed retries.
  */
 class LocalShareController(
     private val context: Context,
-    private val allowLoopback: Boolean = false
+    private val allowLoopback: Boolean = false,
+    private val isVipProvider: () -> Boolean = { false }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val client = LocalShareClient(context, allowLoopback = allowLoopback)
+    private val checkpointStore = TransferCheckpointStore(context)
 
     private var activeServer: LocalShareServer? = null
     private var senderNsdHandle: LocalShareNetwork.NsdRegistrationHandle? = null
@@ -50,10 +69,16 @@ class LocalShareController(
     private var activeJob: Job? = null
     private var browserJob: Job? = null
 
+    private var completedReceiverFileIds: MutableSet<String> = mutableSetOf()
+    private var topLevelFolderRemap: MutableMap<String, String> = mutableMapOf()
+    private var receiverCompletedRecords: MutableList<LocalCompletedFile> = mutableListOf()
+    private var chosenConflictResolution: ConflictResolution = ConflictResolution.KEEP_BOTH
+    private var lastTransferId: String = ""
+
     private val _stage = MutableStateFlow(LocalShareStage.HOME)
     val stage: StateFlow<LocalShareStage> = _stage.asStateFlow()
 
-    // --- File browser state (preserved when navigating back from Connect page!) ---
+    // --- File browser state ---
     private val _browserCategory = MutableStateFlow(LocalBrowserCategory.PICTURES)
     val browserCategory: StateFlow<LocalBrowserCategory> = _browserCategory.asStateFlow()
 
@@ -94,7 +119,19 @@ class LocalShareController(
     private val _incomingManifest = MutableStateFlow<LocalShareManifest?>(null)
     val incomingManifest: StateFlow<LocalShareManifest?> = _incomingManifest.asStateFlow()
 
-    private val _progress = MutableStateFlow(LocalTransferProgress(role = LocalTransferRole.SENDER))
+    private val _pendingConflicts = MutableStateFlow<List<TransferConflict>>(emptyList())
+    val pendingConflicts: StateFlow<List<TransferConflict>> = _pendingConflicts.asStateFlow()
+
+    private val _availableStorageBytes = MutableStateFlow<Long>(-1L)
+    val availableStorageBytes: StateFlow<Long> = _availableStorageBytes.asStateFlow()
+
+    private val _progress = MutableStateFlow(
+        LocalTransferProgress(
+            role = LocalTransferRole.SENDER,
+            speedMode = currentSpeedMode(),
+            isVipUnlimited = isVipProvider()
+        )
+    )
     val progress: StateFlow<LocalTransferProgress> = _progress.asStateFlow()
 
     private val _completedFiles = MutableStateFlow<List<LocalCompletedFile>>(emptyList())
@@ -108,6 +145,56 @@ class LocalShareController(
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _isPaused = MutableStateFlow(false)
+    val isPaused: StateFlow<Boolean> = _isPaused.asStateFlow()
+
+    val isVipUnlimitedNow: Boolean
+        get() = isVipProvider()
+
+    fun currentSpeedMode(): TransferSpeedMode =
+        if (isVipProvider()) TransferSpeedMode.UNLIMITED_VIP else TransferSpeedMode.LIMITED_3_MBPS
+
+    private fun registerServiceBridge() {
+        TransferServiceBridge.onPauseRequested = { pauseTransfer() }
+        TransferServiceBridge.onResumeRequested = { resumeTransfer() }
+        TransferServiceBridge.onCancelRequested = { cancelActiveTransfer() }
+    }
+
+    private fun clearServiceBridge() {
+        TransferServiceBridge.onPauseRequested = null
+        TransferServiceBridge.onResumeRequested = null
+        TransferServiceBridge.onCancelRequested = null
+        LinkUpShareTransferService.stop(context)
+    }
+
+    private fun syncForegroundNotification(snap: LocalTransferProgress) {
+        val state = when (snap.status) {
+            LocalTransferStatus.PAUSED -> TransferState.PAUSED
+            LocalTransferStatus.CONNECTING -> TransferState.RECONNECTING
+            LocalTransferStatus.COMPLETED -> TransferState.COMPLETED
+            LocalTransferStatus.FAILED -> TransferState.FAILED
+            LocalTransferStatus.CANCELLED -> TransferState.CANCELLED
+            else -> TransferState.TRANSFERRING
+        }
+        val bridgeSnap = TransferProgressSnapshot(
+            transferId = lastTransferId.ifBlank { "local" },
+            direction = if (snap.role == LocalTransferRole.SENDER) TransferDirection.SEND else TransferDirection.RECEIVE,
+            state = state,
+            currentFileName = snap.currentFileName,
+            currentFileIndex = snap.currentFileIndex,
+            totalFiles = snap.totalFiles,
+            bytesTransferred = snap.transferredBytes,
+            totalBytes = snap.totalBytes,
+            progressPercentage = snap.fraction * 100f,
+            transferSpeedBytesPerSec = snap.bytesPerSecond,
+            estimatedRemainingTimeSeconds = snap.etaSeconds,
+            statusMessage = snap.message,
+            verifiedFilesCount = snap.completedCount,
+            isPaused = snap.status == LocalTransferStatus.PAUSED
+        )
+        LinkUpShareTransferService.startOrUpdate(context, bridgeSnap)
+    }
 
     fun openSendPicker() {
         _errorMessage.value = ""
@@ -181,20 +268,72 @@ class LocalShareController(
     }
 
     fun toggleBrowserItem(item: LocalBrowserItem) {
-        if (item.isDirectory) return
-        val candidate = LocalShareFileBrowser.toSelectedFile(item)
         val existing = _selectedFiles.value
-        val already = existing.firstOrNull { it.dedupKey == candidate.dedupKey || it.dedupKey == item.key }
-        _selectedFiles.value = if (already != null) {
-            existing.filterNot { it.id == already.id }
+        val already = existing.firstOrNull { it.dedupKey == item.key || (!item.path.isBlank() && it.filePath == item.path) }
+        if (already != null) {
+            _selectedFiles.value = existing.filterNot { it.id == already.id }
+            return
+        }
+
+        if (item.isDirectory) {
+            // Compute recursive folder size & counts off the main thread without blocking UI
+            scope.launch {
+                val selectedFolder = withContext(Dispatchers.IO) {
+                    LocalShareFileBrowser.toSelectedFile(item)
+                }
+                val current = _selectedFiles.value
+                if (current.any { it.dedupKey == selectedFolder.dedupKey }) return@launch
+                // Remove any individual files that are already inside this newly selected folder
+                val deduped = current.filterNot { child ->
+                    !child.isFolder && FolderScanner.isPathInsideFolder(child.filePath, selectedFolder.filePath)
+                }
+                _selectedFiles.value = deduped + selectedFolder
+            }
         } else {
-            existing + candidate
+            val candidate = LocalShareFileBrowser.toSelectedFile(item)
+            // Skip duplicate if file already sits inside an already-selected folder
+            if (existing.any { it.isFolder && FolderScanner.isPathInsideFolder(candidate.filePath, it.filePath) }) {
+                return
+            }
+            _selectedFiles.value = existing + candidate
+        }
+    }
+
+    fun addSelectedFolderTreeUri(treeUri: Uri) {
+        scope.launch {
+            _isBusy.value = true
+            val scanned = withContext(Dispatchers.IO) {
+                FolderScanner.scanDocumentTree(
+                    context = context,
+                    treeUri = treeUri,
+                    mimeGuesser = { LocalShareFileBrowser.guessMimeType(it) }
+                )
+            }
+            _isBusy.value = false
+            val folderEntry = LocalSelectedFile(
+                id = UUID.randomUUID().toString(),
+                name = scanned.rootName,
+                sizeBytes = scanned.totalBytes,
+                mimeType = "inode/directory",
+                uri = treeUri,
+                sourceKey = treeUri.toString(),
+                relativePath = scanned.rootName,
+                isFolder = true,
+                folderFileCount = scanned.fileCount,
+                folderEmptyCount = scanned.emptyFolders.size
+            )
+            val existing = _selectedFiles.value
+            if (existing.none { it.dedupKey == folderEntry.dedupKey }) {
+                _selectedFiles.value = existing + folderEntry
+            }
+            _stage.value = LocalShareStage.SENDER_SELECT
         }
     }
 
     fun openReceiveScanner() {
         _errorMessage.value = ""
         _incomingManifest.value = null
+        _pendingConflicts.value = emptyList()
         _activePayload.value = null
         stopSenderServerAndDiscovery()
         _stage.value = LocalShareStage.RECEIVER_SCAN
@@ -273,12 +412,13 @@ class LocalShareController(
     fun startSendingWithQr() {
         val chosen = _selectedFiles.value
         if (chosen.isEmpty()) {
-            _errorMessage.value = "Select at least one file."
+            _errorMessage.value = "Select at least one file or folder."
             return
         }
         stopSenderServerAndDiscovery()
         activeJob?.cancel()
         _isBusy.value = true
+        _isPaused.value = false
         _errorMessage.value = ""
         _retryAction.value = null
         _connectingDeviceName.value = null
@@ -296,36 +436,52 @@ class LocalShareController(
                     return@launch
                 }
 
-                // Stream-compute exact sizes & SHA-256 without loading entire files into RAM
-                val preparedPairs = withContext(Dispatchers.IO) {
-                    chosen.map { file ->
+                // Expand selected folders natively (preserving nested paths & empty folders) and compute SHA-256 streams
+                val (finalSources, manifestFiles, emptyFolders) = withContext(Dispatchers.IO) {
+                    val (expanded, empties) = LocalShareStorage.expandSelectionToFilesAndEmptyFolders(context, chosen)
+                    val preparedPairs = expanded.map { file ->
                         val (size, sha) = LocalShareStorage.computeSizeAndSha256(context, file)
-                        file.copy(sizeBytes = size) to LocalManifestFile(
+                        val relPath = LocalShareStorage.sanitizeRelativePath(file.effectiveRelativePath, file.name)
+                        val safeLeaf = LocalShareStorage.sanitizeFileName(relPath.substringAfterLast('/'))
+                        file.copy(sizeBytes = size, relativePath = relPath) to LocalManifestFile(
                             id = file.id,
-                            name = LocalShareStorage.sanitizeFileName(file.name),
+                            name = safeLeaf,
                             sizeBytes = size,
                             mimeType = file.mimeType,
-                            sha256 = sha
+                            sha256 = sha,
+                            relativePath = relPath
                         )
                     }
+                    Triple(
+                        preparedPairs.map { it.first },
+                        preparedPairs.map { it.second },
+                        empties
+                    )
                 }
-                val finalSources = preparedPairs.map { it.first }
-                val manifestFiles = preparedPairs.map { it.second }
-                val totalBytes = manifestFiles.sumOf { it.sizeBytes }
+
+                val totalBytes = manifestFiles.fold(0L) { acc, f -> acc + f.sizeBytes }
                 val senderName = LocalShareNetwork.getLocalDeviceName()
+                val transferId = UUID.randomUUID().toString()
+                lastTransferId = transferId
                 val manifest = LocalShareManifest(
-                    transferId = UUID.randomUUID().toString(),
+                    transferId = transferId,
                     senderName = senderName,
                     files = manifestFiles,
-                    totalBytes = totalBytes
+                    totalBytes = totalBytes,
+                    emptyFolders = emptyFolders
                 )
 
                 val server = LocalShareServer(
                     context = context,
                     manifest = manifest,
                     sourceFiles = finalSources,
+                    isVipProvider = isVipProvider,
                     onProgressUpdate = { snap ->
                         _progress.value = snap
+                        _isPaused.value = snap.status == LocalTransferStatus.PAUSED
+                        if (snap.status == LocalTransferStatus.TRANSFERRING || snap.status == LocalTransferStatus.PAUSED) {
+                            syncForegroundNotification(snap)
+                        }
                     },
                     onReceiverConnected = {
                         scope.launch { _connectingDeviceName.value = "Receiver connected — waiting for acceptance" }
@@ -334,11 +490,13 @@ class LocalShareController(
                         scope.launch {
                             stopNearbyDiscovery()
                             _connectingDeviceName.value = null
+                            registerServiceBridge()
                             _stage.value = LocalShareStage.SENDER_PROGRESS
                         }
                     },
                     onReceiverDeclined = {
                         scope.launch {
+                            clearServiceBridge()
                             stopSenderServerAndDiscovery()
                             _errorMessage.value = "The receiving device declined the transfer."
                             _retryAction.value = LocalTransferRole.SENDER
@@ -347,12 +505,14 @@ class LocalShareController(
                     },
                     onTransferCompleted = {
                         scope.launch {
+                            clearServiceBridge()
                             _completedFiles.value = manifestFiles.map {
                                 LocalCompletedFile(
                                     name = it.name,
                                     sizeBytes = it.sizeBytes,
                                     savedPath = "",
-                                    sha256Verified = true
+                                    sha256Verified = true,
+                                    relativePath = it.effectiveRelativePath
                                 )
                             }
                             stopSenderServerAndDiscovery()
@@ -378,7 +538,6 @@ class LocalShareController(
                     LocalShareQr.generateQrBitmap(qrUri, 640)
                 }
 
-                // Register sender via NSD and simultaneously discover nearby receivers
                 senderNsdHandle = withContext(Dispatchers.IO) {
                     LocalShareNetwork.registerNsdService(
                         context = context,
@@ -390,14 +549,16 @@ class LocalShareController(
                 }
                 startNearbyReceiverDiscovery(localIp)
 
-                _selectedFiles.value = finalSources
                 _activePayload.value = payload
                 _qrBitmap.value = bitmap
                 _progress.value = LocalTransferProgress(
                     role = LocalTransferRole.SENDER,
                     status = LocalTransferStatus.WAITING,
                     totalFiles = manifestFiles.size,
-                    totalBytes = totalBytes
+                    totalBytes = totalBytes,
+                    pendingCount = manifestFiles.size,
+                    speedMode = currentSpeedMode(),
+                    isVipUnlimited = isVipProvider()
                 )
                 _isBusy.value = false
                 _stage.value = LocalShareStage.SENDER_QR
@@ -405,6 +566,7 @@ class LocalShareController(
                 _isBusy.value = false
                 throw e
             } catch (e: Exception) {
+                clearServiceBridge()
                 stopSenderServerAndDiscovery()
                 _isBusy.value = false
                 _errorMessage.value = e.message ?: "Unable to start local transfer."
@@ -473,7 +635,19 @@ class LocalShareController(
             val res = client.fetchManifest(payload)
             _isBusy.value = false
             if (res.isSuccess) {
-                _incomingManifest.value = res.getOrThrow()
+                val manifest = res.getOrThrow()
+                _incomingManifest.value = manifest
+                lastTransferId = manifest.transferId
+                // Restore any prior checkpoint for resuming an interrupted transfer
+                val savedCp = checkpointStore.load("local_share", manifest.transferId)
+                completedReceiverFileIds = savedCp?.completedFileIds?.toMutableSet() ?: mutableSetOf()
+                topLevelFolderRemap = mutableMapOf()
+                receiverCompletedRecords = mutableListOf()
+                val avail = withContext(Dispatchers.IO) {
+                    val dir = LocalShareStorage.resolveReceivedDir(context)
+                    LocalShareStorage.getAvailableBytes(dir)
+                }
+                _availableStorageBytes.value = avail
                 _stage.value = LocalShareStage.RECEIVER_CONFIRM
             } else {
                 _errorMessage.value = res.exceptionOrNull()?.message ?: "Could not connect to sender."
@@ -483,16 +657,52 @@ class LocalShareController(
         }
     }
 
-    fun acceptIncoming() {
+    fun acceptIncoming(targetDir: File? = null) {
+        val manifest = _incomingManifest.value ?: return
+        scope.launch {
+            val receivedDir = withContext(Dispatchers.IO) {
+                (targetDir ?: LocalShareStorage.resolveReceivedDir(context)).apply { mkdirs() }
+            }
+            val conflicts = withContext(Dispatchers.IO) {
+                LocalShareStorage.detectConflicts(receivedDir, manifest)
+            }
+            if (conflicts.isNotEmpty()) {
+                _pendingConflicts.value = conflicts
+                return@launch
+            }
+            startReceiverDownload(ConflictResolution.KEEP_BOTH, targetDir = receivedDir)
+        }
+    }
+
+    fun resolveConflictsAndAccept(resolution: ConflictResolution, targetDir: File? = null) {
+        _pendingConflicts.value = emptyList()
+        if (resolution == ConflictResolution.CANCEL) {
+            return
+        }
+        chosenConflictResolution = resolution
+        startReceiverDownload(resolution, targetDir = targetDir)
+    }
+
+    private fun startReceiverDownload(
+        resolution: ConflictResolution,
+        onlyRetryFileIds: Set<String>? = null,
+        targetDir: File? = null
+    ) {
         val payload = _activePayload.value ?: return
         val manifest = _incomingManifest.value ?: return
+        chosenConflictResolution = resolution
         _errorMessage.value = ""
         _retryAction.value = null
+        _isPaused.value = false
+        client.setPaused(false)
+        registerServiceBridge()
         _progress.value = LocalTransferProgress(
             role = LocalTransferRole.RECEIVER,
             status = LocalTransferStatus.CONNECTING,
             totalFiles = manifest.files.size,
-            totalBytes = manifest.totalBytes
+            totalBytes = manifest.totalBytes,
+            pendingCount = manifest.files.size - completedReceiverFileIds.size,
+            completedCount = completedReceiverFileIds.size
         )
         _stage.value = LocalShareStage.RECEIVER_PROGRESS
 
@@ -500,6 +710,7 @@ class LocalShareController(
         activeJob = scope.launch {
             val acceptRes = client.sendDecision(payload, accept = true)
             if (acceptRes.isFailure) {
+                clearServiceBridge()
                 _errorMessage.value = acceptRes.exceptionOrNull()?.message ?: "Unable to accept transfer."
                 _retryAction.value = LocalTransferRole.RECEIVER
                 _stage.value = LocalShareStage.ERROR
@@ -508,16 +719,98 @@ class LocalShareController(
             val dlRes = client.downloadAll(
                 payload = payload,
                 manifest = manifest,
-                onProgress = { snap -> _progress.value = snap }
+                targetDir = targetDir,
+                conflictResolution = resolution,
+                alreadyCompletedIds = completedReceiverFileIds,
+                onlyRetryFileIds = onlyRetryFileIds,
+                topLevelFolderRemap = topLevelFolderRemap,
+                onFileVerified = { meta, doneRecord ->
+                    receiverCompletedRecords.add(doneRecord)
+                    checkpointStore.save(
+                        TransferCheckpoint(
+                            channel = "local_share",
+                            transferId = manifest.transferId,
+                            role = "receive",
+                            completedFileIds = completedReceiverFileIds.toSet(),
+                            totalBytes = manifest.totalBytes,
+                            transferredBytes = receiverCompletedRecords.sumOf { it.sizeBytes }
+                        )
+                    )
+                },
+                onProgress = { snap ->
+                    _progress.value = snap
+                    _isPaused.value = snap.status == LocalTransferStatus.PAUSED
+                    if (snap.status == LocalTransferStatus.TRANSFERRING || snap.status == LocalTransferStatus.PAUSED) {
+                        syncForegroundNotification(snap)
+                    }
+                }
             )
             if (dlRes.isSuccess) {
-                _completedFiles.value = dlRes.getOrThrow()
+                clearServiceBridge()
+                checkpointStore.clear("local_share", manifest.transferId)
+                _completedFiles.value = receiverCompletedRecords.toList().ifEmpty { dlRes.getOrThrow() }
                 _stage.value = LocalShareStage.COMPLETED
             } else {
+                clearServiceBridge()
                 _errorMessage.value = dlRes.exceptionOrNull()?.message ?: "Transfer interrupted."
                 _retryAction.value = LocalTransferRole.RECEIVER
                 _stage.value = LocalShareStage.ERROR
             }
+        }
+    }
+
+    fun pauseTransfer() {
+        _isPaused.value = true
+        val server = activeServer
+        if (server != null) {
+            server.pause()
+            return
+        }
+        client.setPaused(true)
+        val payload = _activePayload.value
+        if (payload != null) {
+            scope.launch { client.sendPauseState(payload, true) }
+        }
+        _progress.value = _progress.value.copy(status = LocalTransferStatus.PAUSED, message = "Transfer paused")
+        syncForegroundNotification(_progress.value)
+    }
+
+    fun resumeTransfer() {
+        _isPaused.value = false
+        val server = activeServer
+        if (server != null) {
+            server.resume()
+            return
+        }
+        client.setPaused(false)
+        val payload = _activePayload.value
+        if (payload != null) {
+            scope.launch { client.sendPauseState(payload, false) }
+        }
+        _progress.value = _progress.value.copy(status = LocalTransferStatus.TRANSFERRING, message = "Resuming…")
+        syncForegroundNotification(_progress.value)
+    }
+
+    fun retryFailedFile(fileId: String) {
+        if (_incomingManifest.value == null) return
+        startReceiverDownload(
+            resolution = chosenConflictResolution,
+            onlyRetryFileIds = setOf(fileId)
+        )
+    }
+
+    fun retryFailedFiles() {
+        val failedIds = _progress.value.files
+            .filter { it.status == TransferItemStatus.FAILED }
+            .map { it.fileId }
+            .toSet()
+        if (failedIds.isEmpty()) {
+            acceptIncoming()
+        } else {
+            startReceiverDownload(
+                resolution = chosenConflictResolution,
+                onlyRetryFileIds = failedIds
+            )
         }
     }
 
@@ -528,23 +821,36 @@ class LocalShareController(
                 client.sendDecision(payload, accept = false)
             }
         }
+        _pendingConflicts.value = emptyList()
         resetToHome()
     }
 
-    fun cancelActiveTransfer() {
+    fun cancelActiveTransfer(cleanPartialFiles: Boolean = true) {
+        val manifest = _incomingManifest.value
+        val wasReceiver = _stage.value == LocalShareStage.RECEIVER_PROGRESS
         activeJob?.cancel()
         activeJob = null
         client.cancelActiveCall()
+        clearServiceBridge()
         stopSenderServerAndDiscovery()
         stopReceiveBeacon()
+        if (cleanPartialFiles && wasReceiver && manifest != null) {
+            checkpointStore.clear("local_share", manifest.transferId)
+            scope.launch(Dispatchers.IO) {
+                val dir = LocalShareStorage.resolveReceivedDir(context)
+                LocalShareStorage.deletePartialFilesForTransfer(dir, manifest.transferId)
+            }
+        }
         _isBusy.value = false
+        _isPaused.value = false
+        _pendingConflicts.value = emptyList()
         resetToHome()
     }
 
     fun retry() {
         when (_retryAction.value) {
             LocalTransferRole.SENDER -> startSendingWithQr()
-            LocalTransferRole.RECEIVER -> acceptIncoming()
+            LocalTransferRole.RECEIVER -> retryFailedFiles()
             null -> resetToHome()
         }
     }
@@ -562,7 +868,6 @@ class LocalShareController(
                 }
             }
             LocalShareStage.SENDER_QR -> {
-                // Preserve selected files when navigating back to the file selection page!
                 stopSenderServerAndDiscovery()
                 activeJob?.cancel()
                 _qrBitmap.value = null
@@ -594,17 +899,24 @@ class LocalShareController(
         activeJob?.cancel()
         activeJob = null
         client.cancelActiveCall()
+        clearServiceBridge()
         stopSenderServerAndDiscovery()
         stopReceiveBeacon()
         _qrBitmap.value = null
         _activePayload.value = null
         _incomingManifest.value = null
+        _pendingConflicts.value = emptyList()
         _connectingDeviceName.value = null
         _completedFiles.value = emptyList()
         _errorMessage.value = ""
         _retryAction.value = null
         _isBusy.value = false
-        _progress.value = LocalTransferProgress(role = LocalTransferRole.SENDER)
+        _isPaused.value = false
+        _progress.value = LocalTransferProgress(
+            role = LocalTransferRole.SENDER,
+            speedMode = currentSpeedMode(),
+            isVipUnlimited = isVipProvider()
+        )
         _stage.value = LocalShareStage.HOME
     }
 
@@ -631,7 +943,7 @@ class LocalShareController(
 
     fun dispose() {
         browserJob?.cancel()
-        cancelActiveTransfer()
+        cancelActiveTransfer(cleanPartialFiles = false)
         scope.cancel()
     }
 }

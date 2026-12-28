@@ -283,8 +283,9 @@ private fun CoreAndMediaToolRoute(
             val localStagedPaths = remember(stagedShareFiles, stagedShareMode, stagedShareRequestKey) {
                 if (stagedShareMode == TransferMode.NEARBY_WIFI) {
                     stagedShareFiles
-                        .filter { !it.isDirectory }
-                        .map { it.path to it.mimeType.ifBlank { "application/octet-stream" } }
+                        .map {
+                            it.path to (if (it.isDirectory) "inode/directory" else it.mimeType.ifBlank { "application/octet-stream" })
+                        }
                 } else {
                     emptyList()
                 }
@@ -306,7 +307,8 @@ private fun CoreAndMediaToolRoute(
                     "linkup_share_send" -> LocalShareStage.SENDER_SELECT
                     "linkup_share_receive" -> LocalShareStage.RECEIVER_SCAN
                     else -> LocalShareStage.HOME
-                }
+                },
+                isVipProvider = { viewModel.vaultManager.isVipActive() }
             )
         }
 
@@ -1084,8 +1086,9 @@ private fun PremiumAndStudioToolRoute(
             val remoteStagedPaths = remember(stagedShareFiles, stagedShareMode, stagedShareRequestKey) {
                 if (stagedShareMode == TransferMode.REMOTE_SECURE) {
                     stagedShareFiles
-                        .filter { !it.isDirectory }
-                        .map { it.path to it.mimeType.ifBlank { "application/octet-stream" } }
+                        .map {
+                            it.path to (if (it.isDirectory) "inode/directory" else it.mimeType.ifBlank { "application/octet-stream" })
+                        }
                 } else {
                     emptyList()
                 }
