@@ -26,9 +26,12 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.SSLServerSocket
 
 /**
- * Pure local HTTP/1.1 streaming file server running on the SENDER device.
+ * Pure local HTTPS (TLS 1.2/1.3) streaming file server running on the SENDER device.
+ * - Uses an ephemeral EC P-256 certificate pinned by SHA-256 fingerprint in the QR code / offer.
+ * - Eliminates Android CLEARTEXT network security errors without weakening global app security.
  * - Requires a cryptographically random session token on every request (constant-time verified).
  * - Blocks all file downloads with 403 Forbidden until the receiver explicitly POSTs /v1/accept.
  * - Streams files directly from ContentResolver/File with 256 KB buffers (zero full-file RAM load).
@@ -45,6 +48,9 @@ class LocalShareServer(
     private val onTransferCompleted: () -> Unit = {}
 ) {
     val sessionToken: String = generateToken()
+    private val tlsIdentity = LocalShareTls.generateEphemeralIdentity(manifest.senderName)
+    val certFingerprint: String get() = tlsIdentity.fingerprintSha256
+
     private val filesById = sourceFiles.associateBy { it.id }
     private val manifestById = manifest.files.associateBy { it.id }
 
@@ -71,12 +77,16 @@ class LocalShareServer(
 
     fun start(bindAddress: String? = null): Int {
         if (closed.get()) throw IllegalStateException("Server already closed")
-        val sock = if (!bindAddress.isNullOrBlank()) {
-            ServerSocket(0, 16, InetAddress.getByName(bindAddress))
+        val sslFactory = tlsIdentity.sslContext.serverSocketFactory
+        val sock = (if (!bindAddress.isNullOrBlank()) {
+            sslFactory.createServerSocket(0, 16, InetAddress.getByName(bindAddress))
         } else {
-            ServerSocket(0, 16)
-        }
+            sslFactory.createServerSocket(0, 16)
+        }) as SSLServerSocket
         sock.reuseAddress = true
+        sock.enabledProtocols = sock.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }
+            .ifEmpty { sock.enabledProtocols.toList() }
+            .toTypedArray()
         serverSocket = sock
         acceptExecutor = Executors.newSingleThreadExecutor()
         workerExecutor = Executors.newCachedThreadPool()
@@ -95,6 +105,8 @@ class LocalShareServer(
                     workerExecutor?.execute {
                         try {
                             handleClient(client)
+                        } catch (_: Exception) {
+                            // Ignore abrupt disconnects or TLS handshake aborts from stale peers
                         } finally {
                             activeSockets.remove(client)
                             runCatching { client.close() }
@@ -144,7 +156,6 @@ class LocalShareServer(
             }
         }
 
-        // Discard small JSON body if any (e.g. POST requests)
         val contentLength = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 64 * 1024) ?: 0
         if (contentLength > 0) {
             val discard = CharArray(contentLength)
@@ -196,7 +207,11 @@ class LocalShareServer(
                 if (accepted.compareAndSet(false, true)) {
                     transferStartMs = System.currentTimeMillis()
                     onReceiverAccepted()
-                    emitProgress(LocalTransferStatus.TRANSFERRING, currentFileName = manifest.files.firstOrNull()?.name.orEmpty(), currentIndex = 1)
+                    emitProgress(
+                        LocalTransferStatus.TRANSFERRING,
+                        currentFileName = manifest.files.firstOrNull()?.name.orEmpty(),
+                        currentIndex = 1
+                    )
                 }
                 writeJson(output, 200, "OK", JSONObject().put("accepted", true))
             }

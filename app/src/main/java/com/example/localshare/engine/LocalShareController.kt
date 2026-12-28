@@ -3,13 +3,17 @@ package com.example.localshare.engine
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import android.net.nsd.NsdManager
+import com.example.localshare.model.LocalBrowserCategory
+import com.example.localshare.model.LocalBrowserItem
+import com.example.localshare.model.LocalBrowserSort
 import com.example.localshare.model.LocalCompletedFile
 import com.example.localshare.model.LocalManifestFile
+import com.example.localshare.model.LocalNearbyDevice
 import com.example.localshare.model.LocalQrPayload
 import com.example.localshare.model.LocalSelectedFile
 import com.example.localshare.model.LocalShareManifest
 import com.example.localshare.model.LocalShareStage
+import com.example.localshare.model.LocalStorageVolume
 import com.example.localshare.model.LocalTransferProgress
 import com.example.localshare.model.LocalTransferRole
 import com.example.localshare.model.LocalTransferStatus
@@ -23,11 +27,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 
 /**
  * Self-contained controller for the rebuilt local-only LinkUp Share system.
- * Completely independent from Remote Share and all legacy share code.
+ * Uses ephemeral TLS 1.2/1.3 with SHA-256 certificate pinning (zero CLEARTEXT errors),
+ * full multi-category file browsing, QR pairing, and NSD nearby Wi-Fi receiver discovery.
  */
 class LocalShareController(
     private val context: Context,
@@ -37,14 +43,47 @@ class LocalShareController(
     private val client = LocalShareClient(context, allowLoopback = allowLoopback)
 
     private var activeServer: LocalShareServer? = null
-    private var nsdHandle: Pair<NsdManager, NsdManager.RegistrationListener>? = null
+    private var senderNsdHandle: LocalShareNetwork.NsdRegistrationHandle? = null
+    private var nearbyDiscoveryHandle: LocalShareNetwork.NsdDiscoveryHandle? = null
+    private var receiveBeacon: LocalShareReceiveBeacon? = null
+    private var receiverNsdHandle: LocalShareNetwork.NsdRegistrationHandle? = null
     private var activeJob: Job? = null
+    private var browserJob: Job? = null
 
     private val _stage = MutableStateFlow(LocalShareStage.HOME)
     val stage: StateFlow<LocalShareStage> = _stage.asStateFlow()
 
+    // --- File browser state (preserved when navigating back from Connect page!) ---
+    private val _browserCategory = MutableStateFlow(LocalBrowserCategory.PICTURES)
+    val browserCategory: StateFlow<LocalBrowserCategory> = _browserCategory.asStateFlow()
+
+    private val _browserItems = MutableStateFlow<List<LocalBrowserItem>>(emptyList())
+    val browserItems: StateFlow<List<LocalBrowserItem>> = _browserItems.asStateFlow()
+
+    private val _browserQuery = MutableStateFlow("")
+    val browserQuery: StateFlow<String> = _browserQuery.asStateFlow()
+
+    private val _browserSort = MutableStateFlow(LocalBrowserSort.DATE_DESC)
+    val browserSort: StateFlow<LocalBrowserSort> = _browserSort.asStateFlow()
+
+    private val _currentFolderPath = MutableStateFlow<String?>(null)
+    val currentFolderPath: StateFlow<String?> = _currentFolderPath.asStateFlow()
+
+    private val _storageVolumes = MutableStateFlow<List<LocalStorageVolume>>(emptyList())
+    val storageVolumes: StateFlow<List<LocalStorageVolume>> = _storageVolumes.asStateFlow()
+
+    private val _isBrowserLoading = MutableStateFlow(false)
+    val isBrowserLoading: StateFlow<Boolean> = _isBrowserLoading.asStateFlow()
+
+    // --- Transfer & pairing state ---
     private val _selectedFiles = MutableStateFlow<List<LocalSelectedFile>>(emptyList())
     val selectedFiles: StateFlow<List<LocalSelectedFile>> = _selectedFiles.asStateFlow()
+
+    private val _nearbyDevices = MutableStateFlow<List<LocalNearbyDevice>>(emptyList())
+    val nearbyDevices: StateFlow<List<LocalNearbyDevice>> = _nearbyDevices.asStateFlow()
+
+    private val _connectingDeviceName = MutableStateFlow<String?>(null)
+    val connectingDeviceName: StateFlow<String?> = _connectingDeviceName.asStateFlow()
 
     private val _qrBitmap = MutableStateFlow<Bitmap?>(null)
     val qrBitmap: StateFlow<Bitmap?> = _qrBitmap.asStateFlow()
@@ -72,14 +111,127 @@ class LocalShareController(
 
     fun openSendPicker() {
         _errorMessage.value = ""
+        stopReceiveBeacon()
         _stage.value = LocalShareStage.SENDER_SELECT
+        if (_browserItems.value.isEmpty()) {
+            loadBrowserCategory(_browserCategory.value, _currentFolderPath.value)
+        }
+    }
+
+    fun selectBrowserCategory(category: LocalBrowserCategory) {
+        if (_browserCategory.value == category && _browserItems.value.isNotEmpty()) return
+        _browserCategory.value = category
+        _browserQuery.value = ""
+        if (category != LocalBrowserCategory.FOLDERS) {
+            loadBrowserCategory(category, null)
+        } else {
+            loadBrowserCategory(category, _currentFolderPath.value)
+        }
+    }
+
+    fun updateBrowserQuery(query: String) {
+        _browserQuery.value = query
+    }
+
+    fun updateBrowserSort(sort: LocalBrowserSort) {
+        _browserSort.value = sort
+    }
+
+    fun openBrowserFolder(folderPath: String) {
+        _browserCategory.value = LocalBrowserCategory.FOLDERS
+        _currentFolderPath.value = folderPath
+        loadBrowserCategory(LocalBrowserCategory.FOLDERS, folderPath)
+    }
+
+    fun navigateBrowserFolderUp() {
+        val current = _currentFolderPath.value ?: return
+        val isRoot = _storageVolumes.value.any {
+            runCatching { File(it.rootPath).canonicalPath == File(current).canonicalPath }.getOrDefault(false)
+        }
+        if (isRoot) {
+            _currentFolderPath.value = null
+            loadBrowserCategory(LocalBrowserCategory.FOLDERS, null)
+        } else {
+            val parent = File(current).parentFile?.takeIf { it.exists() && it.canRead() }
+            _currentFolderPath.value = parent?.absolutePath
+            loadBrowserCategory(LocalBrowserCategory.FOLDERS, parent?.absolutePath)
+        }
+    }
+
+    fun refreshBrowser() {
+        loadBrowserCategory(_browserCategory.value, _currentFolderPath.value)
+    }
+
+    private fun loadBrowserCategory(category: LocalBrowserCategory, folderPath: String?) {
+        browserJob?.cancel()
+        _isBrowserLoading.value = true
+        browserJob = scope.launch {
+            val vols = _storageVolumes.value.ifEmpty {
+                LocalShareFileBrowser.discoverVolumes(context).also { _storageVolumes.value = it }
+            }
+            val loaded = LocalShareFileBrowser.loadCategory(
+                context = context,
+                category = category,
+                volumes = vols,
+                currentFolderPath = folderPath
+            )
+            _browserItems.value = loaded
+            _isBrowserLoading.value = false
+        }
+    }
+
+    fun toggleBrowserItem(item: LocalBrowserItem) {
+        if (item.isDirectory) return
+        val candidate = LocalShareFileBrowser.toSelectedFile(item)
+        val existing = _selectedFiles.value
+        val already = existing.firstOrNull { it.dedupKey == candidate.dedupKey || it.dedupKey == item.key }
+        _selectedFiles.value = if (already != null) {
+            existing.filterNot { it.id == already.id }
+        } else {
+            existing + candidate
+        }
     }
 
     fun openReceiveScanner() {
         _errorMessage.value = ""
         _incomingManifest.value = null
         _activePayload.value = null
+        stopSenderServerAndDiscovery()
         _stage.value = LocalShareStage.RECEIVER_SCAN
+        startReceiveBeacon()
+    }
+
+    private fun startReceiveBeacon() {
+        stopReceiveBeacon()
+        scope.launch {
+            val localIp = withContext(Dispatchers.IO) { LocalShareNetwork.findBestLocalIpv4() }
+            val deviceName = LocalShareNetwork.getLocalDeviceName()
+            val beacon = LocalShareReceiveBeacon(
+                deviceName = deviceName,
+                allowLoopback = allowLoopback,
+                onOfferReceived = { offer ->
+                    scope.launch {
+                        if (_stage.value == LocalShareStage.RECEIVER_SCAN) {
+                            handleIncomingPayload(offer)
+                        }
+                    }
+                }
+            )
+            val port = withContext(Dispatchers.IO) {
+                runCatching { beacon.start(localIp) }.getOrNull()
+                    ?: runCatching { beacon.start() }.getOrNull()
+            } ?: return@launch
+            receiveBeacon = beacon
+            receiverNsdHandle = withContext(Dispatchers.IO) {
+                LocalShareNetwork.registerNsdService(
+                    context = context,
+                    port = port,
+                    deviceName = deviceName,
+                    role = LocalShareNetwork.ROLE_RECEIVER,
+                    certFingerprint = beacon.certFingerprint
+                )
+            }
+        }
     }
 
     fun stageFilesFromPaths(paths: List<Pair<String, String>>) {
@@ -90,7 +242,7 @@ class LocalShareController(
                 }
             }
             if (resolved.isNotEmpty()) {
-                _selectedFiles.value = resolved
+                _selectedFiles.value = resolved.distinctBy { it.dedupKey }
                 _stage.value = LocalShareStage.SENDER_SELECT
             }
         }
@@ -103,8 +255,8 @@ class LocalShareController(
                 uris.mapNotNull { LocalShareStorage.resolveSelectedFileFromUri(context, it) }
             }
             if (added.isEmpty()) return@launch
-            val existingKeys = _selectedFiles.value.map { it.uri?.toString() ?: it.filePath.orEmpty() }.toSet()
-            val unique = added.filter { (it.uri?.toString() ?: it.filePath.orEmpty()) !in existingKeys }
+            val existingKeys = _selectedFiles.value.map { it.dedupKey }.toSet()
+            val unique = added.filter { it.dedupKey !in existingKeys }
             _selectedFiles.value = _selectedFiles.value + unique
             _stage.value = LocalShareStage.SENDER_SELECT
         }
@@ -114,17 +266,22 @@ class LocalShareController(
         _selectedFiles.value = _selectedFiles.value.filterNot { it.id == id }
     }
 
+    fun clearSelectedFiles() {
+        _selectedFiles.value = emptyList()
+    }
+
     fun startSendingWithQr() {
         val chosen = _selectedFiles.value
         if (chosen.isEmpty()) {
             _errorMessage.value = "Select at least one file."
             return
         }
-        stopServer()
+        stopSenderServerAndDiscovery()
         activeJob?.cancel()
         _isBusy.value = true
         _errorMessage.value = ""
         _retryAction.value = null
+        _connectingDeviceName.value = null
 
         activeJob = scope.launch {
             try {
@@ -170,33 +327,41 @@ class LocalShareController(
                     onProgressUpdate = { snap ->
                         _progress.value = snap
                     },
+                    onReceiverConnected = {
+                        scope.launch { _connectingDeviceName.value = "Receiver connected — waiting for acceptance" }
+                    },
                     onReceiverAccepted = {
-                        _stage.value = LocalShareStage.SENDER_PROGRESS
+                        scope.launch {
+                            stopNearbyDiscovery()
+                            _connectingDeviceName.value = null
+                            _stage.value = LocalShareStage.SENDER_PROGRESS
+                        }
                     },
                     onReceiverDeclined = {
-                        stopServer()
-                        _errorMessage.value = "The receiving device declined the transfer."
-                        _retryAction.value = LocalTransferRole.SENDER
-                        _stage.value = LocalShareStage.ERROR
+                        scope.launch {
+                            stopSenderServerAndDiscovery()
+                            _errorMessage.value = "The receiving device declined the transfer."
+                            _retryAction.value = LocalTransferRole.SENDER
+                            _stage.value = LocalShareStage.ERROR
+                        }
                     },
                     onTransferCompleted = {
-                        _completedFiles.value = manifestFiles.map {
-                            LocalCompletedFile(
-                                name = it.name,
-                                sizeBytes = it.sizeBytes,
-                                savedPath = "",
-                                sha256Verified = true
-                            )
+                        scope.launch {
+                            _completedFiles.value = manifestFiles.map {
+                                LocalCompletedFile(
+                                    name = it.name,
+                                    sizeBytes = it.sizeBytes,
+                                    savedPath = "",
+                                    sha256Verified = true
+                                )
+                            }
+                            stopSenderServerAndDiscovery()
+                            _stage.value = LocalShareStage.COMPLETED
                         }
-                        stopServer()
-                        _stage.value = LocalShareStage.COMPLETED
                     }
                 )
                 val boundPort = withContext(Dispatchers.IO) { server.start() }
                 activeServer = server
-                nsdHandle = withContext(Dispatchers.IO) {
-                    LocalShareNetwork.registerNsdService(context, boundPort, senderName)
-                }
 
                 val payload = LocalQrPayload(
                     ipAddress = localIp,
@@ -204,12 +369,26 @@ class LocalShareController(
                     sessionToken = server.sessionToken,
                     senderName = senderName,
                     fileCount = manifestFiles.size,
-                    totalBytes = totalBytes
+                    totalBytes = totalBytes,
+                    protocol = "https",
+                    certFingerprint = server.certFingerprint
                 )
                 val qrUri = LocalShareQr.buildUri(payload)
                 val bitmap = withContext(Dispatchers.Default) {
                     LocalShareQr.generateQrBitmap(qrUri, 640)
                 }
+
+                // Register sender via NSD and simultaneously discover nearby receivers
+                senderNsdHandle = withContext(Dispatchers.IO) {
+                    LocalShareNetwork.registerNsdService(
+                        context = context,
+                        port = boundPort,
+                        deviceName = senderName,
+                        role = LocalShareNetwork.ROLE_SENDER,
+                        certFingerprint = server.certFingerprint
+                    )
+                }
+                startNearbyReceiverDiscovery(localIp)
 
                 _selectedFiles.value = finalSources
                 _activePayload.value = payload
@@ -226,7 +405,7 @@ class LocalShareController(
                 _isBusy.value = false
                 throw e
             } catch (e: Exception) {
-                stopServer()
+                stopSenderServerAndDiscovery()
                 _isBusy.value = false
                 _errorMessage.value = e.message ?: "Unable to start local transfer."
                 _retryAction.value = LocalTransferRole.SENDER
@@ -235,14 +414,57 @@ class LocalShareController(
         }
     }
 
+    private fun startNearbyReceiverDiscovery(localIp: String) {
+        stopNearbyDiscovery()
+        _nearbyDevices.value = emptyList()
+        nearbyDiscoveryHandle = LocalShareNetwork.discoverNearbyReceivers(
+            context = context,
+            localIp = localIp,
+            onDeviceFound = { device ->
+                scope.launch {
+                    val current = _nearbyDevices.value
+                    if (current.none { it.id == device.id }) {
+                        _nearbyDevices.value = current + device
+                    }
+                }
+            },
+            onDeviceLost = { serviceName ->
+                scope.launch {
+                    _nearbyDevices.value = _nearbyDevices.value.filterNot { it.serviceName == serviceName }
+                }
+            }
+        )
+    }
+
+    fun sendOfferToNearbyDevice(device: LocalNearbyDevice) {
+        val offer = _activePayload.value ?: return
+        _connectingDeviceName.value = "Connecting to ${device.deviceName}…"
+        _errorMessage.value = ""
+        scope.launch {
+            val res = client.sendOfferToNearbyReceiver(device, offer)
+            if (res.isSuccess) {
+                _connectingDeviceName.value = "Waiting for ${device.deviceName} to accept…"
+            } else {
+                _connectingDeviceName.value = null
+                _errorMessage.value = res.exceptionOrNull()?.message ?: "Could not connect to ${device.deviceName}."
+            }
+        }
+    }
+
     fun onQrScanned(rawQr: String) {
         val payload = LocalShareQr.parseUri(rawQr, allowLoopback = allowLoopback)
         if (payload == null) {
-            _errorMessage.value = "Invalid LinkUp Share QR code."
+            stopReceiveBeacon()
+            _errorMessage.value = "Invalid LinkUp Share QR code. Make sure both devices use the latest LinkUp version."
             _retryAction.value = null
             _stage.value = LocalShareStage.ERROR
             return
         }
+        handleIncomingPayload(payload)
+    }
+
+    private fun handleIncomingPayload(payload: LocalQrPayload) {
+        stopReceiveBeacon()
         _activePayload.value = payload
         _errorMessage.value = ""
         _isBusy.value = true
@@ -313,7 +535,8 @@ class LocalShareController(
         activeJob?.cancel()
         activeJob = null
         client.cancelActiveCall()
-        stopServer()
+        stopSenderServerAndDiscovery()
+        stopReceiveBeacon()
         _isBusy.value = false
         resetToHome()
     }
@@ -330,13 +553,20 @@ class LocalShareController(
         return when (_stage.value) {
             LocalShareStage.HOME -> false
             LocalShareStage.SENDER_SELECT -> {
-                _stage.value = LocalShareStage.HOME
-                true
+                if (_browserCategory.value == LocalBrowserCategory.FOLDERS && _currentFolderPath.value != null) {
+                    navigateBrowserFolderUp()
+                    true
+                } else {
+                    _stage.value = LocalShareStage.HOME
+                    true
+                }
             }
             LocalShareStage.SENDER_QR -> {
-                stopServer()
+                // Preserve selected files when navigating back to the file selection page!
+                stopSenderServerAndDiscovery()
                 activeJob?.cancel()
                 _qrBitmap.value = null
+                _connectingDeviceName.value = null
                 _stage.value = LocalShareStage.SENDER_SELECT
                 true
             }
@@ -345,6 +575,7 @@ class LocalShareController(
                 true
             }
             LocalShareStage.RECEIVER_SCAN -> {
+                stopReceiveBeacon()
                 _stage.value = LocalShareStage.HOME
                 true
             }
@@ -363,10 +594,12 @@ class LocalShareController(
         activeJob?.cancel()
         activeJob = null
         client.cancelActiveCall()
-        stopServer()
+        stopSenderServerAndDiscovery()
+        stopReceiveBeacon()
         _qrBitmap.value = null
         _activePayload.value = null
         _incomingManifest.value = null
+        _connectingDeviceName.value = null
         _completedFiles.value = emptyList()
         _errorMessage.value = ""
         _retryAction.value = null
@@ -375,14 +608,29 @@ class LocalShareController(
         _stage.value = LocalShareStage.HOME
     }
 
-    private fun stopServer() {
-        LocalShareNetwork.unregisterNsdService(nsdHandle)
-        nsdHandle = null
+    private fun stopNearbyDiscovery() {
+        nearbyDiscoveryHandle?.stop()
+        nearbyDiscoveryHandle = null
+        _nearbyDevices.value = emptyList()
+    }
+
+    private fun stopSenderServerAndDiscovery() {
+        stopNearbyDiscovery()
+        senderNsdHandle?.unregister()
+        senderNsdHandle = null
         activeServer?.stop()
         activeServer = null
     }
 
+    private fun stopReceiveBeacon() {
+        receiverNsdHandle?.unregister()
+        receiverNsdHandle = null
+        receiveBeacon?.stop()
+        receiveBeacon = null
+    }
+
     fun dispose() {
+        browserJob?.cancel()
         cancelActiveTransfer()
         scope.cancel()
     }

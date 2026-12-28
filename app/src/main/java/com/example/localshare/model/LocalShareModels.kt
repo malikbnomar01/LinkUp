@@ -31,14 +31,70 @@ enum class LocalTransferStatus {
     FAILED
 }
 
+enum class LocalBrowserCategory(val label: String) {
+    VIDEOS("Videos"),
+    MUSIC("Music"),
+    PICTURES("Pictures"),
+    DOCUMENTS("Documents"),
+    OTHER("Other Files"),
+    FOLDERS("Folders")
+}
+
+enum class LocalBrowserSort(val label: String) {
+    DATE_DESC("Newest"),
+    DATE_ASC("Oldest"),
+    NAME_ASC("Name (A–Z)"),
+    NAME_DESC("Name (Z–A)"),
+    SIZE_DESC("Largest"),
+    SIZE_ASC("Smallest")
+}
+
+data class LocalBrowserItem(
+    val key: String,
+    val name: String,
+    val path: String,
+    val uri: Uri? = null,
+    val isDirectory: Boolean = false,
+    val sizeBytes: Long = 0L,
+    val modifiedTimeMs: Long = 0L,
+    val mimeType: String = "application/octet-stream",
+    val category: LocalBrowserCategory = LocalBrowserCategory.OTHER,
+    val durationMs: Long = 0L,
+    val childCount: Int = 0,
+    val subtitle: String = ""
+)
+
+data class LocalStorageVolume(
+    val id: String,
+    val label: String,
+    val rootPath: String,
+    val isRemovable: Boolean = false
+)
+
+data class LocalNearbyDevice(
+    val id: String,
+    val serviceName: String,
+    val deviceName: String,
+    val ipAddress: String,
+    val port: Int,
+    val certFingerprint: String,
+    val protocol: String = "https"
+)
+
 data class LocalSelectedFile(
     val id: String,
     val name: String,
     val sizeBytes: Long,
     val mimeType: String,
     val uri: Uri? = null,
-    val filePath: String? = null
-)
+    val filePath: String? = null,
+    val sourceKey: String = ""
+) {
+    val dedupKey: String
+        get() = sourceKey.takeIf { it.isNotBlank() }
+            ?: filePath?.takeIf { it.isNotBlank() }
+            ?: uri?.toString().orEmpty().ifBlank { id }
+}
 
 data class LocalManifestFile(
     val id: String,
@@ -61,7 +117,9 @@ data class LocalQrPayload(
     val sessionToken: String,
     val senderName: String,
     val fileCount: Int,
-    val totalBytes: Long
+    val totalBytes: Long,
+    val protocol: String = "https",
+    val certFingerprint: String = ""
 )
 
 data class LocalFileProgress(
@@ -117,5 +175,14 @@ object LocalShareFormatters {
         if (mb < 1024.0) return "%.1f MB".format(mb)
         val gb = mb / 1024.0
         return "%.2f GB".format(gb)
+    }
+
+    fun formatDuration(durationMs: Long): String {
+        if (durationMs <= 0L) return ""
+        val totalSec = durationMs / 1000L
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
     }
 }

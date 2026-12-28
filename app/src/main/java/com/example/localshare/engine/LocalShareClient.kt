@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.localshare.model.LocalCompletedFile
 import com.example.localshare.model.LocalFileProgress
 import com.example.localshare.model.LocalManifestFile
+import com.example.localshare.model.LocalNearbyDevice
 import com.example.localshare.model.LocalQrPayload
 import com.example.localshare.model.LocalShareFormatters
 import com.example.localshare.model.LocalShareManifest
@@ -24,49 +25,117 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownServiceException
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.SSLException
 
 /**
- * Pure local streaming HTTP/1.1 client running on the RECEIVER device.
+ * Pure local streaming HTTPS (TLS 1.2/1.3) client running on the RECEIVER (and used by SENDER
+ * to push an authenticated transfer offer to a discovered nearby receiver).
  * - Strictly restricted to private LAN / Hotspot / link-local IPv4 addresses (never internet).
+ * - Pins the exact peer TLS certificate SHA-256 fingerprint from the QR code or NSD TXT record.
+ * - Eliminates Android CLEARTEXT network security errors without enabling cleartext app-wide.
  * - Retrieves manifest before downloading any bytes.
  * - Streams files with Range resume into isolated `.part` files inside Linkup/received.
  * - Verifies exact byte length and SHA-256 checksum before atomically finalizing files.
  */
 class LocalShareClient(
     private val context: Context,
-    private val allowLoopback: Boolean = false,
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
+    private val allowLoopback: Boolean = false
 ) {
     private val activeCall = AtomicReference<Call?>(null)
     private val jsonType = "application/json; charset=utf-8".toMediaType()
+    private val clientCache = HashMap<String, OkHttpClient>()
 
     fun cancelActiveCall() {
         activeCall.getAndSet(null)?.cancel()
     }
 
+    private fun getPinnedClient(host: String, fingerprint: String): OkHttpClient {
+        val key = "$host|${fingerprint.lowercase()}"
+        synchronized(clientCache) {
+            return clientCache.getOrPut(key) {
+                LocalShareTls.createPinnedClient(
+                    expectedHost = host,
+                    expectedFingerprintSha256 = fingerprint
+                )
+            }
+        }
+    }
+
+    private fun baseUrl(payload: LocalQrPayload): String =
+        "https://${payload.ipAddress}:${payload.port}"
+
+    /**
+     * Pushes a secure transfer offer to a nearby receiver discovered via NSD.
+     */
+    suspend fun sendOfferToNearbyReceiver(
+        receiver: LocalNearbyDevice,
+        offerPayload: LocalQrPayload
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!LocalShareNetwork.isLocalPrivateIpv4(receiver.ipAddress) ||
+            (receiver.ipAddress.startsWith("127.") && !allowLoopback)
+        ) {
+            return@withContext Result.failure(IOException("Only local Wi-Fi or hotspot addresses are allowed."))
+        }
+        if (!LocalShareTls.isValidFingerprint(receiver.certFingerprint)) {
+            return@withContext Result.failure(IOException("Device certificate could not be verified."))
+        }
+        val body = JSONObject().apply {
+            put("ip", offerPayload.ipAddress)
+            put("port", offerPayload.port)
+            put("tok", offerPayload.sessionToken)
+            put("proto", "https")
+            put("fp", offerPayload.certFingerprint)
+            put("senderName", offerPayload.senderName)
+            put("fileCount", offerPayload.fileCount)
+            put("totalBytes", offerPayload.totalBytes)
+        }
+        val request = Request.Builder()
+            .url("https://${receiver.ipAddress}:${receiver.port}/v1/offer")
+            .post(body.toString().toRequestBody(jsonType))
+            .build()
+        try {
+            val http = getPinnedClient(receiver.ipAddress, receiver.certFingerprint)
+            val call = http.newCall(request)
+            activeCall.set(call)
+            call.execute().use { res ->
+                if (!res.isSuccessful) {
+                    Result.failure(IOException("Could not reach ${receiver.deviceName} (HTTP ${res.code})."))
+                } else {
+                    Result.success(Unit)
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(IOException(formatNetworkError(receiver.ipAddress, e)))
+        } finally {
+            activeCall.set(null)
+        }
+    }
+
     suspend fun fetchManifest(payload: LocalQrPayload): Result<LocalShareManifest> = withContext(Dispatchers.IO) {
         validatePayload(payload)?.let { return@withContext Result.failure(it) }
-        val url = "http://${payload.ipAddress}:${payload.port}/v1/manifest"
         val request = Request.Builder()
-            .url(url)
+            .url("${baseUrl(payload)}/v1/manifest")
             .header("X-LinkUp-Token", payload.sessionToken)
             .get()
             .build()
         try {
-            val call = httpClient.newCall(request)
+            val http = getPinnedClient(payload.ipAddress, payload.certFingerprint)
+            val call = http.newCall(request)
             activeCall.set(call)
             call.execute().use { res ->
                 val raw = res.body?.string().orEmpty()
                 if (!res.isSuccessful) {
-                    return@withContext Result.failure(IOException("Unable to connect (HTTP ${res.code})"))
+                    return@withContext Result.failure(
+                        IOException(
+                            if (res.code == 403) "Invalid pairing token. Please rescan the QR code."
+                            else "Unable to connect (HTTP ${res.code})."
+                        )
+                    )
                 }
                 val json = JSONObject(raw)
                 val filesArr = json.optJSONArray("files")
@@ -97,7 +166,7 @@ class LocalShareClient(
                 )
             }
         } catch (e: Exception) {
-            Result.failure(IOException(e.message ?: "Unable to reach the sending device."))
+            Result.failure(IOException(formatNetworkError(payload.ipAddress, e)))
         } finally {
             activeCall.set(null)
         }
@@ -106,24 +175,24 @@ class LocalShareClient(
     suspend fun sendDecision(payload: LocalQrPayload, accept: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
         validatePayload(payload)?.let { return@withContext Result.failure(it) }
         val endpoint = if (accept) "accept" else "decline"
-        val url = "http://${payload.ipAddress}:${payload.port}/v1/$endpoint"
         val request = Request.Builder()
-            .url(url)
+            .url("${baseUrl(payload)}/v1/$endpoint")
             .header("X-LinkUp-Token", payload.sessionToken)
             .post("{}".toRequestBody(jsonType))
             .build()
         try {
-            val call = httpClient.newCall(request)
+            val http = getPinnedClient(payload.ipAddress, payload.certFingerprint)
+            val call = http.newCall(request)
             activeCall.set(call)
             call.execute().use { res ->
                 if (!res.isSuccessful) {
-                    Result.failure(IOException("Transfer request rejected (HTTP ${res.code})"))
+                    Result.failure(IOException("Transfer request rejected (HTTP ${res.code})."))
                 } else {
                     Result.success(Unit)
                 }
             }
         } catch (e: Exception) {
-            Result.failure(IOException(e.message ?: "Failed to respond to sender."))
+            Result.failure(IOException(formatNetworkError(payload.ipAddress, e)))
         } finally {
             activeCall.set(null)
         }
@@ -131,13 +200,13 @@ class LocalShareClient(
 
     suspend fun notifyComplete(payload: LocalQrPayload) = withContext(Dispatchers.IO) {
         runCatching {
-            val url = "http://${payload.ipAddress}:${payload.port}/v1/complete"
+            val http = getPinnedClient(payload.ipAddress, payload.certFingerprint)
             val request = Request.Builder()
-                .url(url)
+                .url("${baseUrl(payload)}/v1/complete")
                 .header("X-LinkUp-Token", payload.sessionToken)
                 .post("{}".toRequestBody(jsonType))
                 .build()
-            httpClient.newCall(request).execute().close()
+            http.newCall(request).execute().close()
         }
     }
 
@@ -197,7 +266,6 @@ class LocalShareClient(
                     )
                 }
 
-                // Atomically finalize verified `.part` file into Linkup/received without overwriting existing files
                 val destFile = LocalShareStorage.createUniqueDestination(receivedDir, meta.name)
                 if (!partFile.renameTo(destFile)) {
                     partFile.copyTo(destFile, overwrite = false)
@@ -238,7 +306,7 @@ class LocalShareClient(
             cancelActiveCall()
             throw e
         } catch (e: Exception) {
-            Result.failure(IOException(e.message ?: "Transfer interrupted."))
+            Result.failure(IOException(formatNetworkError(payload.ipAddress, e)))
         }
     }
 
@@ -250,12 +318,10 @@ class LocalShareClient(
     ): Result<File> {
         partFile.parentFile?.mkdirs()
 
-        // If a previous partial file exists larger than expected size, discard it safely
         if (partFile.exists() && partFile.length() > meta.sizeBytes) {
             partFile.delete()
         }
 
-        // If the partial file already holds all expected bytes, verify checksum before accepting
         if (partFile.exists() && partFile.length() == meta.sizeBytes && meta.sizeBytes > 0L) {
             val actual = LocalShareStorage.computeFileSha256(partFile)
             if (meta.sha256.isBlank() || actual.equals(meta.sha256, ignoreCase = true)) {
@@ -267,16 +333,16 @@ class LocalShareClient(
         }
 
         val resumeOffset = if (partFile.exists() && partFile.length() < meta.sizeBytes) partFile.length() else 0L
-        val url = "http://${payload.ipAddress}:${payload.port}/v1/file/${meta.id}"
         val reqBuilder = Request.Builder()
-            .url(url)
+            .url("${baseUrl(payload)}/v1/file/${meta.id}")
             .header("X-LinkUp-Token", payload.sessionToken)
             .get()
         if (resumeOffset > 0L) {
             reqBuilder.header("Range", "bytes=$resumeOffset-")
         }
 
-        val call = httpClient.newCall(reqBuilder.build())
+        val http = getPinnedClient(payload.ipAddress, payload.certFingerprint)
+        val call = http.newCall(reqBuilder.build())
         activeCall.set(call)
         return try {
             call.execute().use { res ->
@@ -341,15 +407,21 @@ class LocalShareClient(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(IOException(e.message ?: "Connection interrupted. Tap Retry to resume."))
+            Result.failure(IOException(formatNetworkError(payload.ipAddress, e)))
         } finally {
             activeCall.set(null)
         }
     }
 
     private fun validatePayload(payload: LocalQrPayload): IOException? {
+        if (payload.protocol.lowercase() != "https") {
+            return IOException("Insecure protocol rejected. Update LinkUp on both devices.")
+        }
         if (payload.port !in 1..65535) return IOException("Invalid port.")
         if (payload.sessionToken.isBlank()) return IOException("Missing session token.")
+        if (!LocalShareTls.isValidFingerprint(payload.certFingerprint)) {
+            return IOException("Missing or invalid device security fingerprint.")
+        }
         if (!LocalShareNetwork.isLocalPrivateIpv4(payload.ipAddress)) {
             return IOException("Only local Wi-Fi or hotspot addresses are allowed.")
         }
@@ -357,5 +429,17 @@ class LocalShareClient(
             return IOException("Invalid device address.")
         }
         return null
+    }
+
+    private fun formatNetworkError(ip: String, e: Exception): String = when (e) {
+        is UnknownServiceException ->
+            "Network policy blocked the connection. Make sure both devices are on the latest version of LinkUp."
+        is SSLException ->
+            "Secure verification failed with $ip. Rescan the current QR code and retry."
+        is ConnectException ->
+            "Could not reach $ip. Ensure both devices are on the same Wi-Fi network or hotspot and AP isolation is off."
+        is SocketTimeoutException ->
+            "Connection to $ip timed out. Check Wi-Fi signal or router client isolation."
+        else -> e.message ?: "Unable to connect to $ip."
     }
 }

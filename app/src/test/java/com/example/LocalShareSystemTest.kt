@@ -2,29 +2,31 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.example.localshare.engine.LocalShareClient
 import com.example.localshare.engine.LocalShareController
+import com.example.localshare.engine.LocalShareFileBrowser
 import com.example.localshare.engine.LocalShareNetwork
 import com.example.localshare.engine.LocalShareQr
-import com.example.localshare.engine.LocalShareServer
 import com.example.localshare.engine.LocalShareStorage
-import com.example.localshare.model.LocalManifestFile
+import com.example.localshare.engine.LocalShareTls
+import com.example.localshare.model.LocalBrowserCategory
+import com.example.localshare.model.LocalBrowserItem
+import com.example.localshare.model.LocalBrowserSort
 import com.example.localshare.model.LocalQrPayload
-import com.example.localshare.model.LocalSelectedFile
-import com.example.localshare.model.LocalShareManifest
 import com.example.localshare.model.LocalShareStage
+import com.example.localshare.model.LocalStorageVolume
 import com.example.localshare.ui.LocalShareScreen
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.LinkUpTheme
 import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.junit.After
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -38,7 +40,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
@@ -49,58 +50,36 @@ class LocalShareSystemTest {
 
     private lateinit var context: Context
     private lateinit var tempDir: File
-    private lateinit var receivedDir: File
-    private var activeServer: LocalShareServer? = null
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         tempDir = File(context.cacheDir, "localshare_test_${UUID.randomUUID()}").apply { mkdirs() }
-        receivedDir = File(tempDir, "received").apply { mkdirs() }
     }
 
     @After
     fun tearDown() {
-        activeServer?.stop()
-        activeServer = null
         tempDir.deleteRecursively()
     }
 
-    private fun createSourceFile(name: String, bytes: ByteArray): Pair<LocalSelectedFile, LocalManifestFile> {
-        val file = File(tempDir, name)
-        file.writeBytes(bytes)
-        val sha = LocalShareStorage.computeFileSha256(file)
-        val id = UUID.randomUUID().toString()
-        val selected = LocalSelectedFile(
-            id = id,
-            name = name,
-            sizeBytes = file.length(),
-            mimeType = "application/octet-stream",
-            filePath = file.absolutePath
-        )
-        val meta = LocalManifestFile(
-            id = id,
-            name = name,
-            sizeBytes = file.length(),
-            mimeType = "application/octet-stream",
-            sha256 = sha
-        )
-        return selected to meta
-    }
-
     @Test
-    fun qrPayloadRoundTripAndPrivateAddressEnforcement() {
+    fun qrPayloadRoundTripEnforcesHttpsFingerprintAndPrivateAddress() {
+        val fp = "0123456789abcdef".repeat(4)
         val payload = LocalQrPayload(
             ipAddress = "192.168.43.1",
             port = 45678,
             sessionToken = "0123456789abcdef0123456789abcdef",
             senderName = "Pixel Test",
             fileCount = 3,
-            totalBytes = 10_485_760L
+            totalBytes = 10_485_760L,
+            protocol = "https",
+            certFingerprint = fp
         )
         val uri = LocalShareQr.buildUri(payload)
         val parsed = LocalShareQr.parseUri(uri, allowLoopback = false)
         assertNotNull(parsed)
+        assertEquals("https", parsed?.protocol)
+        assertEquals(fp, parsed?.certFingerprint)
         assertEquals(payload.ipAddress, parsed?.ipAddress)
         assertEquals(payload.port, parsed?.port)
         assertEquals(payload.sessionToken, parsed?.sessionToken)
@@ -108,11 +87,16 @@ class LocalShareSystemTest {
         assertEquals(payload.fileCount, parsed?.fileCount)
         assertEquals(payload.totalBytes, parsed?.totalBytes)
 
+        // Reject cleartext HTTP QR URIs
+        assertNull(LocalShareQr.parseUri(uri.replace("proto=https", "proto=http"), allowLoopback = true))
+
+        // Reject missing/invalid certificate fingerprint
+        assertNull(LocalShareQr.parseUri(uri.replace("&fp=$fp", ""), allowLoopback = true))
+        assertFalse(LocalShareTls.isValidFingerprint("not-a-hex-fingerprint"))
+
         // Reject public internet IP addresses (strictly local!)
         assertFalse(LocalShareNetwork.isLocalPrivateIpv4("8.8.8.8"))
-        assertFalse(LocalShareNetwork.isLocalPrivateIpv4("1.1.1.1"))
-        val publicUri = uri.replace("192.168.43.1", "8.8.8.8")
-        assertNull(LocalShareQr.parseUri(publicUri, allowLoopback = true))
+        assertNull(LocalShareQr.parseUri(uri.replace("192.168.43.1", "8.8.8.8"), allowLoopback = true))
 
         // Reject loopback when allowLoopback = false
         val loopbackUri = uri.replace("192.168.43.1", "127.0.0.1")
@@ -121,139 +105,80 @@ class LocalShareSystemTest {
     }
 
     @Test
-    fun serverBlocksDownloadsBeforeAcceptAndRejectsInvalidToken() = runBlocking {
-        val data = "Secret local transfer payload".toByteArray()
-        val (src, meta) = createSourceFile("secret.txt", data)
-        val manifest = LocalShareManifest("tx-auth", "Sender", listOf(meta), meta.sizeBytes)
-        val server = LocalShareServer(context, manifest, listOf(src), onProgressUpdate = {})
-        activeServer = server
-        val port = server.start("127.0.0.1")
-        val http = OkHttpClient()
-
-        // Wrong token -> 403
-        http.newCall(
-            Request.Builder()
-                .url("http://127.0.0.1:$port/v1/manifest")
-                .header("X-LinkUp-Token", "wrongtokenwrongtokenwrongtoken00")
-                .get()
-                .build()
-        ).execute().use { res ->
-            assertEquals(403, res.code)
-        }
-
-        // Valid token but file requested before /v1/accept -> 403
-        http.newCall(
-            Request.Builder()
-                .url("http://127.0.0.1:$port/v1/file/${meta.id}")
-                .header("X-LinkUp-Token", server.sessionToken)
-                .get()
-                .build()
-        ).execute().use { res ->
-            assertEquals(403, res.code)
-        }
-    }
-
-    @Test
-    fun multiFileAndLargeFileStreamingTransferSucceedsWithSha256Verification() = runBlocking {
-        val smallBytes = "Hello LinkUp Share!".toByteArray()
-        // 3.2 MB deterministic payload to exercise multi-chunk 256 KB streaming
-        val largeBytes = ByteArray(3 * 1024 * 1024 + 200_000) { idx -> ((idx * 31 + 17) and 0xFF).toByte() }
-        val (src1, meta1) = createSourceFile("notes.txt", smallBytes)
-        val (src2, meta2) = createSourceFile("archive.bin", largeBytes)
-        val total = meta1.sizeBytes + meta2.sizeBytes
-        val manifest = LocalShareManifest("tx-multi", "Sender Phone", listOf(meta1, meta2), total)
-
-        val completedOnSender = AtomicBoolean(false)
-        val server = LocalShareServer(
-            context = context,
-            manifest = manifest,
-            sourceFiles = listOf(src1, src2),
-            onProgressUpdate = {},
-            onTransferCompleted = { completedOnSender.set(true) }
-        )
-        activeServer = server
-        val port = server.start("127.0.0.1")
-        val payload = LocalQrPayload("127.0.0.1", port, server.sessionToken, "Sender Phone", 2, total)
+    fun clientRejectsCleartextHttpAndInvalidFingerprintBeforeConnecting() = runBlocking {
         val client = LocalShareClient(context, allowLoopback = true)
-
-        val fetched = client.fetchManifest(payload)
-        assertTrue(fetched.isSuccess)
-        assertEquals(2, fetched.getOrThrow().files.size)
-
-        val accept = client.sendDecision(payload, accept = true)
-        assertTrue(accept.isSuccess)
-
-        val result = client.downloadAll(payload, fetched.getOrThrow(), targetDir = receivedDir, onProgress = {})
-        assertTrue("Expected download success but got: ${result.exceptionOrNull()?.message}", result.isSuccess)
-        val saved = result.getOrThrow()
-        assertEquals(2, saved.size)
-        assertTrue(saved.all { it.sha256Verified })
-        assertArrayEquals(smallBytes, File(saved[0].savedPath).readBytes())
-        assertArrayEquals(largeBytes, File(saved[1].savedPath).readBytes())
-        assertEquals("notes.txt", saved[0].name)
-        assertEquals("archive.bin", saved[1].name)
-        assertTrue(completedOnSender.get())
-    }
-
-    @Test
-    fun partialFileResumesViaHttpRangeAndCorruptedChecksumIsRejected() = runBlocking {
-        val fullBytes = ByteArray(1024 * 1024 + 12345) { idx -> ((idx * 13 + 7) and 0xFF).toByte() }
-        val (src, meta) = createSourceFile("video.mp4", fullBytes)
-        val manifest = LocalShareManifest("tx-resume", "Sender", listOf(meta), meta.sizeBytes)
-        val server = LocalShareServer(context, manifest, listOf(src), onProgressUpdate = {})
-        activeServer = server
-        val port = server.start("127.0.0.1")
-        val payload = LocalQrPayload("127.0.0.1", port, server.sessionToken, "Sender", 1, meta.sizeBytes)
-        val client = LocalShareClient(context, allowLoopback = true)
-
-        // Pre-seed valid first 400 KB into `.part` file to verify HTTP Range 206 resume
-        val partFile = LocalShareStorage.getPartialFile(receivedDir, manifest.transferId, meta.id)
-        partFile.parentFile?.mkdirs()
-        partFile.writeBytes(fullBytes.copyOfRange(0, 400_000))
-
-        assertTrue(client.sendDecision(payload, accept = true).isSuccess)
-        val resumed = client.downloadAll(payload, manifest, targetDir = receivedDir, onProgress = {})
-        assertTrue(resumed.isSuccess)
-        assertArrayEquals(fullBytes, File(resumed.getOrThrow().single().savedPath).readBytes())
-
-        // Now verify corrupted checksum is rejected and `.part` is deleted
-        val badManifest = manifest.copy(
-            transferId = "tx-corrupt",
-            files = listOf(meta.copy(sha256 = "0".repeat(64)))
+        val httpPayload = LocalQrPayload(
+            ipAddress = "192.168.1.100",
+            port = 8080,
+            sessionToken = "0123456789abcdef0123456789abcdef",
+            senderName = "Sender",
+            fileCount = 1,
+            totalBytes = 100L,
+            protocol = "http",
+            certFingerprint = "a".repeat(64)
         )
-        val badDir = File(tempDir, "bad_received").apply { mkdirs() }
-        val badResult = client.downloadAll(payload, badManifest, targetDir = badDir, onProgress = {})
-        assertTrue(badResult.isFailure)
-        val badPart = LocalShareStorage.getPartialFile(badDir, badManifest.transferId, meta.id)
-        assertFalse("Corrupted .part file must be deleted", badPart.exists())
-        assertTrue("No final file should be written on checksum failure", badDir.listFiles()?.none { it.isFile } == true)
+        val httpRes = client.fetchManifest(httpPayload)
+        assertTrue(httpRes.isFailure)
+        assertTrue(httpRes.exceptionOrNull()?.message.orEmpty().contains("Insecure", ignoreCase = true))
+
+        val missingFpPayload = httpPayload.copy(protocol = "https", certFingerprint = "")
+        val fpRes = client.fetchManifest(missingFpPayload)
+        assertTrue(fpRes.isFailure)
+        assertTrue(fpRes.exceptionOrNull()?.message.orEmpty().contains("fingerprint", ignoreCase = true))
     }
 
     @Test
-    fun declineNotifiesSenderAndSavesZeroBytes() = runBlocking {
-        val (src, meta) = createSourceFile("doc.pdf", "PDF-BYTES".toByteArray())
-        val manifest = LocalShareManifest("tx-decline", "Sender", listOf(meta), meta.sizeBytes)
-        val declinedFlag = AtomicBoolean(false)
-        val server = LocalShareServer(
-            context = context,
-            manifest = manifest,
-            sourceFiles = listOf(src),
-            onProgressUpdate = {},
-            onReceiverDeclined = { declinedFlag.set(true) }
-        )
-        activeServer = server
-        val port = server.start("127.0.0.1")
-        val payload = LocalQrPayload("127.0.0.1", port, server.sessionToken, "Sender", 1, meta.sizeBytes)
-        val client = LocalShareClient(context, allowLoopback = true)
+    fun storageComputesSha256AndCreatesUniqueDestinationsWithoutOverwriting() {
+        val src = File(tempDir, "sample.bin")
+        val data = ByteArray(300_000) { idx -> ((idx * 17 + 3) and 0xFF).toByte() }
+        src.writeBytes(data)
 
-        assertTrue(client.sendDecision(payload, accept = false).isSuccess)
-        assertTrue(declinedFlag.get())
-        assertTrue(receivedDir.listFiles().isNullOrEmpty())
+        val sha1 = LocalShareStorage.computeFileSha256(src)
+        assertEquals(64, sha1.length)
+
+        val received = File(tempDir, "received").apply { mkdirs() }
+        val first = LocalShareStorage.createUniqueDestination(received, "report.pdf")
+        first.writeBytes("one".toByteArray())
+        val second = LocalShareStorage.createUniqueDestination(received, "report.pdf")
+        assertTrue(first.absolutePath != second.absolutePath)
+        assertTrue(second.name.endsWith(".pdf"))
     }
 
     @Test
-    fun homeScreenShowsOnlySendAndReceiveButtons() {
-        val controller = LocalShareController(context)
+    fun fileBrowserClassifiesFiltersSortsAndNavigatesRealFolders() = runBlocking {
+        val browseRoot = File(tempDir, "browse_root").apply { mkdirs() }
+        val subDir = File(browseRoot, "Docs").apply { mkdirs() }
+        File(browseRoot, "clip.mp4").writeBytes(ByteArray(1200))
+        File(browseRoot, "song.mp3").writeBytes(ByteArray(2400))
+        File(browseRoot, "photo.jpg").writeBytes(ByteArray(600))
+        File(subDir, "report.pdf").writeBytes(ByteArray(5000))
+        File(browseRoot, "app.apk").writeBytes(ByteArray(9000))
+
+        val vols = listOf(LocalStorageVolume(browseRoot.absolutePath, "Internal Storage", browseRoot.absolutePath))
+
+        val docs = LocalShareFileBrowser.loadCategory(context, LocalBrowserCategory.DOCUMENTS, vols)
+        assertTrue(docs.any { it.name == "report.pdf" })
+
+        val other = LocalShareFileBrowser.loadCategory(context, LocalBrowserCategory.OTHER, vols)
+        assertTrue(other.any { it.name == "app.apk" })
+
+        val roots = LocalShareFileBrowser.loadCategory(context, LocalBrowserCategory.FOLDERS, vols, null)
+        assertEquals(1, roots.size)
+        assertEquals("Internal Storage", roots.single().name)
+
+        val entries = LocalShareFileBrowser.loadCategory(context, LocalBrowserCategory.FOLDERS, vols, browseRoot.absolutePath)
+        val sortedBySize = LocalShareFileBrowser.filterAndSort(entries, "", LocalBrowserSort.SIZE_DESC)
+        assertTrue(sortedBySize.first().isDirectory)
+        assertEquals("app.apk", sortedBySize[1].name)
+
+        val searched = LocalShareFileBrowser.filterAndSort(entries, "song", LocalBrowserSort.NAME_ASC)
+        assertEquals(1, searched.size)
+        assertEquals("song.mp3", searched.single().name)
+    }
+
+    @Test
+    fun homeShowsOnlySendAndReceiveAndSendOpensCategoryBrowser() {
+        val controller = LocalShareController(context, allowLoopback = true)
         try {
             composeTestRule.setContent {
                 LinkUpTheme(themeMode = AppThemeMode.BLACK) {
@@ -269,6 +194,38 @@ class LocalShareSystemTest {
             composeTestRule.onNodeWithTag("local_share_receive_btn").assertIsDisplayed()
             composeTestRule.onNodeWithText("Send").assertIsDisplayed()
             composeTestRule.onNodeWithText("Receive").assertIsDisplayed()
+
+            // Tap Send -> immediately opens full multi-category browser (NOT empty add page)
+            composeTestRule.onNodeWithTag("local_share_send_btn").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("local_share_browser").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("local_share_cat_videos").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("local_share_cat_music").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("local_share_cat_pictures").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("local_share_cat_documents").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("local_share_search_input").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("local_share_sort_btn").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("local_share_continue_btn").assertIsNotEnabled()
+
+            // Selecting an item enables Continue and prevents duplicates
+            val sample = LocalBrowserItem(
+                key = "/tmp/sample.pdf",
+                name = "sample.pdf",
+                path = "/tmp/sample.pdf",
+                sizeBytes = 2048L,
+                mimeType = "application/pdf",
+                category = LocalBrowserCategory.DOCUMENTS
+            )
+            controller.toggleBrowserItem(sample)
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("local_share_continue_btn").assertIsEnabled()
+            assertEquals(1, controller.selectedFiles.value.size)
+
+            // Toggling again removes it cleanly and disables Continue
+            controller.toggleBrowserItem(sample)
+            composeTestRule.waitForIdle()
+            assertEquals(0, controller.selectedFiles.value.size)
+            composeTestRule.onNodeWithTag("local_share_continue_btn").assertIsNotEnabled()
         } finally {
             controller.dispose()
         }

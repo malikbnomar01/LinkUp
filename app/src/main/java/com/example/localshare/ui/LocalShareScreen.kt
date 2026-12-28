@@ -1,11 +1,10 @@
 package com.example.localshare.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,11 +18,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
@@ -34,7 +34,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -61,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import com.example.localshare.engine.LocalShareController
 import com.example.localshare.engine.LocalShareStorage
 import com.example.localshare.model.LocalCompletedFile
+import com.example.localshare.model.LocalNearbyDevice
 import com.example.localshare.model.LocalSelectedFile
 import com.example.localshare.model.LocalShareFormatters
 import com.example.localshare.model.LocalShareManifest
@@ -76,8 +76,10 @@ import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalIsGoldenTheme
 
 /**
- * Rebuilt LinkUp Share (strictly local Wi-Fi / Hotspot sharing).
- * Home screen intentionally shows ONLY two main buttons: Send and Receive.
+ * Rebuilt LinkUp Share (strictly local encrypted TLS Wi-Fi / Hotspot sharing).
+ * - Home screen intentionally shows ONLY two main buttons: Send and Receive.
+ * - Send immediately opens the full multi-category real file browser.
+ * - Continue opens the Device Connection page (QR code + Nearby Wi-Fi receivers).
  */
 @Composable
 fun LocalShareScreen(
@@ -118,7 +120,15 @@ fun LocalShareScreen(
     }
 
     val stage by controller.stage.collectAsState()
+    val browserCategory by controller.browserCategory.collectAsState()
+    val browserItems by controller.browserItems.collectAsState()
+    val browserQuery by controller.browserQuery.collectAsState()
+    val browserSort by controller.browserSort.collectAsState()
+    val currentFolderPath by controller.currentFolderPath.collectAsState()
+    val isBrowserLoading by controller.isBrowserLoading.collectAsState()
     val selectedFiles by controller.selectedFiles.collectAsState()
+    val nearbyDevices by controller.nearbyDevices.collectAsState()
+    val connectingDeviceName by controller.connectingDeviceName.collectAsState()
     val qrBitmap by controller.qrBitmap.collectAsState()
     val payload by controller.activePayload.collectAsState()
     val incomingManifest by controller.incomingManifest.collectAsState()
@@ -127,14 +137,6 @@ fun LocalShareScreen(
     val errorMessage by controller.errorMessage.collectAsState()
     val isBusy by controller.isBusy.collectAsState()
     val retryRole by controller.retryAction.collectAsState()
-
-    val multiFilePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            controller.addSelectedUris(uris)
-        }
-    }
 
     LaunchedEffect(stage) {
         if (stage == LocalShareStage.COMPLETED && progress.role == LocalTransferRole.RECEIVER) {
@@ -149,7 +151,11 @@ fun LocalShareScreen(
     }
 
     ToolPageLayout(
-        title = "LinkUp Share",
+        title = when (stage) {
+            LocalShareStage.SENDER_SELECT -> "Select Files"
+            LocalShareStage.SENDER_QR -> "Connect Device"
+            else -> "LinkUp Share"
+        },
         subtitle = null,
         icon = Icons.Default.Share,
         iconBg = if (isGolden) GoldenPrimary else Color(0xFF2563EB),
@@ -165,35 +171,47 @@ fun LocalShareScreen(
                 LocalShareHomeView(
                     accent = accent,
                     onAccent = onAccent,
-                    onSendClick = {
-                        controller.openSendPicker()
-                        multiFilePicker.launch(arrayOf("*/*"))
-                    },
-                    onReceiveClick = {
-                        controller.openReceiveScanner()
-                    }
+                    onSendClick = { controller.openSendPicker() },
+                    onReceiveClick = { controller.openReceiveScanner() }
                 )
             }
 
             LocalShareStage.SENDER_SELECT -> {
-                LocalShareSelectView(
-                    files = selectedFiles,
+                LocalShareFileBrowserScreen(
+                    category = browserCategory,
+                    items = browserItems,
+                    selectedFiles = selectedFiles,
+                    searchQuery = browserQuery,
+                    sortOrder = browserSort,
+                    currentFolderPath = currentFolderPath,
+                    isLoading = isBrowserLoading,
                     accent = accent,
                     onAccent = onAccent,
-                    isBusy = isBusy,
-                    onAddFiles = { multiFilePicker.launch(arrayOf("*/*")) },
-                    onRemoveFile = { controller.removeSelectedFile(it) },
-                    onSend = { controller.startSendingWithQr() }
+                    onSelectCategory = { controller.selectBrowserCategory(it) },
+                    onSearchChange = { controller.updateBrowserQuery(it) },
+                    onSortChange = { controller.updateBrowserSort(it) },
+                    onOpenFolder = { controller.openBrowserFolder(it) },
+                    onNavigateFolderUp = { controller.navigateBrowserFolderUp() },
+                    onToggleItem = { controller.toggleBrowserItem(it) },
+                    onRemoveSelected = { controller.removeSelectedFile(it) },
+                    onClearSelection = { controller.clearSelectedFiles() },
+                    onRefreshBrowser = { controller.refreshBrowser() },
+                    onContinue = { controller.startSendingWithQr() }
                 )
             }
 
             LocalShareStage.SENDER_QR -> {
-                LocalShareQrView(
+                LocalShareConnectView(
                     qrBitmap = qrBitmap,
-                    fileCount = selectedFiles.size,
-                    totalBytes = selectedFiles.sumOf { it.sizeBytes },
+                    selectedFiles = selectedFiles,
+                    nearbyDevices = nearbyDevices,
+                    connectingStatus = connectingDeviceName,
+                    errorText = errorMessage,
                     ipAddress = payload?.ipAddress.orEmpty(),
+                    isBusy = isBusy,
                     accent = accent,
+                    onSelectNearbyDevice = { controller.sendOfferToNearbyDevice(it) },
+                    onBackToSelection = { controller.navigateBack() },
                     onCancel = { controller.cancelActiveTransfer() }
                 )
             }
@@ -310,167 +328,87 @@ private fun LocalShareHomeView(
 }
 
 @Composable
-private fun LocalShareSelectView(
-    files: List<LocalSelectedFile>,
-    accent: Color,
-    onAccent: Color,
-    isBusy: Boolean,
-    onAddFiles: () -> Unit,
-    onRemoveFile: (String) -> Unit,
-    onSend: () -> Unit
-) {
-    val totalBytes = files.sumOf { it.sizeBytes }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag("local_share_select"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (files.isEmpty()) "No files selected"
-                else "${files.size} file${if (files.size == 1) "" else "s"} • ${LocalShareFormatters.formatBytes(totalBytes)}",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            OutlinedButton(
-                onClick = onAddFiles,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("local_share_add_files_btn")
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Add", color = accent, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(files, key = { it.id }) { file ->
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.InsertDriveFile,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = file.name,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = LocalShareFormatters.formatBytes(file.sizeBytes),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = { onRemoveFile(file.id) },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("local_share_remove_${file.name}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Remove ${file.name}",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Button(
-            onClick = onSend,
-            enabled = files.isNotEmpty() && !isBusy,
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp)
-                .testTag("local_share_confirm_send_btn")
-        ) {
-            if (isBusy) {
-                CircularProgressIndicator(
-                    color = onAccent,
-                    strokeWidth = 2.5.dp,
-                    modifier = Modifier.size(22.dp)
-                )
-            } else {
-                Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Send", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-}
-
-@Composable
-private fun LocalShareQrView(
+private fun LocalShareConnectView(
     qrBitmap: android.graphics.Bitmap?,
-    fileCount: Int,
-    totalBytes: Long,
+    selectedFiles: List<LocalSelectedFile>,
+    nearbyDevices: List<LocalNearbyDevice>,
+    connectingStatus: String?,
+    errorText: String,
     ipAddress: String,
+    isBusy: Boolean,
     accent: Color,
+    onSelectNearbyDevice: (LocalNearbyDevice) -> Unit,
+    onBackToSelection: () -> Unit,
     onCancel: () -> Unit
 ) {
+    val totalBytes = selectedFiles.sumOf { it.sizeBytes }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 14.dp)
             .testTag("local_share_qr_view"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Selected files & total size summary
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${selectedFiles.size} file${if (selectedFiles.size == 1) "" else "s"} ready",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (ipAddress.isNotBlank()) {
+                        Text(
+                            text = "Encrypted • $ipAddress",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Text(
+                    text = LocalShareFormatters.formatBytes(totalBytes),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+            }
+        }
+
+        // QR Code section
         Text(
             text = "Scan to receive",
-            fontSize = 18.sp,
+            fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground
         )
 
         Box(
             modifier = Modifier
-                .size(260.dp)
-                .clip(RoundedCornerShape(20.dp))
+                .size(232.dp)
+                .clip(RoundedCornerShape(18.dp))
                 .background(Color.White)
-                .border(2.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
-                .padding(14.dp),
+                .border(2.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                .padding(12.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (qrBitmap != null) {
+            if (qrBitmap != null && !isBusy) {
                 Image(
                     bitmap = qrBitmap.asImageBitmap(),
                     contentDescription = "LinkUp Share QR code",
@@ -481,30 +419,137 @@ private fun LocalShareQrView(
             }
         }
 
-        Text(
-            text = "$fileCount file${if (fileCount == 1) "" else "s"} • ${LocalShareFormatters.formatBytes(totalBytes)}",
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
+        if (!connectingStatus.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = accent.copy(alpha = 0.14f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = connectingStatus,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
 
-        if (ipAddress.isNotBlank()) {
+        if (errorText.isNotBlank()) {
             Text(
-                text = ipAddress,
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = errorText,
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center
             )
         }
 
-        OutlinedButton(
-            onClick = onCancel,
+        // Nearby Wi-Fi receivers (discovered via mDNS/NSD)
+        Surface(
             shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(50.dp)
-                .testTag("local_share_qr_cancel_btn")
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f), RoundedCornerShape(14.dp))
+                .testTag("local_share_nearby_section")
         ) {
-            Text("Cancel", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Devices, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Nearby devices on Wi-Fi",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (nearbyDevices.isEmpty()) {
+                        CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    }
+                }
+
+                if (nearbyDevices.isEmpty()) {
+                    Text(
+                        text = "Open Receive on the other phone to appear here",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    nearbyDevices.forEach { device ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(accent.copy(alpha = 0.1f))
+                                .clickable { onSelectNearbyDevice(device) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("local_share_device_${device.deviceName}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = device.deviceName,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = device.ipAddress,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = "Send",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = accent
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            OutlinedButton(
+                onClick = onBackToSelection,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp)
+                    .testTag("local_share_back_to_files_btn")
+            ) {
+                Text("Edit Files", fontWeight = FontWeight.SemiBold)
+            }
+            OutlinedButton(
+                onClick = onCancel,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp)
+                    .testTag("local_share_qr_cancel_btn")
+            ) {
+                Text("Cancel", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+            }
         }
     }
 }
@@ -525,7 +570,7 @@ private fun LocalShareConfirmView(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Incoming files",
+            text = "From ${manifest.senderName}",
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground
