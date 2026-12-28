@@ -2590,4 +2590,34 @@
     <string name="vm_no_usb_otg">Aucun stockage USB / OTG connecté</string>
     <string name="vm_open_cloud_quick_access">Ouvrez Stockage cloud dans Accès rapide pour connecter Google Drive</string>
     <string name="linkup_home_widget_name">Horloge et sagesse LinkUp</string>
+
+    <!-- Notifications de mise à jour automatique et nouveautés -->
+    <string name="update_notif_title">Linkup a été mis à jour !</string>
+    <string name="update_version_badge">v%1$s</string>
+    <string name="update_build_label">Build %1$d</string>
+    <string name="update_installed_label">Installée</string>
+    <string name="update_current_badge">Actuelle</string>
+    <string name="update_section_new_features">✨ Nouvelles fonctionnalités</string>
+    <string name="update_section_improvements">🚀 Améliorations</string>
+    <string name="update_section_bug_fixes">🛠️ Corrections de bugs</string>
+    <string name="update_maintenance_title">Maintenance et performances</string>
+    <string name="update_maintenance_summary">Améliorations de stabilité et de performances pour Linkup.</string>
+    <string name="update_maintenance_message">Cette mise à jour comprend une maintenance interne, une fiabilité renforcée et des gains de performances.</string>
+    <string name="whats_new_page_title">Nouveautés</string>
+    <string name="whats_new_subtitle">Version %1$s • Build %2$d</string>
+    <string name="update_history_title">Historique des mises à jour</string>
+    <string name="update_history_future_note">Les notes des futures mises à jour de Linkup seront enregistrées ici automatiquement.</string>
+    <string name="update_expand_notes">Afficher les notes</string>
+    <string name="update_collapse_notes">Masquer les notes</string>
+    <string name="about_open_whats_new">Nouveautés et historique</string>
+    <string name="update_v1_date">Version 1.0 • Version actuelle</string>
+    <string name="update_v1_summary">LinkUp Share chiffré, accès VIP invité, galerie compacte et notes de mise à jour automatiques.</string>
+    <string name="update_v1_feat_local_share">LinkUp Share reconstruit avec appairage QR, transfert local TLS chiffré et explorateur multi-catégories.</string>
+    <string name="update_v1_feat_guest_vip">Accès complet membre VIP pendant l\'utilisation de Linkup en mode invité.</string>
+    <string name="update_v1_feat_auto_update_notif">Notifications automatiques de mise à jour avec page dédiée Nouveautés et historique.</string>
+    <string name="update_v1_imp_gallery_grid">Grille Galerie plus compacte avec 3 colonnes adaptatives de miniatures carrées et espacement réduit.</string>
+    <string name="update_v1_imp_vip_countdown">Compte à rebours VIP en temps réel (mois, jours, heures, minutes, secondes) et offres par catégorie.</string>
+    <string name="update_v1_imp_settings_persistence">Paramètres persistants par compte synchronisés entre thèmes, langue et notifications.</string>
+    <string name="update_v1_fix_share_tls_dedup">Correction de l\'erreur TLS locale et du doublon lors de la sélection de fichiers.</string>
+    <string name="update_v1_fix_release_apk_signing">Correction de l\'empaquetage APK universel et de la signature complète v1+v2+v3 pour Android 13+.</string>
 </resources>

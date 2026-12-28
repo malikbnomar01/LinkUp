@@ -2599,4 +2599,34 @@
     <string name="editor_enter_fullscreen">Enter full screen</string>
     <string name="editor_exit_fullscreen">Exit full screen</string>
     <string name="editor_formatting_toolbar_desc">Formatting toolbar</string>
+
+    <!-- Automatic Update Notifications & What's New -->
+    <string name="update_notif_title">Linkup has been updated!</string>
+    <string name="update_version_badge">v%1$s</string>
+    <string name="update_build_label">Build %1$d</string>
+    <string name="update_installed_label">Installed</string>
+    <string name="update_current_badge">Current</string>
+    <string name="update_section_new_features">✨ New Features</string>
+    <string name="update_section_improvements">🚀 Improvements</string>
+    <string name="update_section_bug_fixes">🛠️ Bug Fixes</string>
+    <string name="update_maintenance_title">Maintenance &amp; Performance</string>
+    <string name="update_maintenance_summary">Stability and performance improvements for Linkup.</string>
+    <string name="update_maintenance_message">This update includes under-the-hood maintenance, reliability tweaks, and performance improvements.</string>
+    <string name="whats_new_page_title">What\'s New</string>
+    <string name="whats_new_subtitle">Version %1$s • Build %2$d</string>
+    <string name="update_history_title">Update History</string>
+    <string name="update_history_future_note">Notes for future Linkup updates will be saved here automatically.</string>
+    <string name="update_expand_notes">Expand release notes</string>
+    <string name="update_collapse_notes">Collapse release notes</string>
+    <string name="about_open_whats_new">What\'s New &amp; Update History</string>
+    <string name="update_v1_date">Version 1.0 • Current Release</string>
+    <string name="update_v1_summary">Direct encrypted LinkUp Share, Guest VIP access, compact Gallery grid, and automatic update notes.</string>
+    <string name="update_v1_feat_local_share">LinkUp Share rebuilt with QR pairing, encrypted local TLS transfer, and a multi-category file browser.</string>
+    <string name="update_v1_feat_guest_vip">Full VIP Member access unlocked while using Linkup in Guest Mode.</string>
+    <string name="update_v1_feat_auto_update_notif">Automatic update notifications with a dedicated What\'s New page and Update History.</string>
+    <string name="update_v1_imp_gallery_grid">More compact Gallery Photos grid with adaptive 3-column square thumbnails and tighter spacing.</string>
+    <string name="update_v1_imp_vip_countdown">Real-time VIP countdown (months, days, hours, minutes, seconds) and categorized VIP offers.</string>
+    <string name="update_v1_imp_settings_persistence">Persistent account-scoped Settings synced across themes, languages, and notifications.</string>
+    <string name="update_v1_fix_share_tls_dedup">Fixed local share cleartext TLS transport error and duplicate file selection issue.</string>
+    <string name="update_v1_fix_release_apk_signing">Fixed universal release APK packaging and full v1+v2+v3 signing compatibility for Android 13+.</string>
 </resources>

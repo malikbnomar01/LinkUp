@@ -2590,4 +2590,34 @@
     <string name="vm_no_usb_otg">لا يوجد تخزين USB / OTG متصل</string>
     <string name="vm_open_cloud_quick_access">افتح التخزين السحابي من الوصول السريع لربط Google Drive</string>
     <string name="linkup_home_widget_name">ساعة وحكمة LinkUp</string>
+
+    <!-- إشعارات التحديث التلقائية وما الجديد -->
+    <string name="update_notif_title">تم تحديث Linkup!</string>
+    <string name="update_version_badge">v%1$s</string>
+    <string name="update_build_label">الإصدار %1$d</string>
+    <string name="update_installed_label">مثبّت</string>
+    <string name="update_current_badge">الحالي</string>
+    <string name="update_section_new_features">✨ ميزات جديدة</string>
+    <string name="update_section_improvements">🚀 تحسينات</string>
+    <string name="update_section_bug_fixes">🛠️ إصلاحات الأخطاء</string>
+    <string name="update_maintenance_title">صيانة وأداء</string>
+    <string name="update_maintenance_summary">تحسينات في الاستقرار والأداء لتطبيق Linkup.</string>
+    <string name="update_maintenance_message">يتضمن هذا التحديث أعمال صيانة داخلية وتحسينات في الموثوقية والأداء.</string>
+    <string name="whats_new_page_title">ما الجديد</string>
+    <string name="whats_new_subtitle">الإصدار %1$s • البناء %2$d</string>
+    <string name="update_history_title">سجل التحديثات</string>
+    <string name="update_history_future_note">سيتم حفظ ملاحظات التحديثات القادمة لتطبيق Linkup هنا تلقائياً.</string>
+    <string name="update_expand_notes">توسيع ملاحظات الإصدار</string>
+    <string name="update_collapse_notes">طي ملاحظات الإصدار</string>
+    <string name="about_open_whats_new">ما الجديد وسجل التحديثات</string>
+    <string name="update_v1_date">الإصدار 1.0 • الإصدار الحالي</string>
+    <string name="update_v1_summary">مشاركة محلية مشفّرة عبر LinkUp Share، ووصول VIP للضيف، وشبكة صور مدمجة، وملاحظات تحديث تلقائية.</string>
+    <string name="update_v1_feat_local_share">إعادة بناء LinkUp Share مع اقتران QR ونقل TLS محلي مشفّر ومتصفح ملفات متعدد الفئات.</string>
+    <string name="update_v1_feat_guest_vip">تفعيل صلاحيات عضو VIP الكاملة أثناء استخدام Linkup في وضع الضيف.</string>
+    <string name="update_v1_feat_auto_update_notif">إشعارات تحديث تلقائية مع صفحة مخصصة لـ ما الجديد وسجل التحديثات.</string>
+    <string name="update_v1_imp_gallery_grid">شبكة صور أكثر إحكاماً بـ 3 أعمدة متكيفة وصور مصغّرة مربعة ومسافات أقل.</string>
+    <string name="update_v1_imp_vip_countdown">عدّاد VIP فوري (أشهر، أيام، ساعات، دقائق، ثوانٍ) وقائمة عروض مصنّفة.</string>
+    <string name="update_v1_imp_settings_persistence">حفظ الإعدادات لكل حساب ومزامنتها عبر السمات واللغات والإشعارات.</string>
+    <string name="update_v1_fix_share_tls_dedup">إصلاح خطأ نقل TLS المحلي ومشكلة تكرار الملفات المحددة عند المشاركة.</string>
+    <string name="update_v1_fix_release_apk_signing">إصلاح حزمة APK الشاملة وتوقيع v1+v2+v3 لتوافق التثبيت على Android 13+.</string>
 </resources>

@@ -2590,4 +2590,34 @@
     <string name="vm_no_usb_otg">Няма свързана USB / OTG памет</string>
     <string name="vm_open_cloud_quick_access">Отворете Облак в Бърз достъп за свързване на Google Drive</string>
     <string name="linkup_home_widget_name">Часовник и мъдрост LinkUp</string>
+
+    <!-- Автоматични известия за обновяване -->
+    <string name="update_notif_title">Linkup беше обновен!</string>
+    <string name="update_version_badge">v%1$s</string>
+    <string name="update_build_label">Компилация %1$d</string>
+    <string name="update_installed_label">Инсталирана</string>
+    <string name="update_current_badge">Текуща</string>
+    <string name="update_section_new_features">✨ Нови функции</string>
+    <string name="update_section_improvements">🚀 Подобрения</string>
+    <string name="update_section_bug_fixes">🛠️ Поправки на грешки</string>
+    <string name="update_maintenance_title">Поддръжка и производителност</string>
+    <string name="update_maintenance_summary">Подобрения в стабилността и производителността на Linkup.</string>
+    <string name="update_maintenance_message">Това обновление включва вътрешна поддръжка, подобрения в надеждността и по-добра производителност.</string>
+    <string name="whats_new_page_title">Какво ново</string>
+    <string name="whats_new_subtitle">Версия %1$s • Компилация %2$d</string>
+    <string name="update_history_title">История на обновленията</string>
+    <string name="update_history_future_note">Бележките за бъдещи обновления на Linkup ще се запазват тук автоматично.</string>
+    <string name="update_expand_notes">Покажи бележките</string>
+    <string name="update_collapse_notes">Скрий бележките</string>
+    <string name="about_open_whats_new">Какво ново и история</string>
+    <string name="update_v1_date">Версия 1.0 • Текущо издание</string>
+    <string name="update_v1_summary">Шифрован LinkUp Share, VIP достъп за гости, компактна галерия и автоматични бележки за обновления.</string>
+    <string name="update_v1_feat_local_share">Нов LinkUp Share с QR сдвояване, шифрован локален TLS трансфер и файлов браузър по категории.</string>
+    <string name="update_v1_feat_guest_vip">Пълен VIP Member достъп при използване на Linkup в режим Гост.</string>
+    <string name="update_v1_feat_auto_update_notif">Автоматични известия за обновления със специална страница „Какво ново“ и история.</string>
+    <string name="update_v1_imp_gallery_grid">По-компактна мрежа в Галерия с 3 адаптивни колони квадратни миниатюри и по-малко разстояние.</string>
+    <string name="update_v1_imp_vip_countdown">Обратен брояч за VIP в реално време (месеци, дни, часове, минути, секунди) и категоризирани оферти.</string>
+    <string name="update_v1_imp_settings_persistence">Постоянни настройки за всеки акаунт, синхронизирани за теми, език и известия.</string>
+    <string name="update_v1_fix_share_tls_dedup">Поправена TLS грешка при локално споделяне и проблем с дублиране на избрани файлове.</string>
+    <string name="update_v1_fix_release_apk_signing">Поправено пакетиране на универсален APK и пълно v1+v2+v3 подписване за Android 13+.</string>
 </resources>

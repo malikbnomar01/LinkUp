@@ -115,6 +115,7 @@ fun SettingsScreen(
     onOpenSignUp: () -> Unit = {},
     onLogout: () -> Unit = {},
     onOpenIntro: () -> Unit = {},
+    onOpenWhatsNew: () -> Unit = {},
     modifier: Modifier = Modifier,
     appSettings: AppSettings = AppSettings(),
     cacheSizeBytes: Long = 0L,
@@ -392,6 +393,7 @@ fun SettingsScreen(
             SettingsSubPage.ABOUT -> {
                 AboutSettingsPage(
                     onOpenIntro = onOpenIntro,
+                    onOpenWhatsNew = onOpenWhatsNew,
                     onBack = { navigateToSubPage(null) },
                     onShowMessage = onShowMessage
                 )

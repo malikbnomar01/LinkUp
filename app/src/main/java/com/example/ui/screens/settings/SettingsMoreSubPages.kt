@@ -1259,6 +1259,7 @@ fun HelpSupportSettingsPage(
 @Composable
 fun AboutSettingsPage(
     onOpenIntro: () -> Unit = {},
+    onOpenWhatsNew: () -> Unit = {},
     onBack: () -> Unit,
     onShowMessage: (String) -> Unit = {}
 ) {
@@ -1375,6 +1376,24 @@ fun AboutSettingsPage(
                         ChangelogItem(stringResource(R.string.about_cap_2_title), stringResource(R.string.about_cap_2_desc))
                         ChangelogItem(stringResource(R.string.about_cap_3_title), stringResource(R.string.about_cap_3_desc))
                         ChangelogItem(stringResource(R.string.about_cap_4_title), stringResource(R.string.about_cap_4_desc))
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        OutlinedButton(
+                            onClick = onOpenWhatsNew,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("about_open_whats_new_btn"),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.about_open_whats_new),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }

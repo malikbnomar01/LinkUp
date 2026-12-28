@@ -174,6 +174,8 @@ class MainActivity : FragmentActivity() {
     private val pendingCreateNewBlockNote = mutableStateOf(false)
     private val openSubscriptionCounter = mutableStateOf(0)
     private val openRemoteShareCounter = mutableStateOf(0)
+    private val openWhatsNewCounter = mutableStateOf(0)
+    private val pendingWhatsNewVersionCode = mutableStateOf<Int?>(null)
 
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(com.example.util.LocaleHelper.withPersistedLocale(newBase))
@@ -239,6 +241,9 @@ class MainActivity : FragmentActivity() {
                         onConsumeCreateNewBlockNote = { pendingCreateNewBlockNote.value = false },
                         openSubscriptionCounter = openSubscriptionCounter.value,
                         openRemoteShareCounter = openRemoteShareCounter.value,
+                        openWhatsNewCounter = openWhatsNewCounter.value,
+                        pendingWhatsNewVersionCode = pendingWhatsNewVersionCode.value,
+                        onConsumeWhatsNewVersionCode = { pendingWhatsNewVersionCode.value = null },
                         onEnterVideoPipMode = { enterVideoPipMode() }
                     )
                 }
@@ -317,6 +322,22 @@ class MainActivity : FragmentActivity() {
             }
             launchIntent.data = null
             launchIntent.action = null
+            return
+        }
+        if (launchIntent?.action == com.example.update.UpdateNotificationManager.ACTION_OPEN_WHATS_NEW ||
+            launchIntent?.getBooleanExtra(com.example.update.UpdateNotificationManager.EXTRA_OPEN_WHATS_NEW, false) == true
+        ) {
+            val vc = launchIntent.getIntExtra(
+                com.example.update.UpdateNotificationManager.EXTRA_WHATS_NEW_VERSION_CODE,
+                -1
+            )
+            pendingWhatsNewVersionCode.value = vc.takeIf { it > 0 }
+            openWhatsNewCounter.value++
+            launchIntent.removeExtra(com.example.update.UpdateNotificationManager.EXTRA_OPEN_WHATS_NEW)
+            launchIntent.removeExtra(com.example.update.UpdateNotificationManager.EXTRA_WHATS_NEW_VERSION_CODE)
+            if (launchIntent.action == com.example.update.UpdateNotificationManager.ACTION_OPEN_WHATS_NEW) {
+                launchIntent.action = null
+            }
             return
         }
         if (launchIntent?.getBooleanExtra(com.example.widget.LinkUpHomeWidgetUpdater.EXTRA_OPEN_HOME_SCREEN, false) == true ||
@@ -515,6 +536,9 @@ fun MainAppContent(
     onConsumeCreateNewBlockNote: () -> Unit = {},
     openSubscriptionCounter: Int = 0,
     openRemoteShareCounter: Int = 0,
+    openWhatsNewCounter: Int = 0,
+    pendingWhatsNewVersionCode: Int? = null,
+    onConsumeWhatsNewVersionCode: () -> Unit = {},
     onEnterVideoPipMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -660,6 +684,8 @@ fun MainAppContent(
     var handledOpenTasksCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var handledOpenBlockNoteCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var handledOpenSubscriptionCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var handledOpenWhatsNewCounter by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var focusedWhatsNewVersionCode by remember { mutableStateOf<Int?>(null) }
     var focusedTaskIdForScreen by remember { mutableStateOf<Long?>(null) }
     var initialTasksCategoryForScreen by remember { mutableStateOf<com.example.data.model.TaskCategoryTab?>(null) }
     var focusedNoteIdForScreen by remember { mutableStateOf<Long?>(null) }
@@ -814,6 +840,35 @@ fun MainAppContent(
             standaloneVideoPlayerLaunched = true
             viewModel.videoController.reopenPlayerFromBackground()
             viewModel.openSecondaryRoute("video_player", replaceRoot = true)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                com.example.update.UpdateNotificationManager.evaluateAndNotifyIfUpdated(
+                    context = context.applicationContext,
+                    source = com.example.update.UpdateNotificationManager.TriggerSource.APP_LAUNCH
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(openWhatsNewCounter, authState) {
+        if (authState.canAccessApp && openWhatsNewCounter > handledOpenWhatsNewCounter) {
+            handledOpenWhatsNewCounter = openWhatsNewCounter
+            viewModel.closeProfile()
+            viewModel.closeNotificationCenter()
+            viewModel.closeSearch()
+            viewModel.closePremium()
+            viewModel.closeVaultDialog()
+            viewModel.closeStorageAnalyzer()
+            sheetFileItem = null
+            standaloneVideoPlayerLaunched = false
+            activeGalleryInitialPath = null
+            focusedWhatsNewVersionCode = pendingWhatsNewVersionCode
+            onConsumeWhatsNewVersionCode()
+            viewModel.openSecondaryRoute("whats_new", replaceRoot = true)
         }
     }
 
@@ -1954,6 +2009,7 @@ fun MainAppContent(
                     initialTasksCategoryForScreen = initialTasksCategoryForScreen,
                     focusedNoteIdForScreen = focusedNoteIdForScreen,
                     openNewBlockNoteForScreen = openNewBlockNoteForScreen,
+                    focusedWhatsNewVersionCode = focusedWhatsNewVersionCode,
                     stagedShareFiles = stagedShareFiles,
                     stagedShareMode = stagedShareMode,
                     stagedShareRequestKey = stagedShareRequestKey,
@@ -2395,6 +2451,10 @@ fun MainAppContent(
                             },
                             onOpenIntro = {
                                 viewModel.openSecondaryRoute("intro_pages")
+                            },
+                            onOpenWhatsNew = {
+                                focusedWhatsNewVersionCode = null
+                                viewModel.openSecondaryRoute("whats_new")
                             },
                             appSettings = appSettings,
                             cacheSizeBytes = cacheSizeBytes,

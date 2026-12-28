@@ -206,7 +206,8 @@ class SettingsRepository(
             notifyTasks = settings.notifyTasks,
             notificationSoundEnabled = settings.notificationSoundEnabled,
             notificationVibrateEnabled = settings.notificationVibrateEnabled,
-            notificationSoundId = settings.notificationSoundId
+            notificationSoundId = settings.notificationSoundId,
+            notifyAppUpdates = settings.notifyAppUpdates
         )
     }
 
@@ -568,7 +569,8 @@ class SettingsRepository(
             notifyTasks = updated.notifyTasks,
             notificationSoundEnabled = updated.notificationSoundEnabled,
             notificationVibrateEnabled = updated.notificationVibrateEnabled,
-            notificationSoundId = updated.notificationSoundId
+            notificationSoundId = updated.notificationSoundId,
+            notifyAppUpdates = updated.notifyAppUpdates
         )
     }
 
@@ -606,6 +608,7 @@ class SettingsRepository(
 
     suspend fun setNotifyAppUpdates(enabled: Boolean) {
         val k = currentKeys()
+        updateMirrorFromCurrent { it.copy(notifyAppUpdates = enabled) }
         dataStore.edit { it[k.NOTIFY_APP_UPDATES] = enabled }
     }
 
@@ -700,7 +703,8 @@ class SettingsRepository(
             notifyTasks = true,
             notificationSoundEnabled = true,
             notificationVibrateEnabled = true,
-            notificationSoundId = "aurora_ping"
+            notificationSoundId = "aurora_ping",
+            notifyAppUpdates = true
         )
         vaultManager.setBiometricsEnabled(false)
         vaultManager.setFingerprintEnabled(false)

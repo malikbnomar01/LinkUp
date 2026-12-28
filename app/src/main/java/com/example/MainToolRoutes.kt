@@ -68,6 +68,7 @@ internal fun ActiveToolRouteHost(
     initialTasksCategoryForScreen: TaskCategoryTab?,
     focusedNoteIdForScreen: Long? = null,
     openNewBlockNoteForScreen: Boolean = false,
+    focusedWhatsNewVersionCode: Int? = null,
     stagedShareFiles: List<FileItem>,
     stagedShareMode: TransferMode,
     stagedShareRequestKey: Long,
@@ -153,6 +154,7 @@ internal fun ActiveToolRouteHost(
         "cast_tool", "cast",
         "account_profile", "user_profile",
         "intro_pages", "intro", "walkthrough", "onboarding",
+        "whats_new", "update_notes", "release_notes",
         "subscription_page", "premium_subscription", "pro_subscription", "subscription", "premium_paywall",
         "ai_assistant", "smart_cleanup", "storage_intelligence",
         "cloud_transfer", "document_studio", "smart_photo_studio",
@@ -202,6 +204,13 @@ internal fun ActiveToolRouteHost(
                 openWithExternalApp = openWithExternalApp,
                 launchGoogleDriveSignIn = launchGoogleDriveSignIn,
                 onPickSystemRestoreFolder = onPickSystemRestoreFolder
+            )
+        }
+
+        "whats_new", "update_notes", "release_notes" -> {
+            com.example.update.WhatsNewScreen(
+                focusedVersionCode = focusedWhatsNewVersionCode,
+                onBack = { onSetActiveToolId(null) }
             )
         }
 
