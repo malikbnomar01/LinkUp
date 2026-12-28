@@ -65,6 +65,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -126,10 +127,15 @@ fun GalleryImageThumbnail(
     isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 10.dp,
+    compactOverlay: Boolean = false,
+    targetSizePx: Int? = null
 ) {
     val context = LocalContext.current
     val perfProfile = LocalDevicePerformanceProfile.current
+    val effectiveTargetPx = targetSizePx?.coerceAtLeast(1) ?: perfProfile.thumbnailTargetPx
+    val thumbShape = androidx.compose.runtime.remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val thumbScale by animateFloatAsState(
         targetValue = if (isSelected) 0.90f else 1f,
         animationSpec = if (perfProfile.enableComplexAnimations) tween(160) else snap(),
@@ -144,12 +150,12 @@ fun GalleryImageThumbnail(
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(thumbShape)
             .background(GalleryPalette.SurfaceTile)
             .border(
                 width = if (isSelected) 2.dp else 0.dp,
                 color = borderColor,
-                shape = RoundedCornerShape(10.dp)
+                shape = thumbShape
             )
             .combinedClickable(
                 onClick = onClick,
@@ -158,7 +164,7 @@ fun GalleryImageThumbnail(
             .testTag("gallery_thumb_${image.selectionKey}")
     ) {
         val thumbKey = "thumb_${image.selectionKey}_${image.dateModifiedMs}_${image.sizeBytes}"
-        val imageRequest = androidx.compose.runtime.remember(thumbKey, perfProfile.thumbnailTargetPx, perfProfile.preferRgb565) {
+        val imageRequest = androidx.compose.runtime.remember(thumbKey, effectiveTargetPx, perfProfile.preferRgb565) {
             ImageRequest.Builder(context)
                 .data(image.effectiveModelData)
                 .memoryCacheKey(thumbKey)
@@ -166,7 +172,7 @@ fun GalleryImageThumbnail(
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .crossfade(false)
-                .size(perfProfile.thumbnailTargetPx)
+                .size(effectiveTargetPx)
                 .allowRgb565(perfProfile.preferRgb565)
                 .build()
         }
@@ -177,7 +183,7 @@ fun GalleryImageThumbnail(
             modifier = Modifier
                 .fillMaxSize()
                 .scale(thumbScale)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(thumbShape)
                 .background(GalleryPalette.SurfaceElevated)
         )
 
@@ -193,8 +199,8 @@ fun GalleryImageThumbnail(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .size(22.dp)
+                    .padding(if (compactOverlay) 4.dp else 6.dp)
+                    .size(if (compactOverlay) 19.dp else 22.dp)
                     .clip(CircleShape)
                     .background(
                         if (isSelected) GalleryPalette.RedAccent
@@ -212,7 +218,7 @@ fun GalleryImageThumbnail(
                         imageVector = Icons.Default.Check,
                         contentDescription = stringResource(R.string.common_selected),
                         tint = GalleryPalette.OnAccent,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(if (compactOverlay) 12.dp else 14.dp)
                     )
                 }
             }
@@ -220,8 +226,8 @@ fun GalleryImageThumbnail(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(5.dp)
-                    .size(20.dp)
+                    .padding(if (compactOverlay) 4.dp else 5.dp)
+                    .size(if (compactOverlay) 18.dp else 20.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.52f)),
                 contentAlignment = Alignment.Center
@@ -230,7 +236,7 @@ fun GalleryImageThumbnail(
                     imageVector = Icons.Default.Favorite,
                     contentDescription = stringResource(R.string.gallery_favorite_label),
                     tint = GalleryPalette.RedAccent,
-                    modifier = Modifier.size(12.dp)
+                    modifier = Modifier.size(if (compactOverlay) 11.dp else 12.dp)
                 )
             }
         }
@@ -241,27 +247,34 @@ fun GalleryImageThumbnail(
 fun GalleryDateSectionHeader(
     title: String,
     count: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    isFirstGroup: Boolean = false
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 14.dp, bottom = 6.dp, start = 2.dp, end = 2.dp),
+            .padding(
+                top = if (compact) (if (isFirstGroup) 2.dp else 6.dp) else 14.dp,
+                bottom = if (compact) 2.dp else 6.dp,
+                start = if (compact) 4.dp else 2.dp,
+                end = if (compact) 4.dp else 2.dp
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = title,
             color = GalleryPalette.TextPrimary,
-            fontSize = 15.sp,
+            fontSize = if (compact) 13.sp else 15.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(if (compact) 6.dp else 8.dp))
         Text(
             text = count.toString(),
             color = GalleryPalette.TextSecondary,
-            fontSize = 13.sp,
+            fontSize = if (compact) 11.sp else 13.sp,
             fontWeight = FontWeight.Medium
         )
     }

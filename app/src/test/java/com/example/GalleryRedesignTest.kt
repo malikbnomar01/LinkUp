@@ -3,9 +3,14 @@ package com.example
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
@@ -34,6 +39,7 @@ import com.example.data.model.FileItem
 import com.example.data.model.StorageSource
 import com.example.ui.screens.gallery.GalleryPalette
 import com.example.ui.screens.gallery.GalleryScreen
+import com.example.ui.screens.gallery.computeGalleryPhotosColumnCount
 import com.example.ui.screens.music.MusicPalette
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.DarkPrimaryBackground
@@ -575,5 +581,73 @@ class GalleryRedesignTest {
         assertEquals(DarkPrimaryBackground, capturedMusicBg)
         assertEquals(androidx.compose.ui.graphics.Color(customAccent), capturedGalleryAccent)
         assertEquals(androidx.compose.ui.graphics.Color(customAccent), capturedMusicAccent)
+    }
+
+    // 13. Compact adaptive Photos grid: 3 square columns on phone, scales up on wide screens, Albums untouched
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    fun compactPhotosGridUsesThreeSquareColumnsOnPhoneAndAdaptsToWidth() {
+        assertEquals(3, computeGalleryPhotosColumnCount(320.dp))
+        assertEquals(3, computeGalleryPhotosColumnCount(360.dp))
+        assertEquals(3, computeGalleryPhotosColumnCount(411.dp))
+        assertEquals(3, computeGalleryPhotosColumnCount(480.dp))
+        assertEquals(4, computeGalleryPhotosColumnCount(520.dp))
+        assertEquals(4, computeGalleryPhotosColumnCount(640.dp))
+        assertEquals(5, computeGalleryPhotosColumnCount(720.dp))
+        assertEquals(6, computeGalleryPhotosColumnCount(960.dp))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val root = File(context.filesDir, "gallery_compact_grid_${System.currentTimeMillis()}")
+        val now = System.currentTimeMillis()
+        val images = (1..6).map { idx ->
+            makeImage(
+                createTestPngFile(File(root, "Camera"), "shot_$idx.png"),
+                now - idx * 1_000L,
+                "Camera"
+            )
+        }
+        val state = buildUiState(images)
+
+        composeRule.setContent {
+            LinkUpTheme {
+                Box(modifier = Modifier.width(360.dp)) {
+                    GalleryScreen(
+                        state = state,
+                        onBack = {},
+                        onRefresh = {},
+                        onToggleFavorite = {},
+                        onShareImages = {},
+                        onDeleteImages = {},
+                        onResolveImageInfo = { GalleryLibraryStore(context).resolveImageInfo(it) },
+                        onRequestPermissions = {},
+                        onOpenAppSettings = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val bounds = images.map { img ->
+            composeRule.onNodeWithTag("gallery_thumb_${img.selectionKey}").getBoundsInRoot()
+        }
+
+        // First 3 thumbnails sit on the same top row with equal square proportions
+        assertEquals(bounds[0].top.value, bounds[1].top.value, 1f)
+        assertEquals(bounds[1].top.value, bounds[2].top.value, 1f)
+        assertTrue(bounds[0].left < bounds[1].left && bounds[1].left < bounds[2].left)
+        // 4th thumbnail wraps onto the second row directly beneath the 1st
+        assertTrue(bounds[3].top > bounds[0].bottom)
+        assertEquals(bounds[0].left.value, bounds[3].left.value, 1f)
+
+        // Square 1:1 aspect ratio and compact 2.dp separation
+        val tileW = (bounds[0].right - bounds[0].left).value
+        val tileH = (bounds[0].bottom - bounds[0].top).value
+        assertEquals(tileW, tileH, 1.5f)
+        val hGap = (bounds[1].left - bounds[0].right).value
+        val vGap = (bounds[3].top - bounds[0].bottom).value
+        assertEquals(2f, hGap, 1.2f)
+        assertEquals(2f, vGap, 1.2f)
+
+        root.deleteRecursively()
     }
 }

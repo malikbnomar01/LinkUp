@@ -43,8 +43,11 @@ import com.example.ui.screens.music.MusicMainScreen
 import com.example.ui.screens.premium.*
 import com.example.ui.screens.premium.blocknote.BlockNoteScreen
 import com.example.ui.screens.premium.tools.*
+import com.example.localshare.model.LocalShareStage
+import com.example.localshare.ui.LocalShareScreen
+import com.example.remoteshare.model.RemoteShareStage
+import com.example.remoteshare.ui.RemoteShareScreen
 import com.example.ui.screens.quickaccess.*
-import com.example.ui.screens.share.LinkUpSharePage
 import com.example.ui.screens.tasks.TasksScreen
 import com.example.ui.screens.toolpages.*
 import com.example.ui.screens.vault.LinkUpVaultContainer
@@ -164,6 +167,7 @@ internal fun ActiveToolRouteHost(
                 focusedNoteIdForScreen = focusedNoteIdForScreen,
                 openNewBlockNoteForScreen = openNewBlockNoteForScreen,
                 stagedShareFiles = stagedShareFiles,
+                stagedShareMode = stagedShareMode,
                 stagedShareRequestKey = stagedShareRequestKey,
                 onSetActiveToolId = onSetActiveToolId,
                 onClearLauncherShortcutSession = onClearLauncherShortcutSession,
@@ -266,34 +270,36 @@ private fun CoreAndMediaToolRoute(
     val searchTypeFilter by viewModel.searchTypeFilter.collectAsState()
 
     when (toolId) {
-        "linkup_share", "linkup_share_send", "linkup_share_receive", "nearby_devices" -> LinkUpSharePage(
-            allAvailableFiles = allIndexedOrLoadedFiles,
-            onBackToTools = { onSetActiveToolId(null) },
-            onRequestStoragePermission = requestStorageAccess,
-            onFilesChanged = {
-                viewModel.refreshStorage()
-                viewModel.galleryController.refresh(false)
-                viewModel.videoController.refreshLibrary(false)
-            },
-            onOpenFolder = { folderPath ->
-                viewModel.loadDirectory(folderPath)
-                onSetActiveToolId(null)
-                viewModel.selectTab(1)
-            },
-            externalSearchQuery = searchQuery,
-            externalTypeFilter = searchTypeFilter,
-            onClearExternalSearch = { viewModel.clearSearchQuery() },
-            onDestinationChanged = onSetShareDestination,
-            initialStagedFiles = stagedShareFiles,
-            initialMode = stagedShareMode,
-            stagedRequestKey = stagedShareRequestKey,
-            startInRemoteConfig = false,
-            initialDestination = when (toolId) {
-                "linkup_share_send" -> ShareScreenDestination.FILE_SELECTION
-                "linkup_share_receive" -> ShareScreenDestination.NEARBY_RECEIVE
-                else -> null
+        "linkup_share", "linkup_share_send", "linkup_share_receive", "nearby_devices" -> {
+            val localStagedPaths = remember(stagedShareFiles, stagedShareMode, stagedShareRequestKey) {
+                if (stagedShareMode == TransferMode.NEARBY_WIFI) {
+                    stagedShareFiles
+                        .filter { !it.isDirectory }
+                        .map { it.path to it.mimeType.ifBlank { "application/octet-stream" } }
+                } else {
+                    emptyList()
+                }
             }
-        )
+            LocalShareScreen(
+                onBack = { onSetActiveToolId(null) },
+                onFilesChanged = {
+                    viewModel.refreshStorage()
+                    viewModel.galleryController.refresh(false)
+                    viewModel.videoController.refreshLibrary(false)
+                },
+                onOpenFolder = { folderPath ->
+                    viewModel.loadDirectory(folderPath)
+                    onSetActiveToolId(null)
+                    viewModel.selectTab(1)
+                },
+                initialStagedFilePaths = localStagedPaths,
+                initialStage = when (toolId) {
+                    "linkup_share_send" -> LocalShareStage.SENDER_SELECT
+                    "linkup_share_receive" -> LocalShareStage.RECEIVER_SCAN
+                    else -> LocalShareStage.HOME
+                }
+            )
+        }
 
         "share_anything" -> ShareAnythingPage(
             allFiles = allIndexedOrLoadedFiles,
@@ -938,6 +944,7 @@ private fun PremiumAndStudioToolRoute(
     focusedNoteIdForScreen: Long? = null,
     openNewBlockNoteForScreen: Boolean = false,
     stagedShareFiles: List<FileItem>,
+    stagedShareMode: TransferMode,
     stagedShareRequestKey: Long,
     onSetActiveToolId: (String?) -> Unit,
     onClearLauncherShortcutSession: () -> Unit,
@@ -1065,15 +1072,17 @@ private fun PremiumAndStudioToolRoute(
         )
 
         "remote_sharing", "secure_sharing" -> {
-            androidx.compose.runtime.LaunchedEffect(Unit) {
-                if (allIndexedOrLoadedFiles.isEmpty()) {
-                    viewModel.refreshStorage()
+            val remoteStagedPaths = remember(stagedShareFiles, stagedShareMode, stagedShareRequestKey) {
+                if (stagedShareMode == TransferMode.REMOTE_SECURE) {
+                    stagedShareFiles
+                        .filter { !it.isDirectory }
+                        .map { it.path to it.mimeType.ifBlank { "application/octet-stream" } }
+                } else {
+                    emptyList()
                 }
             }
-            LinkUpSharePage(
-                allAvailableFiles = allIndexedOrLoadedFiles,
-                onBackToTools = { onSetActiveToolId(null) },
-                onRequestStoragePermission = requestStorageAccess,
+            RemoteShareScreen(
+                onBack = { onSetActiveToolId(null) },
                 onFilesChanged = {
                     viewModel.refreshStorage()
                     viewModel.galleryController.refresh(false)
@@ -1084,14 +1093,8 @@ private fun PremiumAndStudioToolRoute(
                     onSetActiveToolId(null)
                     viewModel.selectTab(1)
                 },
-                externalSearchQuery = searchQuery,
-                externalTypeFilter = searchTypeFilter,
-                onClearExternalSearch = { viewModel.clearSearchQuery() },
-                onDestinationChanged = onSetShareDestination,
-                initialStagedFiles = stagedShareFiles,
-                initialMode = TransferMode.REMOTE_SECURE,
-                stagedRequestKey = stagedShareRequestKey,
-                startInRemoteConfig = stagedShareFiles.isEmpty()
+                initialStagedFilePaths = remoteStagedPaths,
+                initialStage = RemoteShareStage.HOME
             )
         }
 

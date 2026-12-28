@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -59,10 +60,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -76,6 +79,7 @@ import com.example.data.gallery.GalleryTopTab
 import com.example.data.gallery.GalleryUiState
 import com.example.ui.search.UnifiedSearchEmptyState
 import com.example.ui.search.UnifiedSearchMatcher
+import com.example.util.LocalDevicePerformanceProfile
 import java.io.File
 
 /**
@@ -716,6 +720,7 @@ fun GalleryScreen(
                                             isSelectionMode = true
                                             toggleImageSelection(img)
                                         },
+                                        isCompactPhotosMode = true,
                                         modifier = Modifier.testTag("gallery_photos_grid")
                                     )
                                 }
@@ -804,6 +809,15 @@ fun GalleryScreen(
     }
 }
 
+internal fun computeGalleryPhotosColumnCount(availableWidthDp: Dp): Int {
+    return when {
+        availableWidthDp >= 900.dp -> 6
+        availableWidthDp >= 700.dp -> 5
+        availableWidthDp >= 520.dp -> 4
+        else -> 3
+    }
+}
+
 @Composable
 private fun DateGroupedThreeColumnGrid(
     dateGroups: List<GalleryDateGroup>,
@@ -812,38 +826,66 @@ private fun DateGroupedThreeColumnGrid(
     selectedKeys: Set<String>,
     onImageClick: (GalleryImage) -> Unit,
     onImageLongClick: (GalleryImage) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isCompactPhotosMode: Boolean = false
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
-        state = gridState,
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-        modifier = modifier.fillMaxSize()
-    ) {
-        dateGroups.forEach { group ->
-            item(
-                key = "header_${group.key}",
-                span = { GridItemSpan(3) }
-            ) {
-                GalleryDateSectionHeader(
-                    title = group.title,
-                    count = group.count,
-                    modifier = Modifier.testTag("gallery_date_header_${group.key}")
-                )
-            }
-            items(
-                items = group.images,
-                key = { "${group.key}_${it.selectionKey}" }
-            ) { image ->
-                GalleryImageThumbnail(
-                    image = image,
-                    isSelectionMode = isSelectionMode,
-                    isSelected = image.selectionKey in selectedKeys,
-                    onClick = { onImageClick(image) },
-                    onLongClick = { onImageLongClick(image) }
-                )
+    val perfProfile = LocalDevicePerformanceProfile.current
+    val density = LocalDensity.current
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val columnCount = if (isCompactPhotosMode) {
+            computeGalleryPhotosColumnCount(maxWidth)
+        } else {
+            3
+        }
+        val horizontalPadding = if (isCompactPhotosMode) 4.dp else 8.dp
+        val verticalPadding = if (isCompactPhotosMode) 4.dp else 6.dp
+        val gridSpacing = if (isCompactPhotosMode) 2.dp else 3.dp
+        val cornerRadius = if (isCompactPhotosMode) 6.dp else 10.dp
+        val thumbnailTargetPx = if (isCompactPhotosMode) {
+            val tileWidthDp = ((maxWidth - (horizontalPadding * 2) - (gridSpacing * (columnCount - 1))) / columnCount)
+                .coerceAtLeast(64.dp)
+            with(density) { tileWidthDp.roundToPx() }.coerceIn(140, perfProfile.thumbnailTargetPx)
+        } else {
+            null
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columnCount),
+            state = gridState,
+            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = verticalPadding),
+            horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+            verticalArrangement = Arrangement.spacedBy(gridSpacing),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            dateGroups.forEachIndexed { groupIndex, group ->
+                item(
+                    key = "header_${group.key}",
+                    span = { GridItemSpan(columnCount) }
+                ) {
+                    GalleryDateSectionHeader(
+                        title = group.title,
+                        count = group.count,
+                        compact = isCompactPhotosMode,
+                        isFirstGroup = groupIndex == 0,
+                        modifier = Modifier.testTag("gallery_date_header_${group.key}")
+                    )
+                }
+                items(
+                    items = group.images,
+                    key = { "${group.key}_${it.selectionKey}" }
+                ) { image ->
+                    GalleryImageThumbnail(
+                        image = image,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = image.selectionKey in selectedKeys,
+                        onClick = { onImageClick(image) },
+                        onLongClick = { onImageLongClick(image) },
+                        cornerRadius = cornerRadius,
+                        compactOverlay = isCompactPhotosMode,
+                        targetSizePx = thumbnailTargetPx
+                    )
+                }
             }
         }
     }

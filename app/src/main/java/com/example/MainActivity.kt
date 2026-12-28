@@ -312,7 +312,7 @@ class MainActivity : FragmentActivity() {
         ) {
             val token = remoteShareUri.getQueryParameter("token").orEmpty().trim()
             if (Regex("^[A-Za-z0-9_-]{32,128}$").matches(token)) {
-                com.example.share.engine.RemoteShareDeepLinkBridge.postLink(remoteShareUri.toString())
+                com.example.remoteshare.engine.RemoteShareIncomingLinkBridge.post(remoteShareUri.toString())
                 openRemoteShareCounter.value++
             }
             launchIntent.data = null
@@ -2687,7 +2687,12 @@ fun MainAppContent(
                     viewModel.musicController.closeFullPlayer()
                 }
                 viewModel.closeDocumentReader()
-                viewModel.openSecondaryRoute("linkup_share")
+                val targetRoute = if (mode == com.example.share.model.TransferMode.REMOTE_SECURE) {
+                    "remote_sharing"
+                } else {
+                    "linkup_share"
+                }
+                viewModel.openSecondaryRoute(targetRoute)
             }
         }
         com.example.ui.components.UnifiedSharePickerDialog(
