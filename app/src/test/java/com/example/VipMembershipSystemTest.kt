@@ -466,29 +466,35 @@ class VipMembershipSystemTest {
     }
 
     @Test
-    fun guestUserHasNoFreeVipAccessAndRequiresPaidVerification() = kotlinx.coroutines.runBlocking {
+    fun guestUserHasFullVipAccessAndRevokesOnExit() = kotlinx.coroutines.runBlocking {
         val authStorage = com.example.data.local.AuthSessionStorage(context)
         val repo = com.example.data.local.SettingsRepository(context, vaultManager)
 
         authStorage.setGuestMode(true)
+        assertTrue(vaultManager.isGuestVipActive())
+        assertTrue(vaultManager.isVipActive())
+        assertEquals(VipStatus.VIP, vaultManager.getVipStatus())
+        val guestSnapshot = vaultManager.getVipMembershipSnapshot()
+        assertTrue(guestSnapshot.isVipActive)
+        assertTrue(guestSnapshot.isGuestVip)
+        assertFalse(guestSnapshot.countdown.isExpired)
+        assertEquals(VipConstants.VIP_MAX_GOOGLE_DRIVE_ACCOUNTS, vaultManager.getMaxAllowedGoogleDriveAccounts())
+        assertTrue(vaultManager.canCreateMusicPlaylist(3))
+        VipConstants.OFFICIAL_VIP_TOOL_IDS.forEach { id ->
+            assertTrue(vaultManager.canAccessVipTool(id))
+        }
+
+        // Guest can activate Golden Theme while in Guest Mode
+        repo.setThemeMode(AppThemeMode.GOLDEN)
+        assertEquals(AppThemeMode.GOLDEN, com.example.widget.WidgetThemePrefsStore.readThemeMode(context))
+        assertEquals(AppThemeMode.GOLDEN, com.example.widget.LinkUpWidgetTheme.resolve(context).themeMode)
+
+        // Exiting Guest Mode without a paid membership revokes Guest VIP and reverts Golden Theme
+        authStorage.setGuestMode(false)
         assertFalse(vaultManager.isGuestVipActive())
         assertFalse(vaultManager.isVipActive())
         assertEquals(VipStatus.FREE, vaultManager.getVipStatus())
-        assertFalse(vaultManager.getVipMembershipSnapshot().isVipActive)
-        assertEquals(1, vaultManager.getMaxAllowedGoogleDriveAccounts())
-        assertFalse(vaultManager.canCreateMusicPlaylist(3))
-        VipConstants.OFFICIAL_VIP_TOOL_IDS.forEach { id ->
-            assertFalse(vaultManager.canAccessVipTool(id))
-        }
-
-        // Guest cannot activate Golden Theme without verified paid VIP
-        repo.setThemeMode(AppThemeMode.GOLDEN)
-        assertEquals(AppThemeMode.BLACK, com.example.widget.WidgetThemePrefsStore.readThemeMode(context))
         assertEquals(AppThemeMode.BLACK, com.example.widget.LinkUpWidgetTheme.resolve(context).themeMode)
-
-        authStorage.setGuestMode(false)
-        assertFalse(vaultManager.isVipActive())
-        assertEquals(VipStatus.FREE, vaultManager.getVipStatus())
     }
 
     @Test

@@ -574,8 +574,8 @@ fun rememberLiveVipSnapshot(vaultManager: VaultManager): VipMembershipSnapshot {
         vaultManager.getVipMembershipSnapshot(nowMs)
     }
 
-    LaunchedEffect(vaultManager, entitlementVersion, snapshot.isVipActive, snapshot.expiresAtMs) {
-        if (!snapshot.isVipActive) return@LaunchedEffect
+    LaunchedEffect(vaultManager, entitlementVersion, snapshot.isVipActive, snapshot.isGuestVip, snapshot.expiresAtMs) {
+        if (!snapshot.isVipActive || snapshot.isGuestVip) return@LaunchedEffect
         while (true) {
             delay(1_000L)
             val tick = vaultManager.getVerifiedNowMs()

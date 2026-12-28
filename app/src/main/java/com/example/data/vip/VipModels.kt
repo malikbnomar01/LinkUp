@@ -163,9 +163,10 @@ data class VipMembershipSnapshot(
     val needsOnlineVerification: Boolean,
     val isRenewalInProgress: Boolean,
     val countdown: VipCountdown,
-    val paymentHistory: List<VipPaymentRecord>
+    val paymentHistory: List<VipPaymentRecord>,
+    val isGuestVip: Boolean = false
 ) {
-    val isVipActive: Boolean get() = status == VipStatus.VIP && !countdown.isExpired
+    val isVipActive: Boolean get() = status == VipStatus.VIP && (isGuestVip || !countdown.isExpired)
 }
 
 object VipConstants {

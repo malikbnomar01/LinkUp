@@ -128,8 +128,8 @@ class VaultManager(private val context: Context) {
 
     fun isGuestMode(): Boolean = authPrefs.getBoolean(AuthSessionStorage.KEY_GUEST_MODE, false)
 
-    /** Free or temporary VIP access for Guest Mode is disabled — verified paid membership is required. */
-    fun isGuestVipActive(): Boolean = false
+    /** Grants VIP membership access while the user is browsing in Guest Mode. */
+    fun isGuestVipActive(): Boolean = isGuestMode()
 
     fun getPaidVipStatus(): VipStatus {
         val raw = prefs.getString(KEY_SUB_STATUS, VipStatus.FREE.name) ?: VipStatus.FREE.name
@@ -170,7 +170,8 @@ class VaultManager(private val context: Context) {
         return if (parsed == VipStatus.VIP) VipStatus.VIP else VipStatus.EXPIRED
     }
 
-    fun getVipStatus(): VipStatus = getPaidVipStatus()
+    fun getVipStatus(): VipStatus =
+        if (isGuestVipActive()) VipStatus.VIP else getPaidVipStatus()
 
     /** Backward-compatible string status: "VIP", "FREE", "EXPIRED". */
     fun getSubscriptionStatus(): String = getVipStatus().name
@@ -205,7 +206,7 @@ class VaultManager(private val context: Context) {
         }
     }
 
-    fun isVipActive(): Boolean = getPaidVipStatus() == VipStatus.VIP
+    fun isVipActive(): Boolean = getVipStatus() == VipStatus.VIP
 
     /** Delegates to centralized VIP entitlement check. */
     fun isPremiumActive(): Boolean = isVipActive()
@@ -275,8 +276,22 @@ class VaultManager(private val context: Context) {
     }
 
     fun getVipCountdown(nowMs: Long = getVerifiedNowMs()): VipCountdown {
-        val status = getVipStatus()
+        val paidStatus = getPaidVipStatus()
         val expiry = getOfferExpiryTime()
+        if (isGuestVipActive() && paidStatus != VipStatus.VIP) {
+            return VipCountdown(
+                months = 0,
+                days = 0,
+                hours = 0,
+                minutes = 0,
+                seconds = 0,
+                remainingMillis = 0L,
+                isExpired = false,
+                expiryEpochMs = 0L,
+                formattedExpiryDate = "Guest Access"
+            )
+        }
+        val status = getVipStatus()
         if (status != VipStatus.VIP || expiry <= 0L) {
             return VipCountdown(
                 months = 0,
@@ -602,7 +617,9 @@ class VaultManager(private val context: Context) {
     }
 
     fun getVipMembershipSnapshot(nowMs: Long = getVerifiedNowMs()): VipMembershipSnapshot {
-        val status = getVipStatus()
+        val paidStatus = getPaidVipStatus()
+        val status = if (isGuestVipActive()) VipStatus.VIP else paidStatus
+        val isGuestVip = isGuestVipActive() && paidStatus != VipStatus.VIP
         val countdown = getVipCountdown(nowMs)
         return VipMembershipSnapshot(
             status = status,
@@ -617,7 +634,8 @@ class VaultManager(private val context: Context) {
             needsOnlineVerification = isOnlineVerificationDue(),
             isRenewalInProgress = purchaseGuard.isInFlight,
             countdown = countdown,
-            paymentHistory = getVipPaymentHistory()
+            paymentHistory = getVipPaymentHistory(),
+            isGuestVip = isGuestVip
         )
     }
 

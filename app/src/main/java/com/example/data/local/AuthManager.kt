@@ -77,6 +77,7 @@ class AuthManager(
     private val nowProvider: () -> Long = { System.currentTimeMillis() }
 ) {
 
+    private val appContext = context.applicationContext
     private val _authState = MutableStateFlow<AuthSessionState>(AuthSessionState.Unauthenticated())
     val authState: StateFlow<AuthSessionState> = _authState.asStateFlow()
 
@@ -469,6 +470,9 @@ class AuthManager(
         pendingRefreshOnStartup = false
         _currentUser.value = null
         _authState.value = AuthSessionState.Guest
+        VaultManager.bumpEntitlementVersion()
+        com.example.widget.TasksWidgetUpdater.refreshAllWidgetsAsync(appContext)
+        com.example.widget.BlockNoteWidgetUpdater.refreshAllWidgetsAsync(appContext)
     }
 
     fun exitGuestToLogin() {
@@ -476,6 +480,9 @@ class AuthManager(
         pendingRefreshOnStartup = false
         _currentUser.value = null
         _authState.value = AuthSessionState.Unauthenticated()
+        VaultManager.bumpEntitlementVersion()
+        com.example.widget.TasksWidgetUpdater.refreshAllWidgetsAsync(appContext)
+        com.example.widget.BlockNoteWidgetUpdater.refreshAllWidgetsAsync(appContext)
     }
 
     /**
@@ -488,6 +495,9 @@ class AuthManager(
         pendingRefreshOnStartup = false
         _currentUser.value = null
         _authState.value = AuthSessionState.Unauthenticated()
+        VaultManager.bumpEntitlementVersion()
+        com.example.widget.TasksWidgetUpdater.refreshAllWidgetsAsync(appContext)
+        com.example.widget.BlockNoteWidgetUpdater.refreshAllWidgetsAsync(appContext)
         if (persisted != null &&
             persisted.refreshToken.isNotBlank() &&
             !persisted.refreshToken.startsWith(FIREBASE_GOOGLE_TOKEN_PREFIX)

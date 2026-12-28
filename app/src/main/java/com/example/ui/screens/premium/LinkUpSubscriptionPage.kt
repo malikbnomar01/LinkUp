@@ -344,12 +344,17 @@ fun LinkUpSubscriptionPage(
                         }
 
                         VipCrownBadge(
-                            label = if (isVip) "MEMBERSHIP ACTIVE" else "LINKUP VIP",
+                            label = when {
+                                snapshot.isGuestVip -> "GUEST VIP"
+                                isVip -> "MEMBERSHIP ACTIVE"
+                                else -> "LINKUP VIP"
+                            },
                             glowing = true
                         )
 
                         Text(
                             text = when {
+                                snapshot.isGuestVip -> "Guest VIP Access Active"
                                 isVip -> "You Are a VIP Member"
                                 isExpired -> "VIP Membership Expired"
                                 else -> "Become a VIP Member"
@@ -361,7 +366,11 @@ fun LinkUpSubscriptionPage(
                         )
 
                         Text(
-                            text = "Unlock all 8 Official VIP Tools, Background Video Playback, Video Casting to TV, Golden VIP Theme, extended music playlists, and up to ${VipConstants.VIP_MAX_GOOGLE_DRIVE_ACCOUNTS} Google Drive accounts. No free trials — verified paid membership required.",
+                            text = if (snapshot.isGuestVip) {
+                                "Guest Mode currently has full VIP access: all 8 Official VIP Tools, Background Video Playback, Video Casting to TV, Golden VIP Theme, extended music playlists, and up to ${VipConstants.VIP_MAX_GOOGLE_DRIVE_ACCOUNTS} Google Drive accounts."
+                            } else {
+                                "Unlock all 8 Official VIP Tools, Background Video Playback, Video Casting to TV, Golden VIP Theme, extended music playlists, and up to ${VipConstants.VIP_MAX_GOOGLE_DRIVE_ACCOUNTS} Google Drive accounts. No free trials — verified paid membership required."
+                            },
                             fontSize = 13.sp,
                             color = Color(0xFFE2E8F0),
                             textAlign = TextAlign.Center,
@@ -373,8 +382,10 @@ fun LinkUpSubscriptionPage(
 
             // Active VIP Dashboard / Live Countdown Card
             if (isVip || isExpired) {
-                item {
-                    VipCountdownTimerCard(countdown = snapshot.countdown)
+                if (!snapshot.isGuestVip) {
+                    item {
+                        VipCountdownTimerCard(countdown = snapshot.countdown)
+                    }
                 }
 
                 if (isVip) {
@@ -396,15 +407,21 @@ fun LinkUpSubscriptionPage(
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold
                                 )
-                                SummaryMetaRow("Status", snapshot.status.displayLabel, VipGold)
-                                SummaryMetaRow("Active Plan", snapshot.activeOffer?.title ?: "VIP Membership")
-                                SummaryMetaRow("Time Remaining", snapshot.countdown.formattedLiveClock, VipGold)
-                                SummaryMetaRow("Activation Date", VipCountdownCalculator.formatDate(snapshot.activatedAtMs))
-                                SummaryMetaRow("Expiration Date", snapshot.countdown.formattedExpiryDate)
-                                SummaryMetaRow(
-                                    "Verification",
-                                    if (snapshot.needsOnlineVerification) "Online check due" else "Verified"
-                                )
+                                if (snapshot.isGuestVip) {
+                                    SummaryMetaRow("Status", "Guest VIP Member", VipGold)
+                                    SummaryMetaRow("Active Plan", "Guest VIP Access")
+                                    SummaryMetaRow("Access", "Included in Guest Mode", VipGold)
+                                } else {
+                                    SummaryMetaRow("Status", snapshot.status.displayLabel, VipGold)
+                                    SummaryMetaRow("Active Plan", snapshot.activeOffer?.title ?: "VIP Membership")
+                                    SummaryMetaRow("Time Remaining", snapshot.countdown.formattedLiveClock, VipGold)
+                                    SummaryMetaRow("Activation Date", VipCountdownCalculator.formatDate(snapshot.activatedAtMs))
+                                    SummaryMetaRow("Expiration Date", snapshot.countdown.formattedExpiryDate)
+                                    SummaryMetaRow(
+                                        "Verification",
+                                        if (snapshot.needsOnlineVerification) "Online check due" else "Verified"
+                                    )
+                                }
                             }
                         }
                     }

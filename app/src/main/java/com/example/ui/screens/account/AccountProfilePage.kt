@@ -273,6 +273,7 @@ fun AccountProfilePage(
                                     ) {
                                         Text(
                                             text = when {
+                                                vipSnapshot.isGuestVip -> "GUEST VIP"
                                                 isPremiumActive -> "VIP MEMBER"
                                                 isExpired -> "VIP EXPIRED"
                                                 else -> "FREE MEMBER"
@@ -494,7 +495,7 @@ fun AccountProfilePage(
                                 Column {
                                     Text("VIP Membership Dashboard", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
                                     Text(
-                                        text = vipSnapshot.status.displayLabel,
+                                        text = if (vipSnapshot.isGuestVip) "Guest VIP Access" else vipSnapshot.status.displayLabel,
                                         fontSize = 11.sp,
                                         color = when {
                                             isPremiumActive -> if (isDark) VipGoldLight else VipGoldDark
@@ -507,6 +508,7 @@ fun AccountProfilePage(
                             }
                             VipCrownBadge(
                                 when {
+                                    vipSnapshot.isGuestVip -> "GUEST VIP"
                                     isPremiumActive -> "VIP ACTIVE"
                                     isExpired -> "EXPIRED"
                                     else -> "FREE"
@@ -515,7 +517,9 @@ fun AccountProfilePage(
                         }
 
                         if (isPremiumActive || isExpired) {
-                            VipCountdownTimerCard(countdown = vipSnapshot.countdown)
+                            if (!vipSnapshot.isGuestVip) {
+                                VipCountdownTimerCard(countdown = vipSnapshot.countdown)
+                            }
 
                             Column(
                                 modifier = Modifier
@@ -525,29 +529,45 @@ fun AccountProfilePage(
                                     .padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Active Plan", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(vipSnapshot.activeOffer?.title ?: "VIP Membership", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                                if (isPremiumActive) {
+                                if (vipSnapshot.isGuestVip) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Time Remaining", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("Active Plan", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("Guest VIP Access", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Access", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Text(
-                                            vipSnapshot.countdown.formattedLiveClock,
+                                            "Included in Guest Mode",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (isDark) VipGoldLight else VipGoldDark,
-                                            modifier = Modifier.testTag("account_vip_live_countdown_text")
+                                            color = if (isDark) VipGoldLight else VipGoldDark
                                         )
                                     }
-                                }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Activation Date", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(VipCountdownCalculator.formatDate(vipSnapshot.activatedAtMs), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Expiration Date", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(vipSnapshot.countdown.formattedExpiryDate, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                } else {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Active Plan", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(vipSnapshot.activeOffer?.title ?: "VIP Membership", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    if (isPremiumActive) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Time Remaining", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(
+                                                vipSnapshot.countdown.formattedLiveClock,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isDark) VipGoldLight else VipGoldDark,
+                                                modifier = Modifier.testTag("account_vip_live_countdown_text")
+                                            )
+                                        }
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Activation Date", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(VipCountdownCalculator.formatDate(vipSnapshot.activatedAtMs), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Expiration Date", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(vipSnapshot.countdown.formattedExpiryDate, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         } else {
