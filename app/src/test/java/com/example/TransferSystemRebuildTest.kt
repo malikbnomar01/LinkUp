@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -491,25 +492,30 @@ class TransferSystemRebuildTest {
     }
 
     @Test
-    fun remoteShareScreenHomeShowsOnlySendAndReceiveAndOpensUniversalBrowser() {
+    fun remoteShareScreenOpensDirectlyToSelectionWithAllTabsAndNoAddButtons() {
         composeTestRule.setContent {
             LinkUpTheme(themeMode = AppThemeMode.BLACK) {
                 RemoteShareScreen(onBack = {})
             }
         }
 
-        composeTestRule.onNodeWithTag("remote_share_home").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("remote_share_send_btn").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("remote_share_receive_btn").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Send").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Receive").assertIsDisplayed()
-
-        // Tap Send -> opens universal file & folder browser (NO VIP speed limit banner on Remote Share)
-        composeTestRule.onNodeWithTag("remote_share_send_btn").performClick()
+        // Opens immediately into item selection (NOT an intermediate home or "+ Add" screen)
         composeTestRule.onNodeWithTag("local_share_browser").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("local_share_cat_downloads").assertExists()
+        composeTestRule.onNodeWithTag("remote_share_receive_action_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("local_share_cat_pictures").assertExists()
+        composeTestRule.onNodeWithTag("local_share_cat_videos").assertExists()
+        composeTestRule.onNodeWithTag("local_share_cat_music").assertExists()
+        composeTestRule.onNodeWithTag("local_share_cat_documents").assertExists()
+        composeTestRule.onNodeWithTag("local_share_cat_folders").assertExists()
         composeTestRule.onNodeWithTag("local_share_cat_applications").assertExists()
+        composeTestRule.onNodeWithTag("local_share_cat_all").assertExists()
+        composeTestRule.onNodeWithTag("local_share_system_files_btn").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("local_share_system_folder_btn").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Pick Files").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Pick Folder").assertDoesNotExist()
+        composeTestRule.onNodeWithText("+ Add").assertDoesNotExist()
         composeTestRule.onNodeWithTag("local_share_continue_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("local_share_continue_btn").assertIsNotEnabled()
         composeTestRule.onNodeWithText("3 Mbps", substring = true).assertDoesNotExist()
     }
 

@@ -96,6 +96,9 @@ class RemoteShareController(
     private var chosenConflictResolution: ConflictResolution = ConflictResolution.KEEP_BOTH
     private var activeDownloadTargetDir: File? = null
 
+    private var openedFromHome: Boolean = false
+    private var receiverReturnStage: RemoteShareStage = RemoteShareStage.HOME
+
     private val _stage = MutableStateFlow(RemoteShareStage.HOME)
     val stage: StateFlow<RemoteShareStage> = _stage.asStateFlow()
 
@@ -120,6 +123,9 @@ class RemoteShareController(
 
     private val _isBrowserLoading = MutableStateFlow(false)
     val isBrowserLoading: StateFlow<Boolean> = _isBrowserLoading.asStateFlow()
+
+    private val _browserError = MutableStateFlow<String?>(null)
+    val browserError: StateFlow<String?> = _browserError.asStateFlow()
 
     // --- Selection & transfer state ---
     private val _selectedFiles = MutableStateFlow<List<RemoteSelectedFile>>(emptyList())
@@ -199,7 +205,8 @@ class RemoteShareController(
         )
     }
 
-    fun openSendPicker() {
+    fun openSendPicker(fromHome: Boolean = true) {
+        openedFromHome = fromHome
         _errorMessage.value = ""
         _stage.value = RemoteShareStage.SENDER_SELECT
         if (_browserItems.value.isEmpty()) {
@@ -245,20 +252,32 @@ class RemoteShareController(
     private fun loadBrowserCategory(category: LocalBrowserCategory, folderPath: String?) {
         browserJob?.cancel()
         _isBrowserLoading.value = true
+        _browserError.value = null
         browserJob = scope.launch {
-            val vols = _storageVolumes.value.ifEmpty {
-                LocalShareFileBrowser.discoverVolumes(context).also { _storageVolumes.value = it }
+            try {
+                val vols = _storageVolumes.value.ifEmpty {
+                    LocalShareFileBrowser.discoverVolumes(context).also { _storageVolumes.value = it }
+                }
+                val loaded = LocalShareFileBrowser.loadCategory(context, category, vols, folderPath)
+                _browserItems.value = loaded
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _browserItems.value = emptyList()
+                _browserError.value = e.message?.takeIf { it.isNotBlank() }
+                    ?: "Couldn't load ${category.label.lowercase()}. Check permissions and try again."
+            } finally {
+                _isBrowserLoading.value = false
             }
-            val loaded = LocalShareFileBrowser.loadCategory(context, category, vols, folderPath)
-            _browserItems.value = loaded
-            _isBrowserLoading.value = false
         }
     }
 
     fun toggleBrowserItem(item: LocalBrowserItem) {
         val existing = _selectedFiles.value
         val already = existing.firstOrNull {
-            (!item.path.isBlank() && it.filePath == item.path) || (item.uri != null && it.uri == item.uri)
+            it.dedupKey == item.key ||
+                (!item.path.isBlank() && it.filePath == item.path) ||
+                (item.uri != null && it.uri == item.uri)
         }
         if (already != null) {
             _selectedFiles.value = existing.filterNot { it.id == already.id }
@@ -277,7 +296,8 @@ class RemoteShareController(
                     relativePath = clean,
                     isFolder = true,
                     folderFileCount = summary.fileCount,
-                    folderEmptyCount = summary.emptyFolderCount
+                    folderEmptyCount = summary.emptyFolderCount,
+                    sourceKey = item.key
                 )
                 val current = _selectedFiles.value
                 val deduped = current.filterNot { child ->
@@ -291,7 +311,7 @@ class RemoteShareController(
             if (existing.any { it.isFolder && FolderScanner.isPathInsideFolder(item.path, it.filePath) }) {
                 return
             }
-            val clean = RemoteShareStorage.sanitizeName(item.name)
+            val clean = RemoteShareStorage.sanitizeName(item.exportFileName.ifBlank { item.name })
             val entry = RemoteSelectedFile(
                 id = UUID.randomUUID().toString(),
                 name = clean,
@@ -299,39 +319,10 @@ class RemoteShareController(
                 mimeType = item.mimeType.ifBlank { LocalShareFileBrowser.guessMimeType(clean) },
                 uri = item.uri,
                 filePath = item.path.takeIf { it.isNotBlank() },
-                relativePath = clean
+                relativePath = clean,
+                sourceKey = item.key
             )
             _selectedFiles.value = existing + entry
-        }
-    }
-
-    fun addSelectedFolderTreeUri(treeUri: Uri) {
-        scope.launch {
-            _isBusy.value = true
-            val scanned = withContext(Dispatchers.IO) {
-                FolderScanner.scanDocumentTree(
-                    context = context,
-                    treeUri = treeUri,
-                    mimeGuesser = { LocalShareFileBrowser.guessMimeType(it) }
-                )
-            }
-            _isBusy.value = false
-            val entry = RemoteSelectedFile(
-                id = UUID.randomUUID().toString(),
-                name = scanned.rootName,
-                sizeBytes = scanned.totalBytes,
-                mimeType = "inode/directory",
-                uri = treeUri,
-                relativePath = scanned.rootName,
-                isFolder = true,
-                folderFileCount = scanned.fileCount,
-                folderEmptyCount = scanned.emptyFolders.size
-            )
-            val current = _selectedFiles.value
-            if (current.none { it.uri == treeUri }) {
-                _selectedFiles.value = current + entry
-            }
-            _stage.value = RemoteShareStage.SENDER_SELECT
         }
     }
 
@@ -341,7 +332,12 @@ class RemoteShareController(
         completedUploadClientIds.clear()
     }
 
-    fun openReceiveInput(prefillLink: String? = null) {
+    fun openReceiveInput(prefillLink: String? = null, returnTo: RemoteShareStage = _stage.value) {
+        receiverReturnStage = if (returnTo == RemoteShareStage.SENDER_SELECT || returnTo == RemoteShareStage.HOME) {
+            returnTo
+        } else {
+            if (openedFromHome) RemoteShareStage.HOME else RemoteShareStage.SENDER_SELECT
+        }
         _errorMessage.value = ""
         _incomingInfo.value = null
         _pendingConflicts.value = emptyList()
@@ -364,20 +360,6 @@ class RemoteShareController(
                 _selectedFiles.value = resolved
                 _stage.value = RemoteShareStage.SENDER_SELECT
             }
-        }
-    }
-
-    fun addSelectedUris(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        scope.launch {
-            val added = withContext(Dispatchers.IO) {
-                uris.mapNotNull { RemoteShareStorage.resolveFromUri(context, it) }
-            }
-            if (added.isEmpty()) return@launch
-            val existing = _selectedFiles.value.map { it.uri?.toString() ?: it.filePath.orEmpty() }.toSet()
-            val unique = added.filter { (it.uri?.toString() ?: it.filePath.orEmpty()) !in existing }
-            _selectedFiles.value = _selectedFiles.value + unique
-            _stage.value = RemoteShareStage.SENDER_SELECT
         }
     }
 
@@ -1061,9 +1043,11 @@ class RemoteShareController(
                 if (_browserCategory.value == LocalBrowserCategory.FOLDERS && _currentFolderPath.value != null) {
                     navigateBrowserFolderUp()
                     true
-                } else {
+                } else if (openedFromHome) {
                     _stage.value = RemoteShareStage.HOME
                     true
+                } else {
+                    false
                 }
             }
             RemoteShareStage.SENDER_UPLOADING -> {
@@ -1075,7 +1059,7 @@ class RemoteShareController(
                 true
             }
             RemoteShareStage.RECEIVER_INPUT -> {
-                _stage.value = RemoteShareStage.HOME
+                _stage.value = receiverReturnStage
                 true
             }
             RemoteShareStage.RECEIVER_CONFIRM -> {
@@ -1105,7 +1089,7 @@ class RemoteShareController(
         _retryKind.value = null
         _isBusy.value = false
         _isPaused.value = false
-        _stage.value = RemoteShareStage.HOME
+        _stage.value = if (openedFromHome) RemoteShareStage.HOME else RemoteShareStage.SENDER_SELECT
     }
 
     private suspend fun cleanupPendingUpload() {

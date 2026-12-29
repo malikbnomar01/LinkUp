@@ -1106,7 +1106,7 @@ private fun PremiumAndStudioToolRoute(
                     viewModel.selectTab(1)
                 },
                 initialStagedFilePaths = remoteStagedPaths,
-                initialStage = RemoteShareStage.HOME
+                initialStage = RemoteShareStage.SENDER_SELECT
             )
         }
 

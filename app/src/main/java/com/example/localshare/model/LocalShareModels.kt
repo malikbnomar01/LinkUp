@@ -37,14 +37,27 @@ enum class LocalTransferStatus {
 }
 
 enum class LocalBrowserCategory(val label: String) {
+    PICTURES("Images"),
     VIDEOS("Videos"),
     MUSIC("Music"),
-    PICTURES("Pictures"),
     DOCUMENTS("Documents"),
+    FOLDERS("Folders"),
+    APPLICATIONS("Applications"),
+    ALL("All"),
     DOWNLOADS("Downloads"),
-    APPLICATIONS("Apps"),
-    OTHER("Other Files"),
-    FOLDERS("Folders")
+    OTHER("Other Files");
+
+    companion object {
+        val SHARE_SELECTION_TABS = listOf(
+            PICTURES,
+            VIDEOS,
+            MUSIC,
+            DOCUMENTS,
+            FOLDERS,
+            APPLICATIONS,
+            ALL
+        )
+    }
 }
 
 enum class LocalBrowserSort(val label: String) {
@@ -68,7 +81,9 @@ data class LocalBrowserItem(
     val category: LocalBrowserCategory = LocalBrowserCategory.OTHER,
     val durationMs: Long = 0L,
     val childCount: Int = 0,
-    val subtitle: String = ""
+    val subtitle: String = "",
+    val packageName: String = "",
+    val exportFileName: String = ""
 )
 
 data class LocalStorageVolume(

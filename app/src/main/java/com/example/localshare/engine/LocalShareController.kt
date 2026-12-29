@@ -30,6 +30,7 @@ import com.example.sharecore.TransferCheckpointStore
 import com.example.sharecore.TransferConflict
 import com.example.sharecore.TransferItemStatus
 import com.example.sharecore.TransferSpeedMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -99,6 +100,9 @@ class LocalShareController(
 
     private val _isBrowserLoading = MutableStateFlow(false)
     val isBrowserLoading: StateFlow<Boolean> = _isBrowserLoading.asStateFlow()
+
+    private val _browserError = MutableStateFlow<String?>(null)
+    val browserError: StateFlow<String?> = _browserError.asStateFlow()
 
     // --- Transfer & pairing state ---
     private val _selectedFiles = MutableStateFlow<List<LocalSelectedFile>>(emptyList())
@@ -252,18 +256,28 @@ class LocalShareController(
     private fun loadBrowserCategory(category: LocalBrowserCategory, folderPath: String?) {
         browserJob?.cancel()
         _isBrowserLoading.value = true
+        _browserError.value = null
         browserJob = scope.launch {
-            val vols = _storageVolumes.value.ifEmpty {
-                LocalShareFileBrowser.discoverVolumes(context).also { _storageVolumes.value = it }
+            try {
+                val vols = _storageVolumes.value.ifEmpty {
+                    LocalShareFileBrowser.discoverVolumes(context).also { _storageVolumes.value = it }
+                }
+                val loaded = LocalShareFileBrowser.loadCategory(
+                    context = context,
+                    category = category,
+                    volumes = vols,
+                    currentFolderPath = folderPath
+                )
+                _browserItems.value = loaded
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _browserItems.value = emptyList()
+                _browserError.value = e.message?.takeIf { it.isNotBlank() }
+                    ?: "Couldn't load ${category.label.lowercase()}. Check permissions and try again."
+            } finally {
+                _isBrowserLoading.value = false
             }
-            val loaded = LocalShareFileBrowser.loadCategory(
-                context = context,
-                category = category,
-                volumes = vols,
-                currentFolderPath = folderPath
-            )
-            _browserItems.value = loaded
-            _isBrowserLoading.value = false
         }
     }
 
@@ -296,37 +310,6 @@ class LocalShareController(
                 return
             }
             _selectedFiles.value = existing + candidate
-        }
-    }
-
-    fun addSelectedFolderTreeUri(treeUri: Uri) {
-        scope.launch {
-            _isBusy.value = true
-            val scanned = withContext(Dispatchers.IO) {
-                FolderScanner.scanDocumentTree(
-                    context = context,
-                    treeUri = treeUri,
-                    mimeGuesser = { LocalShareFileBrowser.guessMimeType(it) }
-                )
-            }
-            _isBusy.value = false
-            val folderEntry = LocalSelectedFile(
-                id = UUID.randomUUID().toString(),
-                name = scanned.rootName,
-                sizeBytes = scanned.totalBytes,
-                mimeType = "inode/directory",
-                uri = treeUri,
-                sourceKey = treeUri.toString(),
-                relativePath = scanned.rootName,
-                isFolder = true,
-                folderFileCount = scanned.fileCount,
-                folderEmptyCount = scanned.emptyFolders.size
-            )
-            val existing = _selectedFiles.value
-            if (existing.none { it.dedupKey == folderEntry.dedupKey }) {
-                _selectedFiles.value = existing + folderEntry
-            }
-            _stage.value = LocalShareStage.SENDER_SELECT
         }
     }
 
@@ -384,20 +367,6 @@ class LocalShareController(
                 _selectedFiles.value = resolved.distinctBy { it.dedupKey }
                 _stage.value = LocalShareStage.SENDER_SELECT
             }
-        }
-    }
-
-    fun addSelectedUris(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        scope.launch {
-            val added = withContext(Dispatchers.IO) {
-                uris.mapNotNull { LocalShareStorage.resolveSelectedFileFromUri(context, it) }
-            }
-            if (added.isEmpty()) return@launch
-            val existingKeys = _selectedFiles.value.map { it.dedupKey }.toSet()
-            val unique = added.filter { it.dedupKey !in existingKeys }
-            _selectedFiles.value = _selectedFiles.value + unique
-            _stage.value = LocalShareStage.SENDER_SELECT
         }
     }
 

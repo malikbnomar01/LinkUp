@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,12 +42,12 @@ import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Search
@@ -83,6 +84,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -94,6 +96,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.local.InstalledAppsRepository
 import com.example.localshare.engine.LocalShareFileBrowser
 import com.example.localshare.model.LocalBrowserCategory
 import com.example.localshare.model.LocalBrowserItem
@@ -127,9 +130,9 @@ fun LocalShareFileBrowserScreen(
     onClearSelection: () -> Unit,
     onRefreshBrowser: () -> Unit,
     onContinue: () -> Unit,
-    onSystemFilesPicked: ((List<Uri>) -> Unit)? = null,
-    onSystemFolderPicked: ((Uri) -> Unit)? = null,
-    continueLabel: String = "Continue",
+    categories: List<LocalBrowserCategory> = LocalBrowserCategory.SHARE_SELECTION_TABS,
+    errorMessage: String? = null,
+    continueLabel: String = "Send",
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -152,22 +155,6 @@ fun LocalShareFileBrowserScreen(
                 StoragePermissionHelper.hasMediaPermissions(context) ||
                 StoragePermissionHelper.hasStoragePermission(context)
         onRefreshBrowser()
-    }
-
-    val systemFilesLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            onSystemFilesPicked?.invoke(uris)
-        }
-    }
-
-    val systemFolderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri ->
-        if (treeUri != null) {
-            onSystemFolderPicked?.invoke(treeUri)
-        }
     }
 
     val selectedKeys = remember(selectedFiles) {
@@ -199,7 +186,7 @@ fun LocalShareFileBrowserScreen(
             .fillMaxSize()
             .testTag("local_share_browser")
     ) {
-        // 1. Category chips row (Videos, Music, Pictures, Documents, Downloads, Apps, Other Files, Folders)
+        // 1. Category tabs row (Images, Videos, Music, Documents, Folders, Applications, All)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -207,7 +194,7 @@ fun LocalShareFileBrowserScreen(
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            LocalBrowserCategory.entries.forEach { cat ->
+            categories.forEach { cat ->
                 val active = cat == category
                 FilterChip(
                     selected = active,
@@ -299,47 +286,6 @@ fun LocalShareFileBrowserScreen(
                                 onSortChange(option)
                             }
                         )
-                    }
-                }
-            }
-        }
-
-        // 2b. Optional SAF System Files / System Folder actions for strict Scoped Storage access
-        if (onSystemFilesPicked != null || onSystemFolderPicked != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (onSystemFilesPicked != null) {
-                    OutlinedButton(
-                        onClick = { systemFilesLauncher.launch(arrayOf("*/*")) },
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("local_share_system_files_btn")
-                    ) {
-                        Icon(Icons.Default.FolderOpen, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Pick Files", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = accent, maxLines = 1)
-                    }
-                }
-                if (onSystemFolderPicked != null) {
-                    OutlinedButton(
-                        onClick = { systemFolderLauncher.launch(null) },
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("local_share_system_folder_btn")
-                    ) {
-                        Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Pick Folder", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = accent, maxLines = 1)
                     }
                 }
             }
@@ -440,6 +386,37 @@ fun LocalShareFileBrowserScreen(
                     )
                 }
 
+                !errorMessage.isNullOrBlank() && visibleItems.isEmpty() -> {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Text(
+                            text = errorMessage,
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = onRefreshBrowser,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("local_share_retry_btn")
+                        ) {
+                            Text("Retry", fontWeight = FontWeight.SemiBold, color = accent)
+                        }
+                    }
+                }
+
                 visibleItems.isEmpty() -> {
                     Column(
                         modifier = Modifier
@@ -525,10 +502,12 @@ fun LocalShareFileBrowserScreen(
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(enabled = selectedFiles.isNotEmpty()) { showReviewSheet = true }
                         .padding(vertical = 4.dp, horizontal = 4.dp)
-                        .testTag("local_share_selection_summary")
+                        .testTag("local_share_selection_summary"),
+                    verticalArrangement = Arrangement.Center
                 ) {
                     val summaryLabel = when {
                         selectedFiles.isEmpty() -> "0 selected"
@@ -880,6 +859,51 @@ private fun BrowserItemThumbnail(item: LocalBrowserItem, accent: Color) {
             }
         }
 
+        LocalBrowserCategory.APPLICATIONS -> {
+            if (item.packageName.isNotBlank()) {
+                val repo = remember(context) { InstalledAppsRepository.getInstance(context) }
+                val iconBitmap by produceState<ImageBitmap?>(
+                    initialValue = repo.getCachedIcon(item.packageName),
+                    key1 = item.packageName
+                ) {
+                    if (value == null) {
+                        value = repo.loadAppIcon(item.packageName)
+                    }
+                }
+                val bmp = iconBitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(shape)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(shape)
+                            .background(accent.copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Android, contentDescription = null, tint = accent, modifier = Modifier.size(26.dp))
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(shape)
+                        .background(accent.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Android, contentDescription = null, tint = accent, modifier = Modifier.size(26.dp))
+                }
+            }
+        }
+
         else -> {
             Box(
                 modifier = Modifier
@@ -927,4 +951,5 @@ private fun categoryIcon(category: LocalBrowserCategory): ImageVector = when (ca
     LocalBrowserCategory.APPLICATIONS -> Icons.Default.Android
     LocalBrowserCategory.OTHER -> Icons.Default.Inventory2
     LocalBrowserCategory.FOLDERS -> Icons.Default.Folder
+    LocalBrowserCategory.ALL -> Icons.Default.GridView
 }

@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import com.example.data.local.InstalledAppsRepository
 import com.example.data.local.StorageScannerEngine
 import com.example.data.model.StorageSource
 import com.example.localshare.model.LocalBrowserCategory
@@ -79,9 +80,10 @@ object LocalShareFileBrowser {
             LocalBrowserCategory.PICTURES -> loadPictures(context, volumes)
             LocalBrowserCategory.DOCUMENTS -> loadMediaStoreFiles(context, LocalBrowserCategory.DOCUMENTS, volumes)
             LocalBrowserCategory.DOWNLOADS -> loadDownloads(context, volumes)
-            LocalBrowserCategory.APPLICATIONS -> loadMediaStoreFiles(context, LocalBrowserCategory.APPLICATIONS, volumes)
+            LocalBrowserCategory.APPLICATIONS -> loadApplications(context, volumes)
             LocalBrowserCategory.OTHER -> loadMediaStoreFiles(context, LocalBrowserCategory.OTHER, volumes)
             LocalBrowserCategory.FOLDERS -> loadFolderContents(context, currentFolderPath, volumes)
+            LocalBrowserCategory.ALL -> loadAll(context, volumes)
         }
     }
 
@@ -96,7 +98,8 @@ object LocalShareFileBrowser {
         } else {
             items.filter {
                 it.name.lowercase(Locale.ROOT).contains(cleanQuery) ||
-                    it.subtitle.lowercase(Locale.ROOT).contains(cleanQuery)
+                    it.subtitle.lowercase(Locale.ROOT).contains(cleanQuery) ||
+                    it.packageName.lowercase(Locale.ROOT).contains(cleanQuery)
             }
         }
 
@@ -114,7 +117,7 @@ object LocalShareFileBrowser {
     }
 
     fun toSelectedFile(item: LocalBrowserItem): LocalSelectedFile {
-        val cleanName = LocalShareStorage.sanitizeFileName(item.name)
+        val cleanName = LocalShareStorage.sanitizeFileName(item.exportFileName.ifBlank { item.name })
         if (item.isDirectory) {
             val summary = if (item.path.isNotBlank()) FolderScanner.computeFolderSummary(item.path) else null
             return LocalSelectedFile(
@@ -169,6 +172,85 @@ object LocalShareFileBrowser {
                 "rar" -> "application/vnd.rar"
                 else -> "application/octet-stream"
             }
+    }
+
+    private suspend fun loadApplications(
+        context: Context,
+        volumes: List<LocalStorageVolume>
+    ): List<LocalBrowserItem> {
+        val results = linkedMapOf<String, LocalBrowserItem>()
+        val seenPaths = mutableSetOf<String>()
+        val installedApps = runCatching {
+            InstalledAppsRepository.getInstance(context).refreshApps(forceReload = false)
+        }.getOrDefault(emptyList())
+
+        val sortedApps = installedApps.sortedWith(
+            compareBy<com.example.data.model.InstalledAppInfo> { it.isSystemApp }
+                .thenBy { it.appName.lowercase(Locale.ROOT) }
+        )
+        for (app in sortedApps) {
+            val sourcePath = app.sourceDir
+            if (sourcePath.isBlank()) continue
+            val apkFile = File(sourcePath)
+            if (!apkFile.exists() || !apkFile.isFile || !apkFile.canRead()) continue
+            val apkSize = apkFile.length().coerceAtLeast(0L)
+            val safeAppName = LocalShareStorage.sanitizeFileName(app.appName.ifBlank { app.packageName })
+            val safeVer = LocalShareStorage.sanitizeFileName(app.versionName.ifBlank { "1.0" })
+            val exportName = "${safeAppName}_${safeVer}.apk"
+            val key = "app:${app.packageName}"
+            seenPaths.add(apkFile.absolutePath)
+            results[key] = LocalBrowserItem(
+                key = key,
+                name = app.appName.ifBlank { app.packageName },
+                path = apkFile.absolutePath,
+                uri = Uri.fromFile(apkFile),
+                isDirectory = false,
+                sizeBytes = apkSize,
+                modifiedTimeMs = app.lastUpdateTimeMs.takeIf { it > 0L } ?: apkFile.lastModified(),
+                mimeType = "application/vnd.android.package-archive",
+                category = LocalBrowserCategory.APPLICATIONS,
+                subtitle = "v${app.versionName.ifBlank { "1.0" }} • ${if (app.isSystemApp) "System" else "App"}",
+                packageName = app.packageName,
+                exportFileName = exportName
+            )
+        }
+
+        // Also include standalone APK/XAPK/APKS packages stored on device storage
+        val standaloneApks = loadMediaStoreFiles(context, LocalBrowserCategory.APPLICATIONS, volumes)
+        for (apk in standaloneApks) {
+            if (results.size >= MAX_CATEGORY_SCAN_FILES) break
+            if (apk.path.isNotBlank() && apk.path in seenPaths) continue
+            if (!results.containsKey(apk.key)) {
+                results[apk.key] = apk
+            }
+        }
+        return results.values.toList()
+    }
+
+    private fun loadAll(
+        context: Context,
+        volumes: List<LocalStorageVolume>
+    ): List<LocalBrowserItem> {
+        val results = linkedMapOf<String, LocalBrowserItem>()
+        val batches = listOf(
+            loadPictures(context, volumes),
+            loadVideos(context, volumes),
+            loadMusic(context, volumes),
+            loadMediaStoreFiles(context, LocalBrowserCategory.DOCUMENTS, volumes),
+            loadDownloads(context, volumes),
+            loadMediaStoreFiles(context, LocalBrowserCategory.OTHER, volumes),
+            loadMediaStoreFiles(context, LocalBrowserCategory.APPLICATIONS, volumes)
+        )
+        for (batch in batches) {
+            for (item in batch) {
+                if (results.size >= MAX_CATEGORY_SCAN_FILES) break
+                if (!item.isDirectory && !results.containsKey(item.key)) {
+                    results[item.key] = item
+                }
+            }
+            if (results.size >= MAX_CATEGORY_SCAN_FILES) break
+        }
+        return results.values.toList()
     }
 
     private fun loadDownloads(context: Context, volumes: List<LocalStorageVolume>): List<LocalBrowserItem> {

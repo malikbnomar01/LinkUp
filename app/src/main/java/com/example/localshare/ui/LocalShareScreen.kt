@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.localshare.engine.LocalShareController
 import com.example.localshare.engine.LocalShareStorage
+import com.example.localshare.model.LocalBrowserCategory
 import com.example.localshare.model.LocalCompletedFile
 import com.example.localshare.model.LocalNearbyDevice
 import com.example.localshare.model.LocalSelectedFile
@@ -140,6 +141,7 @@ fun LocalShareScreen(
     val browserSort by controller.browserSort.collectAsState()
     val currentFolderPath by controller.currentFolderPath.collectAsState()
     val isBrowserLoading by controller.isBrowserLoading.collectAsState()
+    val browserError by controller.browserError.collectAsState()
     val selectedFiles by controller.selectedFiles.collectAsState()
     val nearbyDevices by controller.nearbyDevices.collectAsState()
     val connectingDeviceName by controller.connectingDeviceName.collectAsState()
@@ -223,8 +225,9 @@ fun LocalShareScreen(
                     onClearSelection = { controller.clearSelectedFiles() },
                     onRefreshBrowser = { controller.refreshBrowser() },
                     onContinue = { controller.startSendingWithQr() },
-                    onSystemFilesPicked = { uris -> controller.addSelectedUris(uris) },
-                    onSystemFolderPicked = { treeUri -> controller.addSelectedFolderTreeUri(treeUri) }
+                    categories = LocalBrowserCategory.SHARE_SELECTION_TABS,
+                    errorMessage = browserError,
+                    continueLabel = "Send"
                 )
             }
 

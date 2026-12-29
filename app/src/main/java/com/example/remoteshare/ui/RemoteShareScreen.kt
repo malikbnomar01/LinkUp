@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.localshare.model.LocalBrowserCategory
 import com.example.localshare.model.LocalSelectedFile
 import com.example.localshare.ui.LocalShareFileBrowserScreen
 import com.example.remoteshare.engine.RemoteShareController
@@ -105,7 +106,7 @@ fun RemoteShareScreen(
     onFilesChanged: () -> Unit = {},
     onOpenFolder: (String) -> Unit = {},
     initialStagedFilePaths: List<Pair<String, String>> = emptyList(),
-    initialStage: RemoteShareStage = RemoteShareStage.HOME,
+    initialStage: RemoteShareStage = RemoteShareStage.SENDER_SELECT,
     controllerOverride: RemoteShareController? = null,
     modifier: Modifier = Modifier
 ) {
@@ -131,9 +132,9 @@ fun RemoteShareScreen(
         if (initialStagedFilePaths.isNotEmpty()) {
             controller.stageFilesFromPaths(initialStagedFilePaths)
         } else if (initialStage == RemoteShareStage.SENDER_SELECT) {
-            controller.openSendPicker()
+            controller.openSendPicker(fromHome = false)
         } else if (initialStage == RemoteShareStage.RECEIVER_INPUT) {
-            controller.openReceiveInput()
+            controller.openReceiveInput(returnTo = RemoteShareStage.SENDER_SELECT)
         }
     }
 
@@ -153,6 +154,7 @@ fun RemoteShareScreen(
     val browserSort by controller.browserSort.collectAsState()
     val currentFolderPath by controller.currentFolderPath.collectAsState()
     val isBrowserLoading by controller.isBrowserLoading.collectAsState()
+    val browserError by controller.browserError.collectAsState()
     val selectedFiles by controller.selectedFiles.collectAsState()
     val linkInput by controller.linkInput.collectAsState()
     val generatedLink by controller.generatedLink.collectAsState()
@@ -174,6 +176,7 @@ fun RemoteShareScreen(
                 mimeType = f.mimeType,
                 uri = f.uri,
                 filePath = f.filePath,
+                sourceKey = f.sourceKey,
                 relativePath = f.relativePath,
                 isFolder = f.isFolder,
                 folderFileCount = f.folderFileCount,
@@ -215,6 +218,31 @@ fun RemoteShareScreen(
                 onBack()
             }
         },
+        actions = {
+            if (stage == RemoteShareStage.SENDER_SELECT) {
+                TextButton(
+                    onClick = { controller.openReceiveInput(returnTo = RemoteShareStage.SENDER_SELECT) },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("remote_share_receive_action_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Receive",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent,
+                        maxLines = 1
+                    )
+                }
+            }
+        },
         modifier = modifier
     ) {
         when (stage) {
@@ -222,8 +250,8 @@ fun RemoteShareScreen(
                 RemoteShareHomeView(
                     accent = accent,
                     onAccent = onAccent,
-                    onSendClick = { controller.openSendPicker() },
-                    onReceiveClick = { controller.openReceiveInput() }
+                    onSendClick = { controller.openSendPicker(fromHome = true) },
+                    onReceiveClick = { controller.openReceiveInput(returnTo = RemoteShareStage.HOME) }
                 )
             }
 
@@ -248,8 +276,8 @@ fun RemoteShareScreen(
                     onClearSelection = { controller.clearSelectedFiles() },
                     onRefreshBrowser = { controller.refreshBrowser() },
                     onContinue = { controller.startUpload() },
-                    onSystemFilesPicked = { controller.addSelectedUris(it) },
-                    onSystemFolderPicked = { controller.addSelectedFolderTreeUri(it) },
+                    categories = LocalBrowserCategory.SHARE_SELECTION_TABS,
+                    errorMessage = browserError,
                     continueLabel = "Send"
                 )
             }

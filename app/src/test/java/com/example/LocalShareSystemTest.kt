@@ -202,10 +202,15 @@ class LocalShareSystemTest {
             composeTestRule.onNodeWithTag("local_share_send_btn").performClick()
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("local_share_browser").assertIsDisplayed()
-            composeTestRule.onNodeWithTag("local_share_cat_videos").assertIsDisplayed()
-            composeTestRule.onNodeWithTag("local_share_cat_music").assertIsDisplayed()
-            composeTestRule.onNodeWithTag("local_share_cat_pictures").assertIsDisplayed()
-            composeTestRule.onNodeWithTag("local_share_cat_documents").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("local_share_cat_pictures").assertExists()
+            composeTestRule.onNodeWithTag("local_share_cat_videos").assertExists()
+            composeTestRule.onNodeWithTag("local_share_cat_music").assertExists()
+            composeTestRule.onNodeWithTag("local_share_cat_documents").assertExists()
+            composeTestRule.onNodeWithTag("local_share_cat_folders").assertExists()
+            composeTestRule.onNodeWithTag("local_share_cat_applications").assertExists()
+            composeTestRule.onNodeWithTag("local_share_cat_all").assertExists()
+            composeTestRule.onNodeWithTag("local_share_system_files_btn").assertDoesNotExist()
+            composeTestRule.onNodeWithTag("local_share_system_folder_btn").assertDoesNotExist()
             composeTestRule.onNodeWithTag("local_share_search_input").assertIsDisplayed()
             composeTestRule.onNodeWithTag("local_share_sort_btn").assertIsDisplayed()
             composeTestRule.onNodeWithTag("local_share_continue_btn").assertIsNotEnabled()
@@ -232,5 +237,45 @@ class LocalShareSystemTest {
         } finally {
             controller.dispose()
         }
+    }
+
+    @Test
+    fun shareSelectionTabsAllCategoryAndAppApkExportWork() = runBlocking {
+        assertEquals(
+            listOf("Images", "Videos", "Music", "Documents", "Folders", "Applications", "All"),
+            LocalBrowserCategory.SHARE_SELECTION_TABS.map { it.label }
+        )
+
+        val browseRoot = File(tempDir, "all_root").apply { mkdirs() }
+        File(browseRoot, "pic.jpg").writeBytes(ByteArray(300))
+        File(browseRoot, "vid.mp4").writeBytes(ByteArray(400))
+        File(browseRoot, "doc.pdf").writeBytes(ByteArray(500))
+        File(browseRoot, "pkg.apk").writeBytes(ByteArray(600))
+        val vols = listOf(LocalStorageVolume(browseRoot.absolutePath, "Internal Storage", browseRoot.absolutePath))
+
+        val allItems = LocalShareFileBrowser.loadCategory(context, LocalBrowserCategory.ALL, vols)
+        assertTrue(allItems.any { it.name == "pic.jpg" })
+        assertTrue(allItems.any { it.name == "vid.mp4" })
+        assertTrue(allItems.any { it.name == "doc.pdf" })
+        assertTrue(allItems.any { it.name == "pkg.apk" })
+
+        val fakeApp = LocalBrowserItem(
+            key = "app:com.example.demo",
+            name = "Demo App",
+            path = File(browseRoot, "pkg.apk").absolutePath,
+            sizeBytes = 600L,
+            mimeType = "application/vnd.android.package-archive",
+            category = LocalBrowserCategory.APPLICATIONS,
+            subtitle = "v2.0 • App",
+            packageName = "com.example.demo",
+            exportFileName = "Demo App_2.0.apk"
+        )
+        val filteredByPkg = LocalShareFileBrowser.filterAndSort(listOf(fakeApp), "com.example.demo", LocalBrowserSort.NAME_ASC)
+        assertEquals(1, filteredByPkg.size)
+
+        val selectedApp = LocalShareFileBrowser.toSelectedFile(fakeApp)
+        assertEquals("Demo App_2.0.apk", selectedApp.name)
+        assertEquals("application/vnd.android.package-archive", selectedApp.mimeType)
+        assertEquals("app:com.example.demo", selectedApp.sourceKey)
     }
 }

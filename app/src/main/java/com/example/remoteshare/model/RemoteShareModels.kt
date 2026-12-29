@@ -32,8 +32,14 @@ data class RemoteSelectedFile(
     val relativePath: String = "",
     val isFolder: Boolean = false,
     val folderFileCount: Int = 0,
-    val folderEmptyCount: Int = 0
+    val folderEmptyCount: Int = 0,
+    val sourceKey: String = ""
 ) {
+    val dedupKey: String
+        get() = sourceKey.takeIf { it.isNotBlank() }
+            ?: filePath?.takeIf { it.isNotBlank() }
+            ?: uri?.toString().orEmpty().ifBlank { id }
+
     val effectiveRelativePath: String
         get() = relativePath.ifBlank { name }
 }
