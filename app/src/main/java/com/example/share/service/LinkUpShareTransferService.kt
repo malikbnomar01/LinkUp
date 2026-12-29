@@ -212,8 +212,8 @@ class LinkUpShareTransferService : Service() {
                     setReferenceCounted(false)
                 }
             }
-            // Safely renew wake lock window on every start/update so >1 hour transfers stay awake
-            wakeLock?.acquire(60 * 60 * 1000L)
+            // Safely renew wake lock window on every start/update so multi-hour transfers stay awake
+            wakeLock?.acquire(2 * 60 * 60 * 1000L)
             if (wifiLock == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
                 @Suppress("DEPRECATION")
@@ -271,6 +271,14 @@ class LinkUpShareTransferService : Service() {
                     if (!isPaused && snapshot.bytesRemaining > 0L) {
                         append(" (${snapshot.formattedRemainingBytes} left)")
                     }
+                }
+                if (snapshot.transferSpeedBytesPerSec > 0L && !isPaused) {
+                    if (isNotEmpty()) append(" • ")
+                    append(snapshot.formattedSpeed)
+                }
+                if (snapshot.estimatedRemainingTimeSeconds != null && !isPaused) {
+                    if (isNotEmpty()) append(" • ")
+                    append(snapshot.formattedRemainingTime)
                 }
             }
             val intent = Intent(context.applicationContext, LinkUpShareTransferService::class.java).apply {

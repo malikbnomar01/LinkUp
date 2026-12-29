@@ -1079,7 +1079,25 @@ fun MainAppContent(
                 viewModel.closeSearch()
                 pendingUnifiedShareFiles = resolved
             } else {
-                viewModel.showSnackbar(context.getString(R.string.msg_no_readable_files_to_share))
+                val sharedText = targetIntent?.getStringExtra(Intent.EXTRA_TEXT)
+                if (!sharedText.isNullOrBlank()) {
+                    val forward = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, sharedText)
+                    }
+                    val chooser = Intent.createChooser(forward, null).apply {
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                            putExtra(
+                                Intent.EXTRA_EXCLUDE_COMPONENTS,
+                                arrayOf(android.content.ComponentName(context, MainActivity::class.java))
+                            )
+                        }
+                    }
+                    runCatching { context.startActivity(chooser) }
+                        .onFailure { viewModel.showSnackbar(context.getString(R.string.msg_no_readable_files_to_share)) }
+                } else {
+                    viewModel.showSnackbar(context.getString(R.string.msg_no_readable_files_to_share))
+                }
             }
         }
     }
@@ -2764,7 +2782,12 @@ fun MainAppContent(
             },
             onSelectRemoteShare = { chosen ->
                 pendingUnifiedShareFiles = null
-                launchInLinkUp(chosen, com.example.share.model.TransferMode.REMOTE_SECURE)
+                if (viewModel.vaultManager.isVipActive()) {
+                    launchInLinkUp(chosen, com.example.share.model.TransferMode.REMOTE_SECURE)
+                } else {
+                    viewModel.showSnackbar(context.getString(R.string.unified_share_vip_required_msg))
+                    viewModel.openSecondaryRoute("subscription_page")
+                }
             },
             onSelectOtherApps = { chosen ->
                 pendingUnifiedShareFiles = null

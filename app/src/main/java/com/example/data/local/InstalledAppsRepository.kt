@@ -143,6 +143,146 @@ class InstalledAppsRepository private constructor(context: Context) {
         )
     }
 
+    /**
+     * Fast installed-app listing optimized for Share pickers: skips expensive per-package
+     * StorageStatsManager Binder IPC and GET_META_DATA bundles so hundreds of apps return quickly.
+     * Falls back to launcher/intent queries if package visibility returns an empty set.
+     */
+    suspend fun getShareableAppsFast(forceReload: Boolean = false): List<InstalledAppInfo> {
+        if (!forceReload && _apps.value.isNotEmpty()) {
+            return _apps.value
+        }
+        return withContext(Dispatchers.IO) {
+            val packages = getInstalledPackagesFast()
+            val selfPkg = appContext.packageName
+            val seen = LinkedHashSet<String>()
+            val result = ArrayList<InstalledAppInfo>(packages.size)
+
+            for (pkgInfo in packages) {
+                val appInfo = pkgInfo.applicationInfo ?: continue
+                val pkgName = pkgInfo.packageName ?: continue
+                if (!seen.add(pkgName)) continue
+                result.add(buildFastAppInfo(pkgInfo, appInfo, pkgName, selfPkg))
+            }
+
+            // Fallback for Android 11+ restricted visibility where getInstalledPackages may omit entries
+            val intentFallback = runCatching {
+                val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    packageManager.queryIntentActivities(
+                        launcherIntent,
+                        PackageManager.ResolveInfoFlags.of(0L)
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    packageManager.queryIntentActivities(launcherIntent, 0)
+                }
+            }.getOrDefault(emptyList())
+
+            for (resolve in intentFallback) {
+                val appInfo = resolve.activityInfo?.applicationInfo ?: continue
+                val pkgName = appInfo.packageName ?: continue
+                if (!seen.add(pkgName)) continue
+                val pkgInfo = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        packageManager.getPackageInfo(pkgName, PackageManager.PackageInfoFlags.of(0L))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        packageManager.getPackageInfo(pkgName, 0)
+                    }
+                }.getOrNull()
+                if (pkgInfo != null) {
+                    result.add(buildFastAppInfo(pkgInfo, appInfo, pkgName, selfPkg))
+                } else {
+                    val label = runCatching {
+                        resolve.loadLabel(packageManager)?.toString()?.trim()
+                    }.getOrNull().orEmpty().ifBlank { pkgName }
+                    val apkSize = computeApkSizeBytes(appInfo)
+                    result.add(
+                        InstalledAppInfo(
+                            packageName = pkgName,
+                            appName = label,
+                            versionName = "1.0",
+                            versionCode = 0L,
+                            sizeBytes = apkSize,
+                            apkSizeBytes = apkSize,
+                            firstInstallTimeMs = 0L,
+                            lastUpdateTimeMs = 0L,
+                            isSystemApp = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
+                            isUpdatedSystemApp = (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
+                            isEnabled = appInfo.enabled,
+                            isLaunchable = true,
+                            isSelfApp = pkgName == selfPkg,
+                            targetSdkVersion = appInfo.targetSdkVersion,
+                            minSdkVersion = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) appInfo.minSdkVersion else 0,
+                            sourceDir = appInfo.publicSourceDir ?: appInfo.sourceDir.orEmpty(),
+                            categoryId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) appInfo.category else -1
+                        )
+                    )
+                }
+            }
+
+            result.sortedWith(
+                compareBy<InstalledAppInfo> { it.isSystemApp }
+                    .thenBy { it.appName.lowercase() }
+                    .thenBy { it.packageName.lowercase() }
+            )
+        }
+    }
+
+    private fun buildFastAppInfo(
+        pkgInfo: PackageInfo,
+        appInfo: ApplicationInfo,
+        pkgName: String,
+        selfPkg: String
+    ): InstalledAppInfo {
+        val label = runCatching {
+            appInfo.loadLabel(packageManager)?.toString()?.trim()
+        }.getOrNull().orEmpty().ifBlank { pkgName }
+        val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+        val isUpdatedSystem = (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+        val versionName = pkgInfo.versionName?.takeIf { it.isNotBlank() } ?: "1.0"
+        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkgInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            pkgInfo.versionCode.toLong()
+        }
+        val apkSize = computeApkSizeBytes(appInfo)
+        val minSdk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) appInfo.minSdkVersion else 0
+        val categoryId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) appInfo.category else -1
+        return InstalledAppInfo(
+            packageName = pkgName,
+            appName = label,
+            versionName = versionName,
+            versionCode = versionCode,
+            sizeBytes = apkSize,
+            apkSizeBytes = apkSize,
+            firstInstallTimeMs = pkgInfo.firstInstallTime.coerceAtLeast(0L),
+            lastUpdateTimeMs = pkgInfo.lastUpdateTime.coerceAtLeast(0L),
+            isSystemApp = isSystem,
+            isUpdatedSystemApp = isUpdatedSystem,
+            isEnabled = appInfo.enabled,
+            isLaunchable = true,
+            isSelfApp = pkgName == selfPkg,
+            targetSdkVersion = appInfo.targetSdkVersion,
+            minSdkVersion = minSdk,
+            sourceDir = appInfo.publicSourceDir ?: appInfo.sourceDir.orEmpty(),
+            categoryId = categoryId
+        )
+    }
+
+    private fun getInstalledPackagesFast(): List<PackageInfo> {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getInstalledPackages(0)
+            }
+        }.getOrElse { emptyList() }
+    }
+
     private fun getInstalledPackagesSafe(): List<PackageInfo> {
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

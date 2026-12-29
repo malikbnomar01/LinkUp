@@ -47,9 +47,11 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.Button
@@ -65,6 +67,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -74,6 +77,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +86,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -91,9 +96,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.local.InstalledAppsRepository
@@ -132,29 +141,71 @@ fun LocalShareFileBrowserScreen(
     onContinue: () -> Unit,
     categories: List<LocalBrowserCategory> = LocalBrowserCategory.SHARE_SELECTION_TABS,
     errorMessage: String? = null,
+    isRefreshing: Boolean = false,
+    noticeMessage: String? = null,
+    onConsumeNotice: () -> Unit = {},
+    onSafDocumentsPicked: ((List<Uri>) -> Unit)? = null,
+    onSafFolderPicked: ((Uri) -> Unit)? = null,
+    onPermissionsChanged: (() -> Unit)? = null,
     continueLabel: String = "Send",
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var showReviewSheet by remember { mutableStateOf(false) }
 
-    var hasMediaOrStorageAccess by remember {
-        mutableStateOf(
-            StoragePermissionHelper.hasAllFilesAccess() ||
-                StoragePermissionHelper.hasMediaPermissions(context) ||
-                StoragePermissionHelper.hasStoragePermission(context)
-        )
+    fun readAccessState(): Pair<Boolean, Boolean> {
+        val allFiles = StoragePermissionHelper.hasAllFilesAccess()
+        val anyMedia = allFiles ||
+            StoragePermissionHelper.hasMediaPermissions(context) ||
+            StoragePermissionHelper.hasStoragePermission(context)
+        return anyMedia to allFiles
     }
+
+    var hasMediaOrStorageAccess by remember { mutableStateOf(readAccessState().first) }
+    var hasAllFilesAccess by remember { mutableStateOf(readAccessState().second) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        hasMediaOrStorageAccess =
-            StoragePermissionHelper.hasAllFilesAccess() ||
-                StoragePermissionHelper.hasMediaPermissions(context) ||
-                StoragePermissionHelper.hasStoragePermission(context)
-        onRefreshBrowser()
+        val (anyMedia, allFiles) = readAccessState()
+        hasMediaOrStorageAccess = anyMedia
+        hasAllFilesAccess = allFiles
+        if (onPermissionsChanged != null) onPermissionsChanged() else onRefreshBrowser()
+    }
+
+    val safDocumentsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (!uris.isNullOrEmpty()) {
+            onSafDocumentsPicked?.invoke(uris)
+        }
+    }
+
+    val safFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            onSafFolderPicked?.invoke(treeUri)
+        }
+    }
+
+    // Re-check permissions when returning from Android Settings (e.g., All Files Access toggle)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val (anyMedia, allFiles) = readAccessState()
+                val upgraded = (anyMedia && !hasMediaOrStorageAccess) || (allFiles && !hasAllFilesAccess)
+                hasMediaOrStorageAccess = anyMedia
+                hasAllFilesAccess = allFiles
+                if (upgraded) {
+                    if (onPermissionsChanged != null) onPermissionsChanged() else onRefreshBrowser()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val selectedKeys = remember(selectedFiles) {
@@ -255,6 +306,19 @@ fun LocalShareFileBrowserScreen(
                     .testTag("local_share_search_input")
             )
 
+            IconButton(
+                onClick = onRefreshBrowser,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("local_share_refresh_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = "Refresh ${category.label}",
+                    tint = accent
+                )
+            }
+
             Box {
                 IconButton(
                     onClick = { sortMenuExpanded = true },
@@ -291,8 +355,13 @@ fun LocalShareFileBrowserScreen(
             }
         }
 
-        // 3. Permission notice (only shown when device storage/media permission isn't granted yet)
-        if (!hasMediaOrStorageAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        // 3. Permission / SAF notice (shown when storage/all-files permission isn't granted yet for this category)
+        val needsAllFilesForCategory = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            !hasAllFilesAccess &&
+            (category == LocalBrowserCategory.DOCUMENTS || category == LocalBrowserCategory.FOLDERS)
+        if ((!hasMediaOrStorageAccess && category != LocalBrowserCategory.APPLICATIONS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) ||
+            needsAllFilesForCategory
+        ) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = accent.copy(alpha = 0.12f),
@@ -303,30 +372,96 @@ fun LocalShareFileBrowserScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Allow access to view all files & folders",
+                        text = if (needsAllFilesForCategory) {
+                            "Allow All Files or use System Picker"
+                        } else {
+                            "Allow access to view all files & folders"
+                        },
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
+                    if (needsAllFilesForCategory &&
+                        ((category == LocalBrowserCategory.DOCUMENTS && onSafDocumentsPicked != null) ||
+                            (category == LocalBrowserCategory.FOLDERS && onSafFolderPicked != null))
+                    ) {
+                        TextButton(
+                            onClick = {
+                                if (category == LocalBrowserCategory.DOCUMENTS) {
+                                    safDocumentsLauncher.launch(arrayOf("*/*"))
+                                } else {
+                                    safFolderLauncher.launch(null)
+                                }
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("local_share_saf_picker_btn")
+                        ) {
+                            Text("Browse", fontWeight = FontWeight.SemiBold, color = accent, fontSize = 12.sp)
+                        }
+                    }
                     TextButton(
                         onClick = {
-                            val reqs = (StoragePermissionHelper.getRequiredMediaPermissions().toList() +
-                                StoragePermissionHelper.getRequiredAudioPermissions().toList() +
-                                StoragePermissionHelper.getRequiredVideoPermissions().toList()).distinct().toTypedArray()
-                            if (reqs.isNotEmpty()) {
-                                permissionLauncher.launch(reqs)
-                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            if (needsAllFilesForCategory) {
                                 runCatching { context.startActivity(StoragePermissionHelper.createAllFilesAccessIntent(context)) }
+                            } else {
+                                val reqs = (StoragePermissionHelper.getRequiredMediaPermissions().toList() +
+                                    StoragePermissionHelper.getRequiredAudioPermissions().toList() +
+                                    StoragePermissionHelper.getRequiredVideoPermissions().toList()).distinct().toTypedArray()
+                                if (reqs.isNotEmpty()) {
+                                    permissionLauncher.launch(reqs)
+                                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    runCatching { context.startActivity(StoragePermissionHelper.createAllFilesAccessIntent(context)) }
+                                }
                             }
                         },
-                        modifier = Modifier.testTag("local_share_allow_storage_btn")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("local_share_allow_storage_btn")
                     ) {
-                        Text("Allow", fontWeight = FontWeight.Bold, color = accent)
+                        Text("Allow", fontWeight = FontWeight.Bold, color = accent, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        // Inline notice banner (e.g., restricted APK explanation or SAF import count)
+        if (!noticeMessage.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 3.dp)
+                    .testTag("local_share_notice_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = noticeMessage,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onConsumeNotice,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Dismiss notice",
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
@@ -372,6 +507,18 @@ fun LocalShareFileBrowserScreen(
             }
         }
 
+        // Slim non-blocking progress bar during progressive loading or refresh
+        if (isRefreshing || (isLoading && visibleItems.isNotEmpty())) {
+            LinearProgressIndicator(
+                color = accent,
+                trackColor = accent.copy(alpha = 0.14f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .testTag("local_share_progress_bar")
+            )
+        }
+
         // 5. Real files & folders list / compact thumbnail grid
         Box(
             modifier = Modifier
@@ -379,14 +526,26 @@ fun LocalShareFileBrowserScreen(
                 .fillMaxWidth()
         ) {
             when {
-                isLoading -> {
-                    CircularProgressIndicator(
-                        color = accent,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
+                isLoading && visibleItems.isEmpty() -> {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = accent,
+                            modifier = Modifier.testTag("local_share_loading_spinner")
+                        )
+                        Text(
+                            text = "Scanning ${category.label.lowercase()}…",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 !errorMessage.isNullOrBlank() && visibleItems.isEmpty() -> {
+                    val missingPerm = LocalShareFileBrowser.isMissingPermissionForCategory(context, category)
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -403,16 +562,65 @@ fun LocalShareFileBrowserScreen(
                         Text(
                             text = errorMessage,
                             fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        OutlinedButton(
-                            onClick = onRefreshBrowser,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("local_share_retry_btn")
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Retry", fontWeight = FontWeight.SemiBold, color = accent)
+                            if (missingPerm) {
+                                Button(
+                                    onClick = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                                            (category == LocalBrowserCategory.DOCUMENTS || category == LocalBrowserCategory.FOLDERS)
+                                        ) {
+                                            runCatching { context.startActivity(StoragePermissionHelper.createAllFilesAccessIntent(context)) }
+                                        } else {
+                                            val reqs = (StoragePermissionHelper.getRequiredMediaPermissions().toList() +
+                                                StoragePermissionHelper.getRequiredAudioPermissions().toList() +
+                                                StoragePermissionHelper.getRequiredVideoPermissions().toList()).distinct().toTypedArray()
+                                            if (reqs.isNotEmpty()) permissionLauncher.launch(reqs)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("local_share_grant_access_btn")
+                                ) {
+                                    Text("Grant Access", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onRefreshBrowser,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("local_share_retry_btn")
+                            ) {
+                                Text("Retry", fontWeight = FontWeight.SemiBold, color = accent)
+                            }
+                        }
+                        if ((category == LocalBrowserCategory.DOCUMENTS && onSafDocumentsPicked != null) ||
+                            (category == LocalBrowserCategory.FOLDERS && onSafFolderPicked != null)
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    if (category == LocalBrowserCategory.DOCUMENTS) {
+                                        safDocumentsLauncher.launch(arrayOf("*/*"))
+                                    } else {
+                                        safFolderLauncher.launch(null)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("local_share_empty_saf_btn")
+                            ) {
+                                Icon(Icons.Default.FolderOpen, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Browse via System Picker", color = accent, fontWeight = FontWeight.Medium)
+                            }
                         }
                     }
                 }
@@ -423,7 +631,7 @@ fun LocalShareFileBrowserScreen(
                             .align(Alignment.Center)
                             .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
                             imageVector = categoryIcon(category),
@@ -434,8 +642,42 @@ fun LocalShareFileBrowserScreen(
                         Text(
                             text = if (searchQuery.isNotBlank()) "No matching items" else "No ${category.label.lowercase()} found",
                             fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (searchQuery.isBlank()) {
+                                OutlinedButton(
+                                    onClick = onRefreshBrowser,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("local_share_empty_retry_btn")
+                                ) {
+                                    Text("Retry", fontWeight = FontWeight.SemiBold, color = accent)
+                                }
+                            }
+                            if ((category == LocalBrowserCategory.DOCUMENTS && onSafDocumentsPicked != null) ||
+                                (category == LocalBrowserCategory.FOLDERS && onSafFolderPicked != null)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        if (category == LocalBrowserCategory.DOCUMENTS) {
+                                            safDocumentsLauncher.launch(arrayOf("*/*"))
+                                        } else {
+                                            safFolderLauncher.launch(null)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("local_share_empty_saf_btn")
+                                ) {
+                                    Text("System Picker", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -470,7 +712,7 @@ fun LocalShareFileBrowserScreen(
                             BrowserListRow(
                                 item = item,
                                 isSelected = item.key in selectedKeys,
-                                showCheckbox = !item.isDirectory || canSelectFolder,
+                                showCheckbox = (!item.isDirectory && item.isSelectable) || canSelectFolder,
                                 accent = accent,
                                 onRowClick = {
                                     if (item.isDirectory) onOpenFolder(item.path)
@@ -742,6 +984,7 @@ private fun BrowserListRow(
         color = if (isSelected) accent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
         modifier = Modifier
             .fillMaxWidth()
+            .alpha(if (item.isSelectable || item.isDirectory) 1f else 0.68f)
             .border(
                 width = if (isSelected) 1.5.dp else 1.dp,
                 color = if (isSelected) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
@@ -773,6 +1016,11 @@ private fun BrowserListRow(
                     } else {
                         item.subtitle
                     }
+                } else if (!item.isSelectable) {
+                    val sizeLabel = if (item.sizeBytes > 0L) LocalShareFormatters.formatBytes(item.sizeBytes) else ""
+                    listOf(sizeLabel, item.subtitle.ifBlank { "APK not accessible" })
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
                 } else {
                     listOf(
                         LocalShareFormatters.formatBytes(item.sizeBytes),
@@ -784,7 +1032,11 @@ private fun BrowserListRow(
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (!item.isSelectable && !item.isDirectory) {
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
             if (showCheckbox) {
@@ -795,6 +1047,15 @@ private fun BrowserListRow(
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("local_share_check_${item.name}")
+                )
+            } else if (!item.isSelectable && !item.isDirectory) {
+                Icon(
+                    imageVector = Icons.Default.ErrorOutline,
+                    contentDescription = "Cannot share directly",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .size(20.dp)
                 )
             }
         }

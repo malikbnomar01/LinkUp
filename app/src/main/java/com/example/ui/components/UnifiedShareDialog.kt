@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,12 +16,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WifiTethering
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.FileItem
 import com.example.data.model.formatSize
+import com.example.ui.theme.GoldenPrimary
 import com.example.util.LocalAppPreferences
 import com.example.util.ShareHelper
 
@@ -83,22 +89,25 @@ fun UnifiedSharePickerDialog(
                     .fillMaxWidth()
                     .testTag("unified_share_dialog"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accent.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("unified_share_back_btn")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Share,
-                        contentDescription = stringResource(R.string.unified_share_title),
-                        tint = accent,
-                        modifier = Modifier.size(22.dp)
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
+                Image(
+                    painter = painterResource(id = R.drawable.ic_linkup_official),
+                    contentDescription = "LinkUp",
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.unified_share_title),
@@ -121,12 +130,15 @@ fun UnifiedSharePickerDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // 1. Share with Linkup Share
+                // 1. Share through LinkUp Share (Free)
                 UnifiedShareOptionCard(
                     title = stringResource(R.string.unified_share_linkup_title),
                     subtitle = stringResource(R.string.unified_share_linkup_desc),
                     icon = Icons.Default.WifiTethering,
                     iconColor = Color(0xFF2563EB),
+                    badgeText = stringResource(R.string.unified_share_badge_free),
+                    badgeColor = Color(0xFF10B981),
+                    isVipBadge = false,
                     isDark = isDark,
                     testTag = "unified_share_linkup_option",
                     onClick = {
@@ -135,12 +147,15 @@ fun UnifiedSharePickerDialog(
                     }
                 )
 
-                // 2. Share with Remote Share
+                // 2. Share through Remote Share (VIP)
                 UnifiedShareOptionCard(
                     title = stringResource(R.string.unified_share_remote_title),
                     subtitle = stringResource(R.string.unified_share_remote_desc),
                     icon = Icons.Default.Public,
                     iconColor = Color(0xFF7C3AED),
+                    badgeText = stringResource(R.string.unified_share_badge_vip),
+                    badgeColor = GoldenPrimary,
+                    isVipBadge = true,
                     isDark = isDark,
                     testTag = "unified_share_remote_option",
                     onClick = {
@@ -149,12 +164,15 @@ fun UnifiedSharePickerDialog(
                     }
                 )
 
-                // 3. Share with other apps (Android native Sharesheet)
+                // 3. Other Sharing Methods (Android native Sharesheet excluding LinkUp)
                 UnifiedShareOptionCard(
                     title = stringResource(R.string.unified_share_other_apps_title),
                     subtitle = stringResource(R.string.unified_share_other_apps_desc),
                     icon = Icons.Default.Share,
                     iconColor = accent,
+                    badgeText = null,
+                    badgeColor = accent,
+                    isVipBadge = false,
                     isDark = isDark,
                     testTag = "unified_share_other_apps_option",
                     onClick = {
@@ -171,7 +189,9 @@ fun UnifiedSharePickerDialog(
         confirmButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.testTag("unified_share_cancel_btn")
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("unified_share_cancel_btn")
             ) {
                 Text(
                     text = stringResource(R.string.action_cancel),
@@ -189,6 +209,9 @@ private fun UnifiedShareOptionCard(
     subtitle: String,
     icon: ImageVector,
     iconColor: Color,
+    badgeText: String?,
+    badgeColor: Color,
+    isVipBadge: Boolean,
     isDark: Boolean,
     testTag: String,
     onClick: () -> Unit
@@ -225,14 +248,47 @@ private fun UnifiedShareOptionCard(
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (!badgeText.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = badgeColor.copy(alpha = if (isVipBadge) 0.22f else 0.16f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                if (isVipBadge) {
+                                    Icon(
+                                        imageVector = Icons.Default.WorkspacePremium,
+                                        contentDescription = null,
+                                        tint = badgeColor,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                }
+                                Text(
+                                    text = badgeText,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = badgeColor
+                                )
+                            }
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,

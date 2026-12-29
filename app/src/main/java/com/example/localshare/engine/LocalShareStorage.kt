@@ -25,7 +25,7 @@ import java.util.UUID
  */
 object LocalShareStorage {
 
-    const val STREAM_BUFFER_SIZE = 256 * 1024 // 256 KB
+    const val STREAM_BUFFER_SIZE = 512 * 1024 // 512 KB
     private const val PARTIAL_DIR_NAME = ".local_share_part"
     private const val FREE_SPACE_HEADROOM_BYTES = 5L * 1024L * 1024L // 5 MB safety margin
 
@@ -296,20 +296,150 @@ object LocalShareStorage {
     }
 
     /**
+     * Opens an InputStream positioned at [offset] using FileChannel seek when available
+     * so resuming multi-GB files is instant instead of reading/discarding bytes linearly.
+     */
+    fun openInputStreamAtOffset(context: Context, item: LocalSelectedFile, offset: Long): InputStream {
+        if (offset <= 0L) return openInputStream(context, item)
+        val path = item.filePath
+        if (!path.isNullOrBlank()) {
+            val file = File(path)
+            if (file.exists() && file.canRead()) {
+                val fis = FileInputStream(file)
+                try {
+                    fis.channel.position(offset)
+                    return BufferedInputStream(fis, STREAM_BUFFER_SIZE)
+                } catch (_: Exception) {
+                    runCatching { fis.close() }
+                }
+            }
+        }
+        item.uri?.let { uri ->
+            try {
+                val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                if (pfd != null) {
+                    val fis = android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd)
+                    try {
+                        fis.channel.position(offset)
+                        return BufferedInputStream(fis, STREAM_BUFFER_SIZE)
+                    } catch (_: Exception) {
+                        runCatching { fis.close() }
+                    }
+                }
+            } catch (_: Exception) {
+                // Fall through to stream skip.
+            }
+        }
+        val stream = openInputStream(context, item)
+        skipFully(stream, offset)
+        return stream
+    }
+
+    private fun skipFully(input: InputStream, bytesToSkip: Long) {
+        var remaining = bytesToSkip
+        val discard = ByteArray(minOf(STREAM_BUFFER_SIZE, 64 * 1024))
+        while (remaining > 0L) {
+            val skipped = input.skip(remaining)
+            if (skipped > 0L) {
+                remaining -= skipped
+            } else {
+                val read = input.read(discard, 0, minOf(remaining, discard.size.toLong()).toInt())
+                if (read <= 0) break
+                remaining -= read
+            }
+        }
+    }
+
+    /**
+     * Metadata-only 64-bit size lookup so pressing Send on 10 GB+ files never stalls on a full-file read.
+     */
+    fun fastFileSizeBytes(context: Context, item: LocalSelectedFile): Long {
+        val path = item.filePath
+        if (!path.isNullOrBlank()) {
+            val f = File(path)
+            if (f.exists() && f.isFile) {
+                val len = f.length()
+                if (len >= 0L) return len
+            }
+        }
+        item.uri?.let { uri ->
+            runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(OpenableColumns.SIZE)
+                        if (idx >= 0 && !c.isNull(idx)) {
+                            val sz = c.getLong(idx)
+                            if (sz >= 0L) return sz
+                        }
+                    }
+                }
+            }
+            runCatching {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                    if (afd.length >= 0L) return afd.length
+                }
+            }
+            runCatching {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    if (pfd.statSize >= 0L) return pfd.statSize
+                }
+            }
+        }
+        return item.sizeBytes.coerceAtLeast(0L)
+    }
+
+    /**
+     * Validates that a selected file is accessible right now (existence, storage permission, or active URI grant).
+     * Returns null when readable, or a user-facing error message otherwise.
+     */
+    fun validateReadable(context: Context, item: LocalSelectedFile): String? {
+        item.uri?.let { uri ->
+            return try {
+                val stream = context.contentResolver.openInputStream(uri)
+                    ?: return "Permission expired or file unavailable: ${item.name}"
+                stream.close()
+                null
+            } catch (_: SecurityException) {
+                "Access permission missing for ${item.name}. Please re-select it."
+            } catch (_: Exception) {
+                "Cannot open ${item.name}. The file may have been moved or deleted."
+            }
+        }
+        val path = item.filePath
+        if (!path.isNullOrBlank()) {
+            val file = File(path)
+            if (!file.exists()) return "File not found: ${item.name}"
+            if (!file.canRead()) return "Storage permission denied for ${item.name}."
+            return null
+        }
+        return "No valid source found for ${item.name}."
+    }
+
+    /**
      * Streams the file to compute both exact 64-bit byte size and SHA-256 without buffering it in memory.
      */
-    fun computeSizeAndSha256(context: Context, item: LocalSelectedFile): Pair<Long, String> {
+    fun computeSizeAndSha256(
+        context: Context,
+        item: LocalSelectedFile,
+        onBytesRead: ((Long) -> Unit)? = null
+    ): Pair<Long, String> {
         val md = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(STREAM_BUFFER_SIZE)
         var total = 0L
+        var lastReport = 0L
         openInputStream(context, item).use { input ->
             while (true) {
                 val read = input.read(buffer)
                 if (read <= 0) break
                 md.update(buffer, 0, read)
                 total += read
+                if (onBytesRead != null && (total - lastReport) >= 4L * 1024L * 1024L) {
+                    lastReport = total
+                    onBytesRead(total)
+                }
             }
         }
+        onBytesRead?.invoke(total)
         return total to toHex(md.digest())
     }
 

@@ -80,6 +80,9 @@ class LocalShareServer(
         manifest.files.forEach { put(it.id, TransferItemStatus.PENDING) }
     }
     private val verifiedPerFile = ConcurrentHashMap<String, Boolean>()
+    private val computedShaPerFile = ConcurrentHashMap<String, String>().apply {
+        manifest.files.forEach { if (it.sha256.isNotBlank()) put(it.id, it.sha256) }
+    }
     private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
 
     @Volatile
@@ -148,7 +151,7 @@ class LocalShareServer(
                         runCatching { client.close() }
                         break
                     }
-                    client.soTimeout = 60_000
+                    client.soTimeout = 180_000
                     client.tcpNoDelay = true
                     activeSockets.add(client)
                     workerExecutor?.execute {
@@ -354,6 +357,42 @@ class LocalShareServer(
                 streamFile(socket, output, source, meta, headers["range"])
             }
 
+            method == "GET" && pathOnly.startsWith("/v1/checksum/") -> {
+                if (!accepted.get()) {
+                    writeJson(output, 403, "Forbidden", JSONObject().put("error", "not_accepted"))
+                    return
+                }
+                val fileId = pathOnly.removePrefix("/v1/checksum/").trim()
+                val source = filesById[fileId]
+                val meta = manifestById[fileId]
+                if (source == null || meta == null) {
+                    writeJson(output, 404, "Not Found", JSONObject().put("error", "file_not_found"))
+                    return
+                }
+                val sha = computedShaPerFile[fileId].orEmpty().ifBlank {
+                    try {
+                        val (_, computed) = LocalShareStorage.computeSizeAndSha256(context, source)
+                        computedShaPerFile[fileId] = computed
+                        computed
+                    } catch (_: Exception) {
+                        ""
+                    }
+                }
+                if (sha.isBlank()) {
+                    writeJson(output, 500, "Internal Server Error", JSONObject().put("error", "checksum_unavailable"))
+                } else {
+                    writeJson(
+                        output,
+                        200,
+                        "OK",
+                        JSONObject()
+                            .put("fileId", fileId)
+                            .put("sha256", sha)
+                            .put("sizeBytes", meta.sizeBytes)
+                    )
+                }
+            }
+
             else -> {
                 writeJson(output, 404, "Not Found", JSONObject().put("error", "not_found"))
             }
@@ -387,6 +426,7 @@ class LocalShareServer(
         lastActiveFileIndex = fileIndex
         statusPerFile[meta.id] = TransferItemStatus.TRANSFERRING
 
+        val knownSha = computedShaPerFile[meta.id] ?: meta.sha256
         val headers = buildString {
             if (isPartial) {
                 append("HTTP/1.1 206 Partial Content\r\n")
@@ -397,7 +437,7 @@ class LocalShareServer(
             append("Content-Type: ${meta.mimeType.ifBlank { "application/octet-stream" }}\r\n")
             append("Content-Length: $lengthToSend\r\n")
             append("Accept-Ranges: bytes\r\n")
-            append("X-Content-SHA256: ${meta.sha256}\r\n")
+            append("X-Content-SHA256: $knownSha\r\n")
             append("X-LinkUp-Speed-Mode: ${bandwidthThrottle.currentMode().name}\r\n")
             append("Cache-Control: no-store\r\n")
             append("Connection: close\r\n\r\n")
@@ -406,6 +446,9 @@ class LocalShareServer(
         output.flush()
 
         if (lengthToSend == 0L) {
+            if (totalSize == 0L && knownSha.isBlank()) {
+                computedShaPerFile[meta.id] = EMPTY_SHA256
+            }
             sentPerFile[meta.id]?.set(totalSize)
             statusPerFile[meta.id] = TransferItemStatus.VERIFYING
             emitProgress(LocalTransferStatus.TRANSFERRING, currentFileName = meta.name, currentIndex = fileIndex)
@@ -415,16 +458,22 @@ class LocalShareServer(
         val buffer = ByteArray(LocalShareStorage.STREAM_BUFFER_SIZE)
         var sentForThisFile = rangeStart
         var lastEmitAt = 0L
+        var lastFlushAt = System.currentTimeMillis()
+        // Compute SHA-256 on-the-fly in a single streaming pass when not precomputed
+        val needHash = knownSha.isBlank()
+        val digest = if (needHash && rangeStart == 0L) {
+            java.security.MessageDigest.getInstance("SHA-256")
+        } else {
+            null
+        }
 
-        LocalShareStorage.openInputStream(context, source).use { input ->
-            if (rangeStart > 0L) {
-                skipFully(input, rangeStart)
-            }
+        LocalShareStorage.openInputStreamAtOffset(context, source, rangeStart).use { input ->
             var remaining = lengthToSend
             while (remaining > 0L && !closed.get() && !socket.isClosed) {
                 // Honor pause cleanly without dropping or corrupting the transfer session
                 while (paused.get() && !closed.get() && !socket.isClosed) {
                     statusPerFile[meta.id] = TransferItemStatus.PAUSED
+                    output.flush()
                     try {
                         Thread.sleep(60L)
                     } catch (_: InterruptedException) {
@@ -446,12 +495,16 @@ class LocalShareServer(
                 if (closed.get() || socket.isClosed) break
 
                 output.write(buffer, 0, read)
-                output.flush()
+                digest?.update(buffer, 0, read)
                 remaining -= read
                 sentForThisFile += read
                 sentPerFile[meta.id]?.set(sentForThisFile)
 
                 val now = System.currentTimeMillis()
+                if (now - lastFlushAt >= 120L || remaining == 0L || bandwidthThrottle.currentMode() == com.example.sharecore.TransferSpeedMode.LIMITED_3_MBPS) {
+                    output.flush()
+                    lastFlushAt = now
+                }
                 if (now - lastEmitAt >= 120L || remaining == 0L) {
                     lastEmitAt = now
                     emitProgress(
@@ -462,6 +515,9 @@ class LocalShareServer(
                 }
             }
             output.flush()
+        }
+        if (digest != null && sentForThisFile >= totalSize && !closed.get()) {
+            computedShaPerFile[meta.id] = LocalShareStorage.toHex(digest.digest())
         }
         if (sentForThisFile >= totalSize && verifiedPerFile[meta.id] != true) {
             statusPerFile[meta.id] = TransferItemStatus.VERIFYING
@@ -578,21 +634,6 @@ class LocalShareServer(
         return map
     }
 
-    private fun skipFully(input: java.io.InputStream, bytesToSkip: Long) {
-        var remaining = bytesToSkip
-        val sink = ByteArray(16 * 1024)
-        while (remaining > 0L) {
-            val skipped = input.skip(remaining)
-            if (skipped > 0L) {
-                remaining -= skipped
-            } else {
-                val read = input.read(sink, 0, minOf(remaining, sink.size.toLong()).toInt())
-                if (read <= 0) break
-                remaining -= read
-            }
-        }
-    }
-
     private fun writeJson(output: OutputStream, status: Int, reason: String, json: JSONObject) {
         val body = json.toString().toByteArray(Charsets.UTF_8)
         val header = buildString {
@@ -616,6 +657,7 @@ class LocalShareServer(
     }
 
     companion object {
+        private const val EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         private val rng = SecureRandom()
 
         private fun generateToken(): String {

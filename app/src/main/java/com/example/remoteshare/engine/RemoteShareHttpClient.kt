@@ -54,9 +54,9 @@ class RemoteShareHttpClient(
     private val baseUrlProvider: () -> String = { BuildConfig.LINKUP_REMOTE_SHARE_BASE_URL },
     private val allowLoopbackHttp: Boolean = false,
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .writeTimeout(180, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 ) {

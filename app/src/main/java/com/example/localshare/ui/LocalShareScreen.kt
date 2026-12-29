@@ -98,6 +98,7 @@ fun LocalShareScreen(
     onFilesChanged: () -> Unit = {},
     onOpenFolder: (String) -> Unit = {},
     initialStagedFilePaths: List<Pair<String, String>> = emptyList(),
+    initialStagedFileItems: List<com.example.data.model.FileItem> = emptyList(),
     initialStage: LocalShareStage = LocalShareStage.HOME,
     isVipProvider: () -> Boolean = { false },
     controllerOverride: LocalShareController? = null,
@@ -124,8 +125,10 @@ fun LocalShareScreen(
         }
     }
 
-    LaunchedEffect(controller, initialStagedFilePaths, initialStage) {
-        if (initialStagedFilePaths.isNotEmpty()) {
+    LaunchedEffect(controller, initialStagedFilePaths, initialStagedFileItems, initialStage) {
+        if (initialStagedFileItems.isNotEmpty()) {
+            controller.stageSharedFiles(initialStagedFileItems)
+        } else if (initialStagedFilePaths.isNotEmpty()) {
             controller.stageFilesFromPaths(initialStagedFilePaths)
         } else if (initialStage == LocalShareStage.SENDER_SELECT) {
             controller.openSendPicker()
@@ -141,7 +144,9 @@ fun LocalShareScreen(
     val browserSort by controller.browserSort.collectAsState()
     val currentFolderPath by controller.currentFolderPath.collectAsState()
     val isBrowserLoading by controller.isBrowserLoading.collectAsState()
+    val isBrowserRefreshing by controller.isBrowserRefreshing.collectAsState()
     val browserError by controller.browserError.collectAsState()
+    val browserNotice by controller.browserNotice.collectAsState()
     val selectedFiles by controller.selectedFiles.collectAsState()
     val nearbyDevices by controller.nearbyDevices.collectAsState()
     val connectingDeviceName by controller.connectingDeviceName.collectAsState()
@@ -150,6 +155,7 @@ fun LocalShareScreen(
     val incomingManifest by controller.incomingManifest.collectAsState()
     val pendingConflicts by controller.pendingConflicts.collectAsState()
     val availableStorageBytes by controller.availableStorageBytes.collectAsState()
+    val preparationState by controller.preparationState.collectAsState()
     val progress by controller.progress.collectAsState()
     val completedFiles by controller.completedFiles.collectAsState()
     val errorMessage by controller.errorMessage.collectAsState()
@@ -181,6 +187,7 @@ fun LocalShareScreen(
     ToolPageLayout(
         title = when (stage) {
             LocalShareStage.SENDER_SELECT -> "Select Files"
+            LocalShareStage.SENDER_PREPARE -> "Prepare Transfer"
             LocalShareStage.SENDER_QR -> "Connect Device"
             else -> "LinkUp Share"
         },
@@ -224,10 +231,26 @@ fun LocalShareScreen(
                     onRemoveSelected = { controller.removeSelectedFile(it) },
                     onClearSelection = { controller.clearSelectedFiles() },
                     onRefreshBrowser = { controller.refreshBrowser() },
-                    onContinue = { controller.startSendingWithQr() },
+                    onContinue = { controller.prepareTransfer() },
                     categories = LocalBrowserCategory.SHARE_SELECTION_TABS,
                     errorMessage = browserError,
+                    isRefreshing = isBrowserRefreshing,
+                    noticeMessage = browserNotice,
+                    onConsumeNotice = { controller.consumeBrowserNotice() },
+                    onSafDocumentsPicked = { uris -> controller.addSafDocumentUris(uris) },
+                    onSafFolderPicked = { treeUri -> controller.addSafFolderUri(treeUri) },
+                    onPermissionsChanged = { controller.refreshBrowser(invalidateAll = true) },
                     continueLabel = "Send"
+                )
+            }
+
+            LocalShareStage.SENDER_PREPARE -> {
+                LocalSharePrepareView(
+                    prep = preparationState,
+                    accent = accent,
+                    onAccent = onAccent,
+                    onStart = { controller.startSendingWithQr() },
+                    onCancel = { controller.navigateBack() }
                 )
             }
 
@@ -855,7 +878,10 @@ private fun LocalShareProgressView(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ProgressMetricRow("Transferred", LocalShareFormatters.formatBytes(progress.transferredBytes))
+                ProgressMetricRow(
+                    "Transferred",
+                    "${LocalShareFormatters.formatBytes(progress.transferredBytes)} / ${LocalShareFormatters.formatBytes(progress.totalBytes)}"
+                )
                 ProgressMetricRow("Remaining", LocalShareFormatters.formatBytes(progress.remainingBytes))
                 ProgressMetricRow(
                     "Items",
@@ -1152,3 +1178,141 @@ private fun LocalShareErrorView(
         }
     }
 }
+
+@Composable
+private fun LocalSharePrepareView(
+    prep: com.example.localshare.model.LocalTransferPreparation?,
+    accent: Color,
+    onAccent: Color,
+    onStart: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val state = prep ?: com.example.localshare.model.LocalTransferPreparation(isChecking = true)
+    val hasError = state.validationError.isNotBlank()
+    val canStart = !state.isChecking && !hasError && state.isNetworkReady && (state.fileCount > 0 || state.emptyFolders.isNotEmpty())
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp)
+            .testTag("local_share_prepare_screen"),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (state.isChecking) {
+                        CircularProgressIndicator(
+                            color = accent,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (hasError) Icons.Default.ErrorOutline else Icons.Default.Send,
+                            contentDescription = null,
+                            tint = if (hasError) MaterialTheme.colorScheme.error else accent,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Text(
+                        text = if (state.isChecking) "Validating selected files…" else if (hasError) "Cannot start transfer" else "Ready to transfer",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                ProgressMetricRow(
+                    "Files",
+                    if (state.folderCount > 0) "${state.fileCount} file(s) • ${state.folderCount} folder(s)"
+                    else "${state.fileCount} file(s)"
+                )
+                ProgressMetricRow(
+                    "Total Size",
+                    LocalShareFormatters.formatBytes(state.totalBytes),
+                    valueColor = accent
+                )
+                if (state.availableLocalBytes >= 0L) {
+                    ProgressMetricRow(
+                        "Device Storage Free",
+                        LocalShareFormatters.formatBytes(state.availableLocalBytes)
+                    )
+                }
+                ProgressMetricRow(
+                    "Connection",
+                    state.networkLabel,
+                    valueColor = if (state.isNetworkReady) Color(0xFF10B981) else MaterialTheme.colorScheme.error
+                )
+                ProgressMetricRow(
+                    "Transfer Speed",
+                    if (state.isVipUnlimited) "VIP Unlimited" else "Free (max 3 Mbps)",
+                    valueColor = if (state.isVipUnlimited) GoldenPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (!state.isChecking && state.estimatedDurationSec != null) {
+                    ProgressMetricRow(
+                        "Estimated Time",
+                        LocalShareFormatters.formatEta(state.estimatedDurationSec)
+                    )
+                }
+            }
+        }
+
+        if (hasError) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("local_share_prepare_error")
+            ) {
+                Text(
+                    text = state.validationError,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        Button(
+            onClick = onStart,
+            enabled = canStart,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("local_share_prepare_start_btn")
+        ) {
+            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Start Transfer", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+
+        OutlinedButton(
+            onClick = onCancel,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("local_share_prepare_cancel_btn")
+        ) {
+            Text("Cancel", fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+

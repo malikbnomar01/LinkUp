@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -28,6 +29,7 @@ object RemoteShareServiceBridge {
 class RemoteShareTransferService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -132,7 +134,20 @@ class RemoteShareTransferService : Service() {
                     setReferenceCounted(false)
                 }
             }
-            wakeLock?.acquire(60 * 60 * 1000L)
+            wakeLock?.acquire(2 * 60 * 60 * 1000L)
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                @Suppress("DEPRECATION")
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm?.createWifiLock(mode, "LinkUp::RemoteShareWifiLock")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
         } catch (_: Exception) {
         }
     }
@@ -140,6 +155,8 @@ class RemoteShareTransferService : Service() {
     private fun releaseWakeLock() {
         runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
         wakeLock = null
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+        wifiLock = null
     }
 
     private fun stopSelfClean() {

@@ -106,6 +106,7 @@ fun RemoteShareScreen(
     onFilesChanged: () -> Unit = {},
     onOpenFolder: (String) -> Unit = {},
     initialStagedFilePaths: List<Pair<String, String>> = emptyList(),
+    initialStagedFileItems: List<com.example.data.model.FileItem> = emptyList(),
     initialStage: RemoteShareStage = RemoteShareStage.SENDER_SELECT,
     controllerOverride: RemoteShareController? = null,
     modifier: Modifier = Modifier
@@ -128,8 +129,10 @@ fun RemoteShareScreen(
         }
     }
 
-    LaunchedEffect(controller, initialStagedFilePaths, initialStage) {
-        if (initialStagedFilePaths.isNotEmpty()) {
+    LaunchedEffect(controller, initialStagedFilePaths, initialStagedFileItems, initialStage) {
+        if (initialStagedFileItems.isNotEmpty()) {
+            controller.stageSharedFiles(initialStagedFileItems)
+        } else if (initialStagedFilePaths.isNotEmpty()) {
             controller.stageFilesFromPaths(initialStagedFilePaths)
         } else if (initialStage == RemoteShareStage.SENDER_SELECT) {
             controller.openSendPicker(fromHome = false)
@@ -154,13 +157,16 @@ fun RemoteShareScreen(
     val browserSort by controller.browserSort.collectAsState()
     val currentFolderPath by controller.currentFolderPath.collectAsState()
     val isBrowserLoading by controller.isBrowserLoading.collectAsState()
+    val isBrowserRefreshing by controller.isBrowserRefreshing.collectAsState()
     val browserError by controller.browserError.collectAsState()
+    val browserNotice by controller.browserNotice.collectAsState()
     val selectedFiles by controller.selectedFiles.collectAsState()
     val linkInput by controller.linkInput.collectAsState()
     val generatedLink by controller.generatedLink.collectAsState()
     val incomingInfo by controller.incomingInfo.collectAsState()
     val pendingConflicts by controller.pendingConflicts.collectAsState()
     val availableStorageBytes by controller.availableStorageBytes.collectAsState()
+    val preparationState by controller.preparationState.collectAsState()
     val progress by controller.progress.collectAsState()
     val completedFiles by controller.completedFiles.collectAsState()
     val errorMessage by controller.errorMessage.collectAsState()
@@ -209,7 +215,10 @@ fun RemoteShareScreen(
     }
 
     ToolPageLayout(
-        title = "Remote Share",
+        title = when (stage) {
+            RemoteShareStage.SENDER_PREPARE -> "Prepare Upload"
+            else -> "Remote Share"
+        },
         subtitle = null,
         icon = Icons.Default.CloudUpload,
         iconBg = if (isGolden) GoldenPrimary else Color(0xFF0EA5E9),
@@ -275,10 +284,26 @@ fun RemoteShareScreen(
                     onRemoveSelected = { controller.removeSelectedFile(it) },
                     onClearSelection = { controller.clearSelectedFiles() },
                     onRefreshBrowser = { controller.refreshBrowser() },
-                    onContinue = { controller.startUpload() },
+                    onContinue = { controller.prepareUpload() },
                     categories = LocalBrowserCategory.SHARE_SELECTION_TABS,
                     errorMessage = browserError,
+                    isRefreshing = isBrowserRefreshing,
+                    noticeMessage = browserNotice,
+                    onConsumeNotice = { controller.consumeBrowserNotice() },
+                    onSafDocumentsPicked = { uris -> controller.addSafDocumentUris(uris) },
+                    onSafFolderPicked = { treeUri -> controller.addSafFolderUri(treeUri) },
+                    onPermissionsChanged = { controller.refreshBrowser(invalidateAll = true) },
                     continueLabel = "Send"
+                )
+            }
+
+            RemoteShareStage.SENDER_PREPARE -> {
+                RemoteSharePrepareView(
+                    prep = preparationState,
+                    accent = accent,
+                    onAccent = onAccent,
+                    onStart = { controller.startUpload() },
+                    onCancel = { controller.navigateBack() }
                 )
             }
 
@@ -1170,3 +1195,164 @@ private fun RemoteShareErrorView(
         }
     }
 }
+
+@Composable
+private fun RemoteSharePrepareView(
+    prep: com.example.remoteshare.model.RemoteTransferPreparation?,
+    accent: Color,
+    onAccent: Color,
+    onStart: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val state = prep ?: com.example.remoteshare.model.RemoteTransferPreparation(isChecking = true)
+    val hasError = state.validationError.isNotBlank()
+    val canStart = !state.isChecking && !hasError && state.hasInternet && state.isServerConfigured &&
+        (state.fileCount > 0 || state.emptyFolders.isNotEmpty())
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp)
+            .testTag("remote_share_prepare_screen"),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (state.isChecking) {
+                        CircularProgressIndicator(
+                            color = accent,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (hasError) Icons.Default.ErrorOutline else Icons.Default.CloudUpload,
+                            contentDescription = null,
+                            tint = if (hasError) MaterialTheme.colorScheme.error else accent,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Text(
+                        text = if (state.isChecking) "Validating selected files…" else if (hasError) "Cannot start upload" else "Ready to upload",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                RemoteSummaryRow(
+                    "Files",
+                    if (state.folderCount > 0) "${state.fileCount} file(s) • ${state.folderCount} folder(s)"
+                    else "${state.fileCount} file(s)"
+                )
+                RemoteSummaryRow(
+                    "Total Size",
+                    RemoteFormatters.formatBytes(state.totalBytes),
+                    valueColor = accent
+                )
+                if (state.availableLocalBytes >= 0L) {
+                    RemoteSummaryRow(
+                        "Device Storage Free",
+                        RemoteFormatters.formatBytes(state.availableLocalBytes)
+                    )
+                }
+                RemoteSummaryRow(
+                    "Connection",
+                    state.networkLabel,
+                    valueColor = if (state.hasInternet && state.isServerConfigured) Color(0xFF10B981) else MaterialTheme.colorScheme.error
+                )
+                if (!state.isChecking && state.estimatedDurationSec != null) {
+                    RemoteSummaryRow(
+                        "Estimated Time",
+                        RemoteFormatters.formatEta(state.estimatedDurationSec)
+                    )
+                }
+            }
+        }
+
+        if (hasError) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("remote_share_prepare_error")
+            ) {
+                Text(
+                    text = state.validationError,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        Button(
+            onClick = onStart,
+            enabled = canStart,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("remote_share_prepare_start_btn")
+        ) {
+            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Start Upload", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+
+        OutlinedButton(
+            onClick = onCancel,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("remote_share_prepare_cancel_btn")
+        ) {
+            Text("Cancel", fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun RemoteSummaryRow(
+    label: String,
+    value: String,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+

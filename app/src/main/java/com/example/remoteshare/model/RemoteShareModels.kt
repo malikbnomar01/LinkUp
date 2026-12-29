@@ -8,6 +8,7 @@ import com.example.sharecore.TransferItemStatus
 enum class RemoteShareStage {
     HOME,
     SENDER_SELECT,
+    SENDER_PREPARE,
     SENDER_UPLOADING,
     SENDER_LINK_READY,
     RECEIVER_INPUT,
@@ -166,6 +167,22 @@ class RemoteShareException(
     override val message: String,
     val httpCode: Int = 0
 ) : java.io.IOException(message)
+
+data class RemoteTransferPreparation(
+    val isChecking: Boolean = true,
+    val selectedItemCount: Int = 0,
+    val fileCount: Int = 0,
+    val folderCount: Int = 0,
+    val totalBytes: Long = 0L,
+    val availableLocalBytes: Long = -1L,
+    val hasInternet: Boolean = false,
+    val isServerConfigured: Boolean = false,
+    val networkLabel: String = "Checking connection…",
+    val estimatedDurationSec: Long? = null,
+    val validationError: String = "",
+    val readableFiles: List<RemoteSelectedFile> = emptyList(),
+    val emptyFolders: List<String> = emptyList()
+)
 
 object RemoteFormatters {
     fun formatBytes(bytes: Long): String = ShareFormatters.formatBytes(bytes)

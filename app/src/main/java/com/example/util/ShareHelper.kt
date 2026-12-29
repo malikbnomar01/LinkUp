@@ -245,6 +245,12 @@ object ShareHelper {
         return try {
             val chooser = Intent.createChooser(intent, null).apply {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                    putExtra(
+                        Intent.EXTRA_EXCLUDE_COMPONENTS,
+                        arrayOf(android.content.ComponentName(context, com.example.MainActivity::class.java))
+                    )
+                }
                 if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(chooser)

@@ -252,6 +252,24 @@ class LocalShareClient(
         }
     }
 
+    suspend fun fetchExpectedChecksum(payload: LocalQrPayload, fileId: String): String = withContext(Dispatchers.IO) {
+        try {
+            val http = getPinnedClient(payload.ipAddress, payload.certFingerprint)
+            val request = Request.Builder()
+                .url("${baseUrl(payload)}/v1/checksum/$fileId")
+                .header("X-LinkUp-Token", payload.sessionToken)
+                .get()
+                .build()
+            http.newCall(request).execute().use { res ->
+                if (!res.isSuccessful) return@withContext ""
+                val text = res.body?.string().orEmpty()
+                if (text.isBlank()) "" else JSONObject(text).optString("sha256", "")
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
     suspend fun notifyComplete(payload: LocalQrPayload) = withContext(Dispatchers.IO) {
         runCatching {
             val http = getPinnedClient(payload.ipAddress, payload.certFingerprint)
@@ -409,9 +427,10 @@ class LocalShareClient(
                             LocalTransferStatus.CONNECTING,
                             meta.name,
                             index + 1,
-                            "Reconnecting to resume ${meta.name}…"
+                            "Reconnecting to resume ${meta.name} (attempt ${attempt + 1}/$MAX_FILE_RETRIES)…"
                         )
-                        delay(450L * attempt)
+                        val backoffMs = (450L * (1 shl (attempt - 1).coerceAtMost(4))).coerceAtMost(5_000L)
+                        delay(backoffMs)
                     }
                 }
 
@@ -508,8 +527,9 @@ class LocalShareClient(
         }
 
         if (partFile.exists() && partFile.length() == meta.sizeBytes) {
+            val expectedSha = meta.sha256.ifBlank { fetchExpectedChecksum(payload, meta.id) }
             val actual = LocalShareStorage.computeFileSha256(partFile)
-            if (meta.sha256.isBlank() || actual.equals(meta.sha256, ignoreCase = true)) {
+            if (expectedSha.isBlank() || actual.equals(expectedSha, ignoreCase = true)) {
                 onFileBytes(meta.sizeBytes)
                 return Result.success(partFile)
             } else {
@@ -581,7 +601,10 @@ class LocalShareClient(
                     )
                 }
 
-                val expectedSha = meta.sha256.ifBlank { res.header("X-Content-SHA256").orEmpty() }
+                var expectedSha = meta.sha256.ifBlank { res.header("X-Content-SHA256").orEmpty() }
+                if (expectedSha.isBlank()) {
+                    expectedSha = fetchExpectedChecksum(payload, meta.id)
+                }
                 if (expectedSha.isNotBlank()) {
                     val computedSha = LocalShareStorage.toHex(md.digest())
                     if (!computedSha.equals(expectedSha, ignoreCase = true)) {
@@ -651,6 +674,6 @@ class LocalShareClient(
     }
 
     companion object {
-        private const val MAX_FILE_RETRIES = 3
+        private const val MAX_FILE_RETRIES = 5
     }
 }

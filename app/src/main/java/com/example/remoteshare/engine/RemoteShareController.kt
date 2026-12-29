@@ -45,8 +45,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Independent bridge passing incoming `linkup://remote-share?token=...` deep links
@@ -124,8 +126,18 @@ class RemoteShareController(
     private val _isBrowserLoading = MutableStateFlow(false)
     val isBrowserLoading: StateFlow<Boolean> = _isBrowserLoading.asStateFlow()
 
+    private val _isBrowserRefreshing = MutableStateFlow(false)
+    val isBrowserRefreshing: StateFlow<Boolean> = _isBrowserRefreshing.asStateFlow()
+
     private val _browserError = MutableStateFlow<String?>(null)
     val browserError: StateFlow<String?> = _browserError.asStateFlow()
+
+    private val _browserNotice = MutableStateFlow<String?>(null)
+    val browserNotice: StateFlow<String?> = _browserNotice.asStateFlow()
+
+    private val categoryCache = ConcurrentHashMap<LocalBrowserCategory, List<LocalBrowserItem>>()
+    private val folderCache = ConcurrentHashMap<String, List<LocalBrowserItem>>()
+    private val volumeRootCacheKey = "__ROOT__"
 
     // --- Selection & transfer state ---
     private val _selectedFiles = MutableStateFlow<List<RemoteSelectedFile>>(emptyList())
@@ -145,6 +157,9 @@ class RemoteShareController(
 
     private val _availableStorageBytes = MutableStateFlow<Long>(-1L)
     val availableStorageBytes: StateFlow<Long> = _availableStorageBytes.asStateFlow()
+
+    private val _preparationState = MutableStateFlow<com.example.remoteshare.model.RemoteTransferPreparation?>(null)
+    val preparationState: StateFlow<com.example.remoteshare.model.RemoteTransferPreparation?> = _preparationState.asStateFlow()
 
     private val _progress = MutableStateFlow(RemoteTransferProgress(kind = RemoteTransferKind.UPLOAD))
     val progress: StateFlow<RemoteTransferProgress> = _progress.asStateFlow()
@@ -209,16 +224,34 @@ class RemoteShareController(
         openedFromHome = fromHome
         _errorMessage.value = ""
         _stage.value = RemoteShareStage.SENDER_SELECT
-        if (_browserItems.value.isEmpty()) {
-            loadBrowserCategory(_browserCategory.value, _currentFolderPath.value)
+        val cat = _browserCategory.value
+        val cached = getCachedBrowserItems(cat, _currentFolderPath.value)
+        if (cached != null) {
+            _browserItems.value = cached
+            _isBrowserLoading.value = false
+            _isBrowserRefreshing.value = false
+        } else if (_browserItems.value.isEmpty()) {
+            loadBrowserCategory(cat, _currentFolderPath.value, forceReload = false)
         }
     }
 
     fun selectBrowserCategory(category: LocalBrowserCategory) {
-        if (_browserCategory.value == category && _browserItems.value.isNotEmpty()) return
+        if (_browserCategory.value == category && (_browserItems.value.isNotEmpty() || _isBrowserLoading.value)) return
         _browserCategory.value = category
         _browserQuery.value = ""
-        loadBrowserCategory(category, if (category == LocalBrowserCategory.FOLDERS) _currentFolderPath.value else null)
+        _browserError.value = null
+        _browserNotice.value = null
+        val folderKey = if (category == LocalBrowserCategory.FOLDERS) _currentFolderPath.value else null
+        val cached = getCachedBrowserItems(category, folderKey)
+        if (cached != null) {
+            browserJob?.cancel()
+            _browserItems.value = cached
+            _isBrowserLoading.value = false
+            _isBrowserRefreshing.value = false
+            return
+        }
+        _browserItems.value = emptyList()
+        loadBrowserCategory(category, folderKey, forceReload = false)
     }
 
     fun updateBrowserQuery(query: String) { _browserQuery.value = query }
@@ -227,7 +260,17 @@ class RemoteShareController(
     fun openBrowserFolder(folderPath: String) {
         _browserCategory.value = LocalBrowserCategory.FOLDERS
         _currentFolderPath.value = folderPath
-        loadBrowserCategory(LocalBrowserCategory.FOLDERS, folderPath)
+        _browserError.value = null
+        val cached = folderCache[folderPath]
+        if (cached != null) {
+            browserJob?.cancel()
+            _browserItems.value = cached
+            _isBrowserLoading.value = false
+            _isBrowserRefreshing.value = false
+            return
+        }
+        _browserItems.value = emptyList()
+        loadBrowserCategory(LocalBrowserCategory.FOLDERS, folderPath, forceReload = false)
     }
 
     fun navigateBrowserFolderUp() {
@@ -235,44 +278,220 @@ class RemoteShareController(
         val isRoot = _storageVolumes.value.any {
             runCatching { File(it.rootPath).canonicalPath == File(current).canonicalPath }.getOrDefault(false)
         }
-        if (isRoot) {
-            _currentFolderPath.value = null
-            loadBrowserCategory(LocalBrowserCategory.FOLDERS, null)
+        val target = if (isRoot) {
+            null
         } else {
-            val parent = File(current).parentFile?.takeIf { it.exists() && it.canRead() }
-            _currentFolderPath.value = parent?.absolutePath
-            loadBrowserCategory(LocalBrowserCategory.FOLDERS, parent?.absolutePath)
+            File(current).parentFile?.takeIf { it.exists() && it.canRead() }?.absolutePath
+        }
+        _currentFolderPath.value = target
+        val cached = folderCache[target ?: volumeRootCacheKey]
+        if (cached != null) {
+            browserJob?.cancel()
+            _browserItems.value = cached
+            _isBrowserLoading.value = false
+            _isBrowserRefreshing.value = false
+        } else {
+            loadBrowserCategory(LocalBrowserCategory.FOLDERS, target, forceReload = false)
         }
     }
 
-    fun refreshBrowser() {
-        loadBrowserCategory(_browserCategory.value, _currentFolderPath.value)
+    fun refreshBrowser(invalidateAll: Boolean = false) {
+        if (invalidateAll) {
+            categoryCache.clear()
+            folderCache.clear()
+        } else {
+            val cat = _browserCategory.value
+            if (cat == LocalBrowserCategory.FOLDERS) {
+                folderCache.remove(_currentFolderPath.value ?: volumeRootCacheKey)
+            } else {
+                categoryCache.remove(cat)
+            }
+        }
+        loadBrowserCategory(_browserCategory.value, _currentFolderPath.value, forceReload = true)
     }
 
-    private fun loadBrowserCategory(category: LocalBrowserCategory, folderPath: String?) {
+    fun consumeBrowserNotice() {
+        _browserNotice.value = null
+    }
+
+    fun addSafDocumentUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        scope.launch {
+            val added = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                    LocalShareFileBrowser.resolveSafDocumentItem(context, uri)
+                }
+            }
+            if (added.isNotEmpty()) {
+                val current = _selectedFiles.value.toMutableList()
+                val existingKeys = current.mapTo(mutableSetOf()) { it.dedupKey }
+                for (item in added) {
+                    if (existingKeys.add(item.key)) {
+                        val clean = RemoteShareStorage.sanitizeName(item.exportFileName.ifBlank { item.name })
+                        current.add(
+                            RemoteSelectedFile(
+                                id = UUID.randomUUID().toString(),
+                                name = clean,
+                                sizeBytes = item.sizeBytes.coerceAtLeast(0L),
+                                mimeType = item.mimeType.ifBlank { LocalShareFileBrowser.guessMimeType(clean) },
+                                uri = item.uri,
+                                filePath = null,
+                                relativePath = clean,
+                                sourceKey = item.key
+                            )
+                        )
+                    }
+                }
+                _selectedFiles.value = current
+                val existingDocs = categoryCache[LocalBrowserCategory.DOCUMENTS].orEmpty()
+                val docKeys = existingDocs.mapTo(mutableSetOf()) { it.key }
+                val mergedDocs = added.filter { it.key !in docKeys } + existingDocs
+                categoryCache[LocalBrowserCategory.DOCUMENTS] = mergedDocs
+                if (_browserCategory.value == LocalBrowserCategory.DOCUMENTS) {
+                    _browserItems.value = mergedDocs
+                    _browserError.value = null
+                }
+                _browserNotice.value = "Added ${added.size} item${if (added.size == 1) "" else "s"} from System Picker"
+            } else {
+                _browserNotice.value = "Couldn't read the selected file(s). Try another location."
+            }
+        }
+    }
+
+    fun addSafFolderUri(treeUri: Uri) {
+        scope.launch {
+            _isBrowserRefreshing.value = true
+            try {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                val discovered = withContext(Dispatchers.IO) {
+                    LocalShareFileBrowser.collectSafFolderItems(context, treeUri)
+                }
+                if (discovered.isNotEmpty()) {
+                    val cat = _browserCategory.value
+                    val currentItems = _browserItems.value
+                    val existingKeys = currentItems.mapTo(mutableSetOf()) { it.key }
+                    val merged = discovered.filter { it.key !in existingKeys } + currentItems
+                    if (cat == LocalBrowserCategory.FOLDERS) {
+                        folderCache[_currentFolderPath.value ?: volumeRootCacheKey] = merged
+                    } else {
+                        categoryCache[cat] = merged
+                    }
+                    _browserItems.value = merged
+                    _browserError.value = null
+                    _browserNotice.value = "Loaded ${discovered.size} file${if (discovered.size == 1) "" else "s"} from selected folder"
+                } else {
+                    _browserNotice.value = "No readable files found inside the selected folder."
+                }
+            } finally {
+                _isBrowserRefreshing.value = false
+            }
+        }
+    }
+
+    private fun getCachedBrowserItems(category: LocalBrowserCategory, folderPath: String?): List<LocalBrowserItem>? {
+        return if (category == LocalBrowserCategory.FOLDERS) {
+            folderCache[folderPath ?: volumeRootCacheKey]
+        } else {
+            categoryCache[category]
+        }
+    }
+
+    private fun cacheBrowserItems(category: LocalBrowserCategory, folderPath: String?, items: List<LocalBrowserItem>) {
+        if (category == LocalBrowserCategory.FOLDERS) {
+            folderCache[folderPath ?: volumeRootCacheKey] = items
+        } else {
+            categoryCache[category] = items
+        }
+    }
+
+    private fun loadBrowserCategory(
+        category: LocalBrowserCategory,
+        folderPath: String?,
+        forceReload: Boolean
+    ) {
         browserJob?.cancel()
-        _isBrowserLoading.value = true
+        val hasVisibleItems = _browserItems.value.isNotEmpty() && _browserCategory.value == category
+        _isBrowserLoading.value = !hasVisibleItems
+        _isBrowserRefreshing.value = hasVisibleItems
         _browserError.value = null
         browserJob = scope.launch {
+            var latestPartial: List<LocalBrowserItem> = emptyList()
             try {
-                val vols = _storageVolumes.value.ifEmpty {
+                val vols = if (!forceReload && _storageVolumes.value.isNotEmpty()) {
+                    _storageVolumes.value
+                } else {
                     LocalShareFileBrowser.discoverVolumes(context).also { _storageVolumes.value = it }
                 }
-                val loaded = LocalShareFileBrowser.loadCategory(context, category, vols, folderPath)
-                _browserItems.value = loaded
+                val loaded = withTimeoutOrNull(15_000L) {
+                    LocalShareFileBrowser.loadCategory(
+                        context = context,
+                        category = category,
+                        volumes = vols,
+                        currentFolderPath = folderPath,
+                        forceReload = forceReload,
+                        onPartialResults = { partial ->
+                            latestPartial = partial
+                            if (_browserCategory.value == category &&
+                                (category != LocalBrowserCategory.FOLDERS || _currentFolderPath.value == folderPath)
+                            ) {
+                                _browserItems.value = partial
+                                _isBrowserLoading.value = false
+                                _isBrowserRefreshing.value = true
+                            }
+                        }
+                    )
+                }
+                if (loaded != null) {
+                    cacheBrowserItems(category, folderPath, loaded)
+                    _browserItems.value = loaded
+                    if (loaded.isEmpty() && LocalShareFileBrowser.isMissingPermissionForCategory(context, category)) {
+                        _browserError.value = LocalShareFileBrowser.permissionHintForCategory(category)
+                    }
+                } else {
+                    if (latestPartial.isNotEmpty()) {
+                        cacheBrowserItems(category, folderPath, latestPartial)
+                        _browserItems.value = latestPartial
+                        _browserNotice.value = "Showing available ${category.label.lowercase()} — tap Refresh to scan again."
+                    } else {
+                        _browserItems.value = emptyList()
+                        _browserError.value = "Scanning ${category.label.lowercase()} took too long. Tap Retry or use System Picker."
+                    }
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
-                _browserItems.value = emptyList()
-                _browserError.value = e.message?.takeIf { it.isNotBlank() }
-                    ?: "Couldn't load ${category.label.lowercase()}. Check permissions and try again."
+                if (latestPartial.isNotEmpty()) {
+                    _browserItems.value = latestPartial
+                } else {
+                    _browserItems.value = emptyList()
+                    _browserError.value = e.message?.takeIf { it.isNotBlank() }
+                        ?: "Couldn't load ${category.label.lowercase()}. Check permissions and try again."
+                }
             } finally {
                 _isBrowserLoading.value = false
+                _isBrowserRefreshing.value = false
             }
         }
     }
 
     fun toggleBrowserItem(item: LocalBrowserItem) {
+        if (!item.isSelectable) {
+            _browserNotice.value = item.unavailableReason.ifBlank {
+                "${item.name} cannot be shared directly on this device."
+            }
+            return
+        }
         val existing = _selectedFiles.value
         val already = existing.firstOrNull {
             it.dedupKey == item.key ||
@@ -358,8 +577,114 @@ class RemoteShareController(
             }
             if (resolved.isNotEmpty()) {
                 _selectedFiles.value = resolved
+                prepareUpload()
+            } else {
+                _errorMessage.value = "Selected files could not be opened. Check permissions and try again."
                 _stage.value = RemoteShareStage.SENDER_SELECT
             }
+        }
+    }
+
+    fun stageSharedFiles(items: List<com.example.data.model.FileItem>) {
+        scope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                items.mapNotNull { item ->
+                    val contentUri = item.contentUriString?.takeIf { it.isNotBlank() }?.let { android.net.Uri.parse(it) }
+                    when {
+                        item.path.isNotBlank() && java.io.File(item.path).let { it.exists() && it.canRead() } ->
+                            RemoteShareStorage.resolveFromPath(item.path, item.mimeType)
+                        contentUri != null ->
+                            RemoteShareStorage.resolveFromUri(context, contentUri)
+                        item.path.startsWith("content://") ->
+                            RemoteShareStorage.resolveFromUri(context, android.net.Uri.parse(item.path))
+                        else -> null
+                    }
+                }
+            }
+            if (resolved.isNotEmpty()) {
+                _selectedFiles.value = resolved.distinctBy { it.dedupKey }
+                prepareUpload()
+            } else {
+                _errorMessage.value = "Shared files could not be accessed. Please re-share them or grant storage access."
+                _stage.value = RemoteShareStage.ERROR
+            }
+        }
+    }
+
+    fun prepareUpload() {
+        val chosen = _selectedFiles.value
+        if (chosen.isEmpty()) {
+            _errorMessage.value = "Select at least one file or folder."
+            return
+        }
+        activeJob?.cancel()
+        _errorMessage.value = ""
+        _retryKind.value = null
+        val initialBytes = chosen.fold(0L) { acc, f -> acc + f.sizeBytes }
+        _preparationState.value = com.example.remoteshare.model.RemoteTransferPreparation(
+            isChecking = true,
+            selectedItemCount = chosen.size,
+            fileCount = chosen.count { !it.isFolder },
+            folderCount = chosen.count { it.isFolder },
+            totalBytes = initialBytes,
+            networkLabel = "Checking internet & server…"
+        )
+        _stage.value = RemoteShareStage.SENDER_PREPARE
+
+        activeJob = scope.launch {
+            val prep = withContext(Dispatchers.IO) {
+                val online = hasInternet()
+                val configured = httpClient.getConfiguredBaseUrl() != null
+                val dir = RemoteShareStorage.resolveReceivedDir(context)
+                val avail = RemoteShareStorage.getAvailableBytes(dir)
+                val (expanded, empties) = RemoteShareStorage.expandSelectionToFilesAndEmptyFolders(context, chosen)
+
+                var validationError = ""
+                val validated = ArrayList<RemoteSelectedFile>(expanded.size)
+                for (file in expanded) {
+                    val err = RemoteShareStorage.validateReadable(context, file)
+                    if (err != null) {
+                        validationError = err
+                        break
+                    }
+                    val size = RemoteShareStorage.fastFileSizeBytes(context, file)
+                    val relPath = RemoteShareStorage.sanitizeRelativePath(file.effectiveRelativePath, file.name)
+                    validated.add(file.copy(sizeBytes = size, relativePath = relPath))
+                }
+                if (validationError.isBlank() && validated.isEmpty() && empties.isEmpty()) {
+                    validationError = "No readable files found in your selection."
+                }
+                val totalBytes = validated.fold(0L) { acc, f -> acc + f.sizeBytes }
+                // Typical mobile/Wi-Fi upload estimate (5 MB/s) for display only
+                val etaSec = com.example.sharecore.ShareFormatters.formatEtaSeconds(totalBytes, 5L * 1024L * 1024L)
+                val netLabel = when {
+                    !configured -> "Server URL not configured"
+                    !online -> "No internet connection"
+                    else -> "Connected — Ready to upload"
+                }
+                val folderCount = chosen.count { it.isFolder }
+                    .coerceAtLeast(
+                        validated.mapNotNull { TransferPathUtils.topLevelFolderName(it.effectiveRelativePath) }
+                            .distinct().size
+                    )
+                com.example.remoteshare.model.RemoteTransferPreparation(
+                    isChecking = false,
+                    selectedItemCount = chosen.size,
+                    fileCount = validated.size,
+                    folderCount = folderCount,
+                    totalBytes = totalBytes,
+                    availableLocalBytes = avail,
+                    hasInternet = online,
+                    isServerConfigured = configured,
+                    networkLabel = netLabel,
+                    estimatedDurationSec = etaSec,
+                    validationError = validationError,
+                    readableFiles = validated,
+                    emptyFolders = empties
+                )
+            }
+            _preparationState.value = prep
+            _availableStorageBytes.value = prep.availableLocalBytes
         }
     }
 
@@ -430,15 +755,28 @@ class RemoteShareController(
                     pendingPreparedUpload!!
                 } else {
                     withContext(Dispatchers.IO) {
-                        val (expanded, empties) = RemoteShareStorage.expandSelectionToFilesAndEmptyFolders(context, chosen)
+                        val existingPrep = _preparationState.value
+                        val (expanded, empties) = if (existingPrep != null && !existingPrep.isChecking && existingPrep.readableFiles.isNotEmpty()) {
+                            existingPrep.readableFiles to existingPrep.emptyFolders
+                        } else {
+                            RemoteShareStorage.expandSelectionToFilesAndEmptyFolders(context, chosen)
+                        }
                         val prepared = expanded.mapIndexed { idx, file ->
                             coroutineContext.ensureActive()
+                            val estSize = RemoteShareStorage.fastFileSizeBytes(context, file)
                             _progress.value = _progress.value.copy(
                                 currentFileName = file.name,
                                 currentFileIndex = idx + 1,
-                                statusNote = "Checking ${file.name}…"
+                                statusNote = "Verifying ${file.name}…"
                             )
-                            val (size, sha) = RemoteShareStorage.computeSizeAndSha256(context, file)
+                            val (size, sha) = RemoteShareStorage.computeSizeAndSha256(context, file) { readBytes ->
+                                val pct = if (estSize > 0L) ((readBytes * 100L) / estSize).coerceIn(0L, 100L) else 0L
+                                _progress.value = _progress.value.copy(
+                                    currentFileName = file.name,
+                                    currentFileIndex = idx + 1,
+                                    statusNote = "Preparing ${file.name} ($pct%)…"
+                                )
+                            }
                             val relPath = RemoteShareStorage.sanitizeRelativePath(file.effectiveRelativePath, file.name)
                             val leaf = TransferPathUtils.leafName(relPath).ifBlank { RemoteShareStorage.sanitizeName(file.name) }
                             file.copy(sizeBytes = size, relativePath = relPath) to RemoteShareFileInfo(
@@ -548,8 +886,7 @@ class RemoteShareController(
 
                     fileStates[idx] = fileStates[idx].copy(status = TransferItemStatus.TRANSFERRING)
                     withContext(Dispatchers.IO) {
-                        RemoteShareStorage.openStream(context, src).use { input ->
-                            if (offset > 0L) skipFully(input, offset)
+                        RemoteShareStorage.openStreamAtOffset(context, src, offset).use { input ->
                             while (offset < src.sizeBytes) {
                                 coroutineContext.ensureActive()
                                 while (_isPaused.value) {
@@ -1050,6 +1387,12 @@ class RemoteShareController(
                     false
                 }
             }
+            RemoteShareStage.SENDER_PREPARE -> {
+                activeJob?.cancel()
+                _preparationState.value = null
+                _stage.value = RemoteShareStage.SENDER_SELECT
+                true
+            }
             RemoteShareStage.SENDER_UPLOADING -> {
                 cancelActiveTransfer()
                 true
@@ -1089,6 +1432,7 @@ class RemoteShareController(
         _retryKind.value = null
         _isBusy.value = false
         _isPaused.value = false
+        _preparationState.value = null
         _stage.value = if (openedFromHome) RemoteShareStage.HOME else RemoteShareStage.SENDER_SELECT
     }
 
@@ -1148,6 +1492,6 @@ class RemoteShareController(
     }
 
     companion object {
-        private const val MAX_RETRIES = 3
+        private const val MAX_RETRIES = 5
     }
 }

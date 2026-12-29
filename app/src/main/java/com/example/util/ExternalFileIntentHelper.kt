@@ -204,7 +204,7 @@ object ExternalFileIntentHelper {
                 context = context,
                 uri = uri,
                 hintMimeType = hintMime,
-                copyNonMediaToCache = true,
+                copyNonMediaToCache = false,
                 forceCopyToCache = false
             )
         }

@@ -126,8 +126,8 @@ object LocalShareTls {
     fun createPinnedClient(
         expectedHost: String,
         expectedFingerprintSha256: String,
-        connectTimeoutSec: Long = 10,
-        readTimeoutSec: Long = 30
+        connectTimeoutSec: Long = 15,
+        readTimeoutSec: Long = 180
     ): OkHttpClient {
         val cleanExpected = expectedFingerprintSha256.trim().lowercase(Locale.ROOT)
         require(isValidFingerprint(cleanExpected)) { "Invalid TLS certificate fingerprint." }

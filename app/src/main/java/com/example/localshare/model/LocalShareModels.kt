@@ -9,6 +9,7 @@ import com.example.sharecore.TransferSpeedMode
 enum class LocalShareStage {
     HOME,
     SENDER_SELECT,
+    SENDER_PREPARE,
     SENDER_QR,
     SENDER_PROGRESS,
     RECEIVER_SCAN,
@@ -83,7 +84,9 @@ data class LocalBrowserItem(
     val childCount: Int = 0,
     val subtitle: String = "",
     val packageName: String = "",
-    val exportFileName: String = ""
+    val exportFileName: String = "",
+    val isSelectable: Boolean = true,
+    val unavailableReason: String = ""
 )
 
 data class LocalStorageVolume(
@@ -238,6 +241,22 @@ data class LocalCompletedFile(
     val savedPath: String,
     val sha256Verified: Boolean,
     val relativePath: String = ""
+)
+
+data class LocalTransferPreparation(
+    val isChecking: Boolean = true,
+    val selectedItemCount: Int = 0,
+    val fileCount: Int = 0,
+    val folderCount: Int = 0,
+    val totalBytes: Long = 0L,
+    val availableLocalBytes: Long = -1L,
+    val isNetworkReady: Boolean = false,
+    val networkLabel: String = "Checking connection…",
+    val estimatedDurationSec: Long? = null,
+    val isVipUnlimited: Boolean = false,
+    val validationError: String = "",
+    val readableFiles: List<LocalSelectedFile> = emptyList(),
+    val emptyFolders: List<String> = emptyList()
 )
 
 object LocalShareFormatters {

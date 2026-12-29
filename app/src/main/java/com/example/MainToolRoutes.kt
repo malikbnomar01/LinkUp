@@ -280,15 +280,8 @@ private fun CoreAndMediaToolRoute(
 
     when (toolId) {
         "linkup_share", "linkup_share_send", "linkup_share_receive", "nearby_devices" -> {
-            val localStagedPaths = remember(stagedShareFiles, stagedShareMode, stagedShareRequestKey) {
-                if (stagedShareMode == TransferMode.NEARBY_WIFI) {
-                    stagedShareFiles
-                        .map {
-                            it.path to (if (it.isDirectory) "inode/directory" else it.mimeType.ifBlank { "application/octet-stream" })
-                        }
-                } else {
-                    emptyList()
-                }
+            val localStagedItems = remember(stagedShareFiles, stagedShareMode, stagedShareRequestKey) {
+                if (stagedShareMode == TransferMode.NEARBY_WIFI) stagedShareFiles else emptyList()
             }
             LocalShareScreen(
                 onBack = { onSetActiveToolId(null) },
@@ -302,7 +295,7 @@ private fun CoreAndMediaToolRoute(
                     onSetActiveToolId(null)
                     viewModel.selectTab(1)
                 },
-                initialStagedFilePaths = localStagedPaths,
+                initialStagedFileItems = localStagedItems,
                 initialStage = when (toolId) {
                     "linkup_share_send" -> LocalShareStage.SENDER_SELECT
                     "linkup_share_receive" -> LocalShareStage.RECEIVER_SCAN
@@ -1083,15 +1076,8 @@ private fun PremiumAndStudioToolRoute(
         )
 
         "remote_sharing", "secure_sharing" -> {
-            val remoteStagedPaths = remember(stagedShareFiles, stagedShareMode, stagedShareRequestKey) {
-                if (stagedShareMode == TransferMode.REMOTE_SECURE) {
-                    stagedShareFiles
-                        .map {
-                            it.path to (if (it.isDirectory) "inode/directory" else it.mimeType.ifBlank { "application/octet-stream" })
-                        }
-                } else {
-                    emptyList()
-                }
+            val remoteStagedItems = remember(stagedShareFiles, stagedShareMode, stagedShareRequestKey) {
+                if (stagedShareMode == TransferMode.REMOTE_SECURE) stagedShareFiles else emptyList()
             }
             RemoteShareScreen(
                 onBack = { onSetActiveToolId(null) },
@@ -1105,7 +1091,7 @@ private fun PremiumAndStudioToolRoute(
                     onSetActiveToolId(null)
                     viewModel.selectTab(1)
                 },
-                initialStagedFilePaths = remoteStagedPaths,
+                initialStagedFileItems = remoteStagedItems,
                 initialStage = RemoteShareStage.SENDER_SELECT
             )
         }
