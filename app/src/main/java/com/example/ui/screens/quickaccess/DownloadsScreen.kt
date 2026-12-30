@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,6 +22,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -77,13 +82,19 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
+import com.example.ui.components.BrowseIconGridTile
+import com.example.ui.components.BrowseViewMode
+import com.example.ui.components.BrowseViewModePage
 import com.example.ui.components.EmptySearchResultsState
 import com.example.ui.components.FileDestinationMode
 import com.example.ui.components.FileDestinationPickerDialog
 import com.example.ui.components.FileDetailsDialog
 import com.example.ui.components.FileMoveToTrashConfirmDialog
 import com.example.ui.components.FileRenameDialog
+import com.example.ui.components.ViewModeSwitchButton
 import com.example.ui.components.getFileIcon
+import com.example.ui.components.rememberBrowseViewMode
+import com.example.ui.components.responsiveIconGridColumns
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.search.UnifiedSearchMatcher
 import com.example.ui.search.UnifiedSearchTypeFilter
@@ -313,9 +324,13 @@ fun DownloadsScreen(
         DownloadsFileFilterHelper.sortNewestFirst(matching)
     }
 
+    val (viewMode, setViewMode) = rememberBrowseViewMode(BrowseViewModePage.DOWNLOADS)
+
     val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
     LaunchedEffect(selectedFilter, externalSearchQuery, externalTypeFilter, currentPath) {
         listState.scrollToItem(0)
+        gridState.scrollToItem(0)
     }
 
     val rootLocationLabel = stringResource(R.string.downloads_location_root)
@@ -331,6 +346,12 @@ fun DownloadsScreen(
         pageTagKey = "Downloads",
         modifier = modifier.testTag("downloads_screen"),
         actions = {
+            ViewModeSwitchButton(
+                currentMode = viewMode,
+                onSelectMode = setViewMode,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                testTag = "downloads_view_mode_button"
+            )
             IconButton(
                 onClick = onRefresh,
                 modifier = Modifier
@@ -559,6 +580,54 @@ fun DownloadsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
                                 )
+                            }
+                        }
+                    }
+
+                    viewMode == BrowseViewMode.ICON -> {
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val columns = responsiveIconGridColumns(maxWidth.value)
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(columns),
+                                state = gridState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("downloads_items_grid"),
+                                contentPadding = PaddingValues(top = 2.dp, bottom = 96.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                gridItems(filteredItems, key = { it.path }) { item ->
+                                    val normalizedPath = remember(item.path) {
+                                        runCatching { File(item.path).canonicalPath }.getOrDefault(item.path)
+                                    }
+                                    val isFavorite = favoritePaths.contains(normalizedPath) ||
+                                        favoritePaths.contains(item.path)
+                                    DownloadItemGridTile(
+                                        item = item,
+                                        primaryAccent = primaryAccent,
+                                        isFavorite = isFavorite,
+                                        onClick = {
+                                            if (item.isDirectory) onNavigateToFolder(item.path)
+                                            else onOpenItem(item)
+                                        },
+                                        onOpen = {
+                                            if (item.isDirectory) onNavigateToFolder(item.path)
+                                            else onOpenItem(item)
+                                        },
+                                        onShare = { onShareItem(item) },
+                                        onRename = { itemForRename = item },
+                                        onMove = { destinationTarget = item to FileDestinationMode.MOVE },
+                                        onCopy = { destinationTarget = item to FileDestinationMode.COPY },
+                                        onToggleFavorite = { onToggleFavorite(item) },
+                                        onDelete = {
+                                            if (confirmBeforeDelete) itemForDeleteConfirm = item
+                                            else onDeleteItem(item)
+                                        },
+                                        onDetails = { itemForDetails = item },
+                                        onOpenWith = { onOpenWithItem(item) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -856,166 +925,254 @@ private fun DownloadItemRow(
                     )
                 }
 
-                DropdownMenu(
+                DownloadItemDropdownMenu(
+                    item = item,
                     expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.documents_menu_open), fontWeight = FontWeight.Medium) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = null,
-                                tint = primaryAccent
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onOpen()
-                        },
-                        modifier = Modifier.testTag("download_menu_open_${item.name}")
-                    )
-                    if (isImageFile) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_open_with), fontWeight = FontWeight.Medium) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                    contentDescription = null,
-                                    tint = primaryAccent
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onOpenWith()
-                            },
-                            modifier = Modifier.testTag("download_menu_open_with_${item.name}")
-                        )
-                    }
-                    if (!item.isDirectory) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.documents_menu_share), fontWeight = FontWeight.Medium) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.Share,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onShare()
-                            },
-                            modifier = Modifier.testTag("download_menu_share_${item.name}")
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.documents_menu_rename), fontWeight = FontWeight.Medium) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.DriveFileRenameOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onRename()
-                        },
-                        modifier = Modifier.testTag("download_menu_rename_${item.name}")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.documents_menu_move), fontWeight = FontWeight.Medium) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onMove()
-                        },
-                        modifier = Modifier.testTag("download_menu_move_${item.name}")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.documents_menu_copy), fontWeight = FontWeight.Medium) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onCopy()
-                        },
-                        modifier = Modifier.testTag("download_menu_copy_${item.name}")
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = if (isFavorite) {
-                                    stringResource(R.string.documents_reader_menu_remove_favorite)
-                                } else {
-                                    stringResource(R.string.documents_reader_menu_add_favorite)
-                                },
-                                fontWeight = FontWeight.Medium
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (isFavorite) Icons.Default.Star else Icons.Outlined.StarBorder,
-                                contentDescription = null,
-                                tint = if (isFavorite) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onToggleFavorite()
-                        },
-                        modifier = Modifier.testTag("download_menu_favorite_${item.name}")
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                stringResource(R.string.action_delete),
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onDelete()
-                        },
-                        modifier = Modifier.testTag("download_menu_delete_${item.name}")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.documents_menu_details), fontWeight = FontWeight.Medium) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Info,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onDetails()
-                        },
-                        modifier = Modifier.testTag("download_menu_details_${item.name}")
-                    )
-                }
+                    onDismiss = { menuExpanded = false },
+                    isImageFile = isImageFile,
+                    isFavorite = isFavorite,
+                    primaryAccent = primaryAccent,
+                    onOpen = onOpen,
+                    onOpenWith = onOpenWith,
+                    onShare = onShare,
+                    onRename = onRename,
+                    onMove = onMove,
+                    onCopy = onCopy,
+                    onToggleFavorite = onToggleFavorite,
+                    onDelete = onDelete,
+                    onDetails = onDetails
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun DownloadItemGridTile(
+    item: FileItem,
+    primaryAccent: Color,
+    isFavorite: Boolean,
+    onClick: () -> Unit,
+    onOpen: () -> Unit,
+    onShare: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onDelete: () -> Unit,
+    onDetails: () -> Unit,
+    onOpenWith: () -> Unit = {}
+) {
+    val (icon, iconColor) = remember(item.path, item.isDirectory, item.extension) {
+        if (item.isDirectory) Icons.Default.Folder to Color(0xFFF59E0B)
+        else getFileIcon(item)
+    }
+    val isImageFile = remember(item.path, item.isDirectory, item.extension, item.mimeType) {
+        !item.isDirectory && ImageIntentHelper.isImageFileItem(item)
+    }
+    val isVideoFile = remember(item.path, item.isDirectory, item.category, item.mimeType) {
+        !item.isDirectory && (item.category == FileCategory.VIDEOS || item.mimeType.startsWith("video/"))
+    }
+    val thumbnailData = remember(item.path, item.contentUriString, isImageFile, isVideoFile) {
+        if (!isImageFile && !isVideoFile) null
+        else item.contentUriString?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+            ?: File(item.path).takeIf { it.exists() }
+    }
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Box {
+        BrowseIconGridTile(
+            title = item.name,
+            subtitle = if (item.isDirectory) stringResource(R.string.files_folder_badge) else item.formattedSize,
+            icon = icon,
+            iconTint = iconColor,
+            isFolder = item.isDirectory,
+            isVideo = isVideoFile,
+            thumbnailModel = thumbnailData,
+            accentColor = primaryAccent,
+            testTag = "download_item_${item.name}",
+            moreButtonTestTag = "download_more_${item.name}",
+            onClick = onClick,
+            onMoreClick = { menuExpanded = true },
+            badgeContent = if (isFavorite) {
+                {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = stringResource(R.string.documents_favorite_desc),
+                        tint = Color(0xFFF59E0B),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            } else null
+        )
+        DownloadItemDropdownMenu(
+            item = item,
+            expanded = menuExpanded,
+            onDismiss = { menuExpanded = false },
+            isImageFile = isImageFile,
+            isFavorite = isFavorite,
+            primaryAccent = primaryAccent,
+            onOpen = onOpen,
+            onOpenWith = onOpenWith,
+            onShare = onShare,
+            onRename = onRename,
+            onMove = onMove,
+            onCopy = onCopy,
+            onToggleFavorite = onToggleFavorite,
+            onDelete = onDelete,
+            onDetails = onDetails
+        )
+    }
+}
+
+@Composable
+private fun DownloadItemDropdownMenu(
+    item: FileItem,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    isImageFile: Boolean,
+    isFavorite: Boolean,
+    primaryAccent: Color,
+    onOpen: () -> Unit,
+    onOpenWith: () -> Unit,
+    onShare: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onDelete: () -> Unit,
+    onDetails: () -> Unit
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss
+    ) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.documents_menu_open), fontWeight = FontWeight.Medium) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = null,
+                    tint = primaryAccent
+                )
+            },
+            onClick = { onDismiss(); onOpen() },
+            modifier = Modifier.testTag("download_menu_open_${item.name}")
+        )
+        if (isImageFile) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.action_open_with), fontWeight = FontWeight.Medium) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        tint = primaryAccent
+                    )
+                },
+                onClick = { onDismiss(); onOpenWith() },
+                modifier = Modifier.testTag("download_menu_open_with_${item.name}")
+            )
+        }
+        if (!item.isDirectory) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.documents_menu_share), fontWeight = FontWeight.Medium) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                onClick = { onDismiss(); onShare() },
+                modifier = Modifier.testTag("download_menu_share_${item.name}")
+            )
+        }
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.documents_menu_rename), fontWeight = FontWeight.Medium) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.DriveFileRenameOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            onClick = { onDismiss(); onRename() },
+            modifier = Modifier.testTag("download_menu_rename_${item.name}")
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.documents_menu_move), fontWeight = FontWeight.Medium) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            onClick = { onDismiss(); onMove() },
+            modifier = Modifier.testTag("download_menu_move_${item.name}")
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.documents_menu_copy), fontWeight = FontWeight.Medium) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.ContentCopy,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            onClick = { onDismiss(); onCopy() },
+            modifier = Modifier.testTag("download_menu_copy_${item.name}")
+        )
+        DropdownMenuItem(
+            text = {
+                Text(
+                    text = if (isFavorite) {
+                        stringResource(R.string.documents_reader_menu_remove_favorite)
+                    } else {
+                        stringResource(R.string.documents_reader_menu_add_favorite)
+                    },
+                    fontWeight = FontWeight.Medium
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Default.Star else Icons.Outlined.StarBorder,
+                    contentDescription = null,
+                    tint = if (isFavorite) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            onClick = { onDismiss(); onToggleFavorite() },
+            modifier = Modifier.testTag("download_menu_favorite_${item.name}")
+        )
+        DropdownMenuItem(
+            text = {
+                Text(
+                    stringResource(R.string.action_delete),
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.error
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            onClick = { onDismiss(); onDelete() },
+            modifier = Modifier.testTag("download_menu_delete_${item.name}")
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.documents_menu_details), fontWeight = FontWeight.Medium) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            onClick = { onDismiss(); onDetails() },
+            modifier = Modifier.testTag("download_menu_details_${item.name}")
+        )
     }
 }

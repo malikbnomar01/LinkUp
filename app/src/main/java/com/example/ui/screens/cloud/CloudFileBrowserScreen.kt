@@ -179,6 +179,15 @@ fun CloudFileBrowserScreen(
                     tint = accentColor
                 )
             }
+            val (cloudViewMode, setCloudViewMode) = com.example.ui.components.rememberBrowseViewMode(
+                com.example.ui.components.BrowseViewModePage.CLOUD_STORAGE
+            )
+            com.example.ui.components.ViewModeSwitchButton(
+                currentMode = cloudViewMode,
+                onSelectMode = setCloudViewMode,
+                tint = MaterialTheme.colorScheme.onSurface,
+                testTag = "cloud_browser_view_mode_button"
+            )
             IconButton(
                 onClick = onRefresh,
                 modifier = Modifier.testTag("cloud_browser_refresh_button")
@@ -350,6 +359,16 @@ fun CloudBrowserBody(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                    val (inlineCloudViewMode, setInlineCloudViewMode) = com.example.ui.components.rememberBrowseViewMode(
+                        com.example.ui.components.BrowseViewModePage.CLOUD_STORAGE
+                    )
+                    com.example.ui.components.ViewModeSwitchButton(
+                        currentMode = inlineCloudViewMode,
+                        onSelectMode = setInlineCloudViewMode,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        iconSize = 18.dp,
+                        testTag = "cloud_inline_view_mode_button"
+                    )
                     IconButton(
                         onClick = onRefresh,
                         modifier = Modifier
@@ -547,74 +566,122 @@ fun CloudBrowserBody(
             }
 
             else -> {
+                val (cloudViewMode, _) = com.example.ui.components.rememberBrowseViewMode(
+                    com.example.ui.components.BrowseViewModePage.CLOUD_STORAGE
+                )
                 val cloudFolders = remember(filteredCloudItems) {
                     filteredCloudItems.filter { it.isDirectory }
                 }
                 val cloudFiles = remember(filteredCloudItems) {
                     filteredCloudItems.filter { !it.isDirectory }
                 }
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val columnCount = remember(maxWidth) { compactFolderColumnCount(maxWidth) }
-                    val folderRows = remember(cloudFolders, columnCount) {
-                        cloudFolders.chunked(columnCount)
+                if (cloudViewMode == com.example.ui.components.BrowseViewMode.ICON) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val cols = com.example.ui.components.responsiveIconGridColumns(maxWidth.value)
+                        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                            columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(cols),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("cloud_browser_grid"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 96.dp)
+                        ) {
+                            items(
+                                count = filteredCloudItems.size,
+                                key = { filteredCloudItems[it].id }
+                            ) { idx ->
+                                val item = filteredCloudItems[idx]
+                                val lower = item.name.lowercase(Locale.US)
+                                val icon = when {
+                                    item.isDirectory -> Icons.Default.Folder
+                                    item.mimeType.startsWith("image/") -> Icons.Default.Image
+                                    item.mimeType.startsWith("video/") -> Icons.Default.Movie
+                                    item.mimeType.startsWith("audio/") -> Icons.Default.AudioFile
+                                    lower.endsWith(".pdf") -> Icons.Default.PictureAsPdf
+                                    lower.endsWith(".zip") || lower.endsWith(".rar") || lower.endsWith(".7z") -> Icons.Default.FolderZip
+                                    else -> Icons.Default.Description
+                                }
+                                com.example.ui.components.BrowseIconGridTile(
+                                    title = item.name,
+                                    subtitle = if (item.isDirectory) "Folder" else com.example.data.model.StorageDevice.formatBytes(item.sizeBytes),
+                                    icon = icon,
+                                    iconTint = brandColor,
+                                    isFolder = item.isDirectory,
+                                    isVideo = item.mimeType.startsWith("video/"),
+                                    thumbnailModel = null,
+                                    accentColor = brandColor,
+                                    onClick = {
+                                        if (item.isDirectory) onNavigateIntoFolder(item) else onOpenFile(item)
+                                    }
+                                )
+                            }
+                        }
                     }
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("cloud_browser_list"),
-                        contentPadding = PaddingValues(bottom = 96.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(
-                            items = folderRows,
-                            key = { row -> "folder_row_${row.firstOrNull()?.id ?: ""}" }
-                        ) { rowItems ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                rowItems.forEach { folder ->
-                                    CloudCompactFolderGridItem(
-                                        item = folder,
-                                        provider = account.provider,
-                                        isDark = isDark,
-                                        onClick = { onNavigateIntoFolder(folder) },
-                                        onOpen = { onNavigateIntoFolder(folder) },
-                                        onRename = { renameTarget = folder },
-                                        onMove = { moveOrCopyTarget = folder to false },
-                                        onCopy = { moveOrCopyTarget = folder to true },
-                                        onDelete = { deleteTarget = folder },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                repeat(columnCount - rowItems.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
+                } else {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val columnCount = remember(maxWidth) { compactFolderColumnCount(maxWidth) }
+                        val folderRows = remember(cloudFolders, columnCount) {
+                            cloudFolders.chunked(columnCount)
+                        }
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("cloud_browser_list"),
+                            contentPadding = PaddingValues(bottom = 96.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(
+                                items = folderRows,
+                                key = { row -> "folder_row_${row.firstOrNull()?.id ?: ""}" }
+                            ) { rowItems ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    rowItems.forEach { folder ->
+                                        CloudCompactFolderGridItem(
+                                            item = folder,
+                                            provider = account.provider,
+                                            isDark = isDark,
+                                            onClick = { onNavigateIntoFolder(folder) },
+                                            onOpen = { onNavigateIntoFolder(folder) },
+                                            onRename = { renameTarget = folder },
+                                            onMove = { moveOrCopyTarget = folder to false },
+                                            onCopy = { moveOrCopyTarget = folder to true },
+                                            onDelete = { deleteTarget = folder },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    repeat(columnCount - rowItems.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
                                 }
                             }
-                        }
 
-                        if (cloudFolders.isNotEmpty() && cloudFiles.isNotEmpty()) {
-                            item(key = "cloud_files_section_spacer") {
-                                Spacer(modifier = Modifier.height(4.dp))
+                            if (cloudFolders.isNotEmpty() && cloudFiles.isNotEmpty()) {
+                                item(key = "cloud_files_section_spacer") {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                }
                             }
-                        }
 
-                        items(cloudFiles, key = { it.id }) { item ->
-                            CloudFileItemRow(
-                                item = item,
-                                provider = account.provider,
-                                isDark = isDark,
-                                onClick = { onOpenFile(item) },
-                                onOpen = { onOpenFile(item) },
-                                onDownload = { onDownloadFile(item) },
-                                onShare = { onShareFile(item) },
-                                onRename = { renameTarget = item },
-                                onMove = { moveOrCopyTarget = item to false },
-                                onCopy = { moveOrCopyTarget = item to true },
-                                onDelete = { deleteTarget = item }
-                            )
+                            items(cloudFiles, key = { it.id }) { item ->
+                                CloudFileItemRow(
+                                    item = item,
+                                    provider = account.provider,
+                                    isDark = isDark,
+                                    onClick = { onOpenFile(item) },
+                                    onOpen = { onOpenFile(item) },
+                                    onDownload = { onDownloadFile(item) },
+                                    onShare = { onShareFile(item) },
+                                    onRename = { renameTarget = item },
+                                    onMove = { moveOrCopyTarget = item to false },
+                                    onCopy = { moveOrCopyTarget = item to true },
+                                    onDelete = { deleteTarget = item }
+                                )
+                            }
                         }
                     }
                 }

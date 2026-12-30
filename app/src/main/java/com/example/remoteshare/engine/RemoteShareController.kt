@@ -590,7 +590,7 @@ class RemoteShareController(
             val resolved = withContext(Dispatchers.IO) {
                 items.mapNotNull { item ->
                     val contentUri = item.contentUriString?.takeIf { it.isNotBlank() }?.let { android.net.Uri.parse(it) }
-                    when {
+                    val resolvedItem = when {
                         item.path.isNotBlank() && java.io.File(item.path).let { it.exists() && it.canRead() } ->
                             RemoteShareStorage.resolveFromPath(item.path, item.mimeType)
                         contentUri != null ->
@@ -598,6 +598,12 @@ class RemoteShareController(
                         item.path.startsWith("content://") ->
                             RemoteShareStorage.resolveFromUri(context, android.net.Uri.parse(item.path))
                         else -> null
+                    }
+                    if (resolvedItem != null && !resolvedItem.isFolder && item.name.isNotBlank()) {
+                        val preferred = RemoteShareStorage.sanitizeName(item.name)
+                        resolvedItem.copy(name = preferred, relativePath = preferred)
+                    } else {
+                        resolvedItem
                     }
                 }
             }

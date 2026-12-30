@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
@@ -96,12 +97,13 @@ fun PremiumDashboardPage(
         OfficialVipToolRow("premium_converter", "Files Converter", "Multi-format image, audio & document converter", Icons.Default.Sync, Color(0xFFF59E0B)),
         OfficialVipToolRow("remote_sharing", "Remote Share", "Internet file sharing with access controls", Icons.Default.Public, Color(0xFF3B82F6)),
         OfficialVipToolRow("block_note", "Block Note", "Rich notebooks, mind maps, sketches & backups", Icons.Default.EditNote, Color(0xFF10B981)),
-        OfficialVipToolRow("scan_convert", "Scan & Convert", "Camera document scan, OCR & PDF/DOCX export", Icons.Default.DocumentScanner, Color(0xFF0EA5E9))
+        OfficialVipToolRow("scan_convert", "Scan & Convert", "Camera document scan, OCR & PDF/DOCX export", Icons.Default.DocumentScanner, Color(0xFF0EA5E9)),
+        OfficialVipToolRow("crypted", "CRYPTED", "Offline AES-256-GCM encrypted private storage", Icons.Default.EnhancedEncryption, Color(0xFF0284C7))
     )
 
     ToolPageLayout(
         title = "VIP Tools Dashboard",
-        subtitle = "8 official LinkUp VIP tools & benefits",
+        subtitle = "9 official LinkUp VIP tools & benefits",
         icon = Icons.Default.WorkspacePremium,
         iconBg = VipGold,
         onBack = onBack

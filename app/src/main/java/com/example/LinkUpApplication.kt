@@ -52,6 +52,7 @@ class LinkUpApplication : Application(), ImageLoaderFactory {
         com.example.data.local.NoteRepository.setPrimaryMutationListener {
             com.example.widget.BlockNoteWidgetUpdater.refreshAllWidgetsAsync(this)
         }
+        com.example.data.local.RecentItemsWorker.schedulePeriodicSync(this)
     }
 
     override fun newImageLoader(): ImageLoader {

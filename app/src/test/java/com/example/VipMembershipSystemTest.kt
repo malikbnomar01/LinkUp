@@ -103,11 +103,12 @@ class VipMembershipSystemTest {
                 "premium_converter",
                 "remote_sharing",
                 "block_note",
-                "scan_convert"
+                "scan_convert",
+                "crypted"
             ),
             VipConstants.OFFICIAL_VIP_TOOL_IDS
         )
-        assertEquals(8, VipConstants.OFFICIAL_VIP_TOOL_IDS.size)
+        assertEquals(9, VipConstants.OFFICIAL_VIP_TOOL_IDS.size)
         VipConstants.OFFICIAL_VIP_TOOL_IDS.forEach { id ->
             assertTrue(vaultManager.isVipTool(id))
             assertFalse(vaultManager.canAccessVipTool(id))

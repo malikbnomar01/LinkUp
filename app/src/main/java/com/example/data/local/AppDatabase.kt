@@ -24,10 +24,12 @@ import com.example.data.model.SecureVaultItem
         VideoMetadataEntity::class,
         TaskEntity::class,
         RecentFileEntity::class,
+        RecentBaselineEntity::class,
+        RecentTrackerStateEntity::class,
         AppNotificationEntity::class,
         RemoteShareSessionEntity::class
     ],
-    version = 15,
+    version = 16,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -40,6 +42,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun videoMetadataDao(): VideoMetadataDao
     abstract fun taskDao(): TaskDao
     abstract fun recentFileDao(): RecentFileDao
+    abstract fun recentBaselineDao(): RecentBaselineDao
     abstract fun appNotificationDao(): AppNotificationDao
     abstract fun remoteShareSessionDao(): RemoteShareSessionDao
 
@@ -163,6 +166,58 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Rebuild recent_files with full creation/addition tracking columns and drop legacy OPENED rows
+                db.execSQL("ALTER TABLE recent_files ADD COLUMN addedTime INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE recent_files ADD COLUMN detectedAtMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE recent_files ADD COLUMN hasReliableTimestamp INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE recent_files ADD COLUMN isDirectory INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE recent_files ADD COLUMN isApplication INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE recent_files ADD COLUMN packageName TEXT")
+                db.execSQL("ALTER TABLE recent_files ADD COLUMN sourceMethod TEXT NOT NULL DEFAULT 'LINKUP_ACTION'")
+                db.execSQL("ALTER TABLE recent_files ADD COLUMN fileExists INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE recent_files ADD COLUMN isExternalStorage INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE recent_files ADD COLUMN stableKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("DELETE FROM recent_files WHERE actionType = 'OPENED'")
+                db.execSQL("UPDATE recent_files SET addedTime = modifiedTime, detectedAtMs = accessedTime, hasReliableTimestamp = CASE WHEN modifiedTime > 0 THEN 1 ELSE 0 END WHERE addedTime = 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_recent_files_addedTime ON recent_files(addedTime)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_recent_files_detectedAtMs ON recent_files(detectedAtMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_recent_files_stableKey ON recent_files(stableKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_recent_files_parentDirectory ON recent_files(parentDirectory)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS recent_baseline_entries (
+                        normalizedPath TEXT PRIMARY KEY NOT NULL,
+                        itemKind TEXT NOT NULL,
+                        lastKnownSize INTEGER NOT NULL,
+                        lastKnownModifiedMs INTEGER NOT NULL,
+                        stableId TEXT NOT NULL,
+                        recordedAtMs INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_recent_baseline_entries_stableId ON recent_baseline_entries(stableId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_recent_baseline_entries_itemKind ON recent_baseline_entries(itemKind)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS recent_tracker_state (
+                        id INTEGER PRIMARY KEY NOT NULL,
+                        baselineEstablished INTEGER NOT NULL DEFAULT 0,
+                        installBaselineTimeMs INTEGER NOT NULL DEFAULT 0,
+                        lastMediaStoreDateAddedSec INTEGER NOT NULL DEFAULT 0,
+                        lastFsSyncMs INTEGER NOT NULL DEFAULT 0,
+                        lastSafSyncMs INTEGER NOT NULL DEFAULT 0,
+                        lastPackageSyncMs INTEGER NOT NULL DEFAULT 0,
+                        unmonitoredLocationsJson TEXT NOT NULL DEFAULT '[]'
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             val appCtx = context.applicationContext
             val existing = INSTANCE
@@ -183,7 +238,14 @@ abstract class AppDatabase : RoomDatabase() {
                     "linkup_database"
                 )
                     .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-                    .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
+                    .addMigrations(
+                        MIGRATION_10_11,
+                        MIGRATION_11_12,
+                        MIGRATION_12_13,
+                        MIGRATION_13_14,
+                        MIGRATION_14_15,
+                        MIGRATION_15_16
+                    )
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

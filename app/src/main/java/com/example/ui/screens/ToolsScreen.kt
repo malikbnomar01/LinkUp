@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
@@ -134,7 +135,8 @@ fun ToolsScreen(
             ToolDefinitionItem("premium_converter", R.string.tool_files_converter, Icons.Default.Sync, Color(0xFFF59E0B)),
             ToolDefinitionItem("remote_sharing", R.string.tool_remote_share, Icons.Default.Public, Color(0xFF3B82F6)),
             ToolDefinitionItem("block_note", R.string.tool_block_note, Icons.Default.EditNote, Color(0xFF10B981)),
-            ToolDefinitionItem("scan_convert", R.string.tool_scan_convert, Icons.Default.DocumentScanner, Color(0xFF0EA5E9))
+            ToolDefinitionItem("scan_convert", R.string.tool_scan_convert, Icons.Default.DocumentScanner, Color(0xFF0EA5E9)),
+            ToolDefinitionItem("crypted", R.string.tool_crypted, Icons.Default.EnhancedEncryption, Color(0xFF0284C7))
         )
     }
 

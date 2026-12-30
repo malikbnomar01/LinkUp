@@ -6,7 +6,9 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PermissionInfo
+import android.os.Looper
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,8 +30,17 @@ import com.example.data.model.InstalledAppFilter
 import com.example.data.model.InstalledAppInfo
 import com.example.data.model.InstalledAppSort
 import com.example.data.model.InstalledAppsCatalogUtils
+import com.example.data.model.FileCategory
+import com.example.data.model.FileItem
+import com.example.localshare.engine.LocalShareController
+import com.example.localshare.model.LocalShareStage
+import com.example.remoteshare.engine.RemoteShareController
+import com.example.remoteshare.model.RemoteShareStage
+import com.example.ui.components.LocalUnifiedShareHandler
+import com.example.ui.components.UnifiedSharePickerDialog
 import com.example.ui.screens.ToolsScreen
 import com.example.ui.screens.apps.ApplicationsManagerScreen
+import com.example.ui.screens.apps.InstalledAppDetailsScreen
 import com.example.ui.search.UnifiedSearchBarStrip
 import com.example.ui.search.UnifiedSearchTypeFilter
 import com.example.ui.theme.LinkUpTheme
@@ -45,6 +56,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp-xxhdpi")
@@ -331,5 +343,195 @@ class ApplicationsManagerTest {
         composeRule.onNodeWithTag("app_detail_permissions_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("app_permissions_dialog").assertIsDisplayed()
+    }
+
+    @Test
+    fun appDetailsShareButtonOpensUnifiedShareMethodsForUserAndSystemApps() {
+        val tempDir = File(context.cacheDir, "app_share_test_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val userApk = File(tempDir, "base.apk").apply { writeBytes(ByteArray(4096) { 3 }) }
+            val systemApk = File(tempDir, "sys_base.apk").apply { writeBytes(ByteArray(2048) { 5 }) }
+            val now = System.currentTimeMillis()
+            val userApp = makeApp(
+                packageName = "com.demo.reader",
+                appName = "LinkUp Reader",
+                sizeBytes = 4096L,
+                firstInstallTimeMs = now,
+                lastUpdateTimeMs = now,
+                isSystemApp = false
+            ).copy(sourceDir = userApk.absolutePath)
+            val systemApp = makeApp(
+                packageName = "com.android.clock",
+                appName = "Clock",
+                sizeBytes = 2048L,
+                firstInstallTimeMs = now,
+                lastUpdateTimeMs = now,
+                isSystemApp = true
+            ).copy(sourceDir = systemApk.absolutePath)
+
+            val receivedByUnifiedShare = mutableListOf<List<FileItem>>()
+            var selectedLinkUp: List<FileItem>? = null
+            var selectedRemote: List<FileItem>? = null
+            var selectedOther: List<FileItem>? = null
+            val activeAppState = mutableStateOf(userApp)
+
+            composeRule.setContent {
+                var dialogFiles by remember { mutableStateOf<List<FileItem>?>(null) }
+                LinkUpTheme {
+                    CompositionLocalProvider(
+                        LocalUnifiedShareHandler provides { items ->
+                            receivedByUnifiedShare.add(items)
+                            dialogFiles = items
+                        }
+                    ) {
+                        InstalledAppDetailsScreen(
+                            app = activeAppState.value,
+                            repository = repository,
+                            onBack = {},
+                            onShowMessage = {}
+                        )
+                        dialogFiles?.let { files ->
+                            UnifiedSharePickerDialog(
+                                files = files,
+                                onDismiss = { dialogFiles = null },
+                                onSelectLinkUpShare = {
+                                    dialogFiles = null
+                                    selectedLinkUp = it
+                                },
+                                onSelectRemoteShare = {
+                                    dialogFiles = null
+                                    selectedRemote = it
+                                },
+                                onSelectOtherApps = {
+                                    dialogFiles = null
+                                    selectedOther = it
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+
+            // User app: clicking Share opens unified 3-option Share Methods panel (NOT Android chooser directly)
+            composeRule.onNodeWithTag("app_detail_share_btn").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("unified_share_dialog").assertIsDisplayed()
+            composeRule.onNodeWithTag("unified_share_linkup_option").assertIsDisplayed()
+            composeRule.onNodeWithTag("unified_share_remote_option").assertIsDisplayed()
+            composeRule.onNodeWithTag("unified_share_other_apps_option").assertIsDisplayed()
+
+            val userItem = receivedByUnifiedShare.single().single()
+            assertEquals("LinkUp Reader_1.2.3.apk", userItem.name)
+            assertEquals(userApk.absolutePath, userItem.path)
+            assertEquals(FileCategory.APK, userItem.category)
+            assertEquals("application/vnd.android.package-archive", userItem.mimeType)
+            assertEquals(4096L, userItem.sizeBytes)
+
+            // Verify no direct Android chooser Activity was launched when clicking Share
+            assertEquals(null, Shadows.shadowOf(app).nextStartedActivity)
+
+            // Choosing LinkUp Share passes the APK directly
+            composeRule.onNodeWithTag("unified_share_linkup_option").performClick()
+            composeRule.waitForIdle()
+            assertEquals(userItem.path, selectedLinkUp?.single()?.path)
+
+            // Re-open and choose Remote Share (VIP)
+            composeRule.onNodeWithTag("app_detail_share_btn").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("unified_share_remote_option").performClick()
+            composeRule.waitForIdle()
+            assertEquals(userItem.path, selectedRemote?.single()?.path)
+
+            // System app: also opens unified panel and supports Other Sharing Methods
+            activeAppState.value = systemApp
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("app_detail_share_btn").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("unified_share_dialog").assertIsDisplayed()
+            composeRule.onNodeWithTag("unified_share_other_apps_option").performClick()
+            composeRule.waitForIdle()
+            assertEquals(systemApk.absolutePath, selectedOther?.single()?.path)
+            assertEquals("Clock_1.2.3.apk", selectedOther?.single()?.name)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun appDetailsShareButtonShowsClearMessageWhenApkInaccessible() {
+        val inaccessibleApp = makeApp(
+            packageName = "com.vendor.missingapk",
+            appName = "Missing APK App",
+            sizeBytes = 0L,
+            firstInstallTimeMs = 1_000L,
+            lastUpdateTimeMs = 1_000L,
+            isSystemApp = true
+        ).copy(sourceDir = "/nonexistent/path/base.apk")
+
+        var shownMessage: String? = null
+        var unifiedCalled = false
+        composeRule.setContent {
+            LinkUpTheme {
+                CompositionLocalProvider(
+                    LocalUnifiedShareHandler provides { unifiedCalled = true }
+                ) {
+                    InstalledAppDetailsScreen(
+                        app = inaccessibleApp,
+                        repository = repository,
+                        onBack = {},
+                        onShowMessage = { shownMessage = it }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("app_detail_share_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertFalse("Should not launch unified share when APK is unreadable", unifiedCalled)
+        assertNotNull("Should display a clear error message", shownMessage)
+    }
+
+    @Test
+    fun stageSharedApkPreservesAppDisplayNameInsteadOfBaseApk() = runBlocking {
+        val tempDir = File(context.cacheDir, "stage_apk_test_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val baseApk = File(tempDir, "base.apk").apply { writeBytes(ByteArray(3072) { 9 }) }
+            val apkItem = FileItem(
+                id = "app:com.example.demo",
+                name = "DemoApp_3.0.apk",
+                path = baseApk.absolutePath,
+                sizeBytes = baseApk.length(),
+                modifiedTime = baseApk.lastModified(),
+                isDirectory = false,
+                extension = "apk",
+                category = FileCategory.APK,
+                mimeType = "application/vnd.android.package-archive",
+                parentDirectory = tempDir.absolutePath
+            )
+
+            val localController = LocalShareController(context)
+            localController.stageSharedFiles(listOf(apkItem))
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            kotlinx.coroutines.delay(150)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("DemoApp_3.0.apk", localController.selectedFiles.value.single().name)
+            assertEquals(baseApk.absolutePath, localController.selectedFiles.value.single().filePath)
+            assertEquals(LocalShareStage.SENDER_PREPARE, localController.stage.value)
+            localController.dispose()
+
+            val remoteController = RemoteShareController(context)
+            remoteController.stageSharedFiles(listOf(apkItem))
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            kotlinx.coroutines.delay(150)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("DemoApp_3.0.apk", remoteController.selectedFiles.value.single().name)
+            assertEquals(baseApk.absolutePath, remoteController.selectedFiles.value.single().filePath)
+            assertEquals(RemoteShareStage.SENDER_PREPARE, remoteController.stage.value)
+            remoteController.dispose()
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

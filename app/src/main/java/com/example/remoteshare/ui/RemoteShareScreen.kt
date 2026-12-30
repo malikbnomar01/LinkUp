@@ -293,7 +293,8 @@ fun RemoteShareScreen(
                     onSafDocumentsPicked = { uris -> controller.addSafDocumentUris(uris) },
                     onSafFolderPicked = { treeUri -> controller.addSafFolderUri(treeUri) },
                     onPermissionsChanged = { controller.refreshBrowser(invalidateAll = true) },
-                    continueLabel = "Send"
+                    continueLabel = "Send",
+                    viewModePageKey = com.example.ui.components.BrowseViewModePage.REMOTE_SHARE
                 )
             }
 

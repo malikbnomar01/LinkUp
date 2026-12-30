@@ -367,9 +367,9 @@ fun LinkUpSubscriptionPage(
 
                         Text(
                             text = if (snapshot.isGuestVip) {
-                                "Guest Mode currently has full VIP access: all 8 Official VIP Tools, Background Video Playback, Video Casting to TV, Golden VIP Theme, extended music playlists, and up to ${VipConstants.VIP_MAX_GOOGLE_DRIVE_ACCOUNTS} Google Drive accounts."
+                                "Guest Mode currently has full VIP access: all 9 Official VIP Tools, Background Video Playback, Video Casting to TV, Golden VIP Theme, extended music playlists, and up to ${VipConstants.VIP_MAX_GOOGLE_DRIVE_ACCOUNTS} Google Drive accounts."
                             } else {
-                                "Unlock all 8 Official VIP Tools, Background Video Playback, Video Casting to TV, Golden VIP Theme, extended music playlists, and up to ${VipConstants.VIP_MAX_GOOGLE_DRIVE_ACCOUNTS} Google Drive accounts. No free trials — verified paid membership required."
+                                "Unlock all 9 Official VIP Tools, Background Video Playback, Video Casting to TV, Golden VIP Theme, extended music playlists, and up to ${VipConstants.VIP_MAX_GOOGLE_DRIVE_ACCOUNTS} Google Drive accounts. No free trials — verified paid membership required."
                             },
                             fontSize = 13.sp,
                             color = Color(0xFFE2E8F0),

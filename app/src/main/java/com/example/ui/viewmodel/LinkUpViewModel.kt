@@ -154,6 +154,8 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     val noteRepository = NoteRepository(noteDao)
     val taskRepository = com.example.data.local.TaskRepository.getInstance(application)
     val recentFilesRepository = com.example.data.local.RecentFilesRepository.getInstance(application)
+    val recentItemsTracker = com.example.data.local.RecentItemsTracker.getInstance(application)
+    val recentUnmonitoredLocations: StateFlow<List<String>> = recentItemsTracker.unmonitoredLocations
     val notificationRepository = com.example.data.local.NotificationRepository.getInstance(application)
     val remoteShareSessionDao = database.remoteShareSessionDao()
     val installedAppsRepository = com.example.data.local.InstalledAppsRepository.getInstance(application)
@@ -705,6 +707,13 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         viewModelScope.launch {
+            appSettings.collect { settings ->
+                recentItemsTracker.setTrackingEnabled(!settings.incognitoBrowsing && settings.trackRecentFiles)
+            }
+        }
+        recentItemsTracker.startMonitoring()
+
+        viewModelScope.launch {
             recentFilesHistory.collect { entities ->
                 val settings = appSettings.value
                 if (!settings.incognitoBrowsing && settings.trackRecentFiles) {
@@ -713,23 +722,6 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                     _recentFiles.value = emptyList()
                 }
             }
-        }
-
-        @OptIn(FlowPreview::class)
-        viewModelScope.launch {
-            indexedFiles
-                .debounce(160L)
-                .collect { items ->
-                    val settings = appSettings.value
-                    if (!settings.incognitoBrowsing && settings.trackRecentFiles && items.isNotEmpty()) {
-                        val validCandidates = items.filter {
-                            !it.isDirectory &&
-                                (_showHiddenFiles.value || !it.isHidden) &&
-                                !hiddenRepository.isPathHidden(it.path)
-                        }
-                        recentFilesRepository.seedFromIndexedFilesIfEmpty(validCandidates, maxCount = 20)
-                    }
-                }
         }
 
         @OptIn(FlowPreview::class)
@@ -1059,12 +1051,21 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         fileItem: FileItem,
         actionType: String = com.example.data.local.RecentFileEntity.ACTION_OPENED
     ) {
-        if (fileItem.isDirectory || fileItem.path.isBlank()) return
+        // Opening/viewing files is intentionally NOT tracked in Recent Items history.
+        if (actionType == com.example.data.local.RecentFileEntity.ACTION_OPENED) return
+        if (fileItem.path.isBlank()) return
         val settings = appSettings.value
         if (settings.incognitoBrowsing || !settings.trackRecentFiles) return
         if (hiddenRepository.isPathHidden(fileItem.path)) return
         viewModelScope.launch(Dispatchers.IO) {
             recentFilesRepository.recordAccess(fileItem, actionType = actionType)
+        }
+    }
+
+    fun deleteRecentHistoryEntries(normalizedPaths: List<String>) {
+        if (normalizedPaths.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            recentFilesRepository.deleteHistoryEntries(normalizedPaths)
         }
     }
 
@@ -1082,6 +1083,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
             _recentFiles.value = emptyList()
             return
         }
+        recentItemsTracker.onAppForegrounded()
         viewModelScope.launch(Dispatchers.IO) {
             val entities = recentFilesRepository.getRecentFilesSnapshot()
                 .filter { (_showHiddenFiles.value || !it.isHidden) && !hiddenRepository.isPathHidden(it.path) }
@@ -1127,6 +1129,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         galleryController.refresh(showIndicator = false)
         videoController.refreshLibrary(showLoading = false)
         musicController.refreshLibrary(showLoading = false)
+        recentItemsTracker.onAppForegrounded()
         triggerFullStorageScan(quiet = true, force = true)
     }
 
@@ -1162,15 +1165,6 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 _storageDevices.value = result.devices
                 _scanState.value = result.scanState
-                val currentSettings = appSettings.value
-                if (!currentSettings.incognitoBrowsing && currentSettings.trackRecentFiles) {
-                    val candidates = result.items.filter {
-                        !it.isDirectory &&
-                            (_showHiddenFiles.value || !it.isHidden) &&
-                            !hiddenRepository.isPathHidden(it.path)
-                    }
-                    recentFilesRepository.seedFromIndexedFilesIfEmpty(candidates, maxCount = 20)
-                }
                 loadDirectory(_currentPath.value)
                 refreshZipFilesList()
                 refreshCacheSize()
@@ -1386,6 +1380,7 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         if (fileItem.isHidden && !_showHiddenFiles.value) {
             _showHiddenFiles.value = true
         }
+        initialSettingsApplied = true
         _currentSource.value = resolvedSource
         _selectedCategory.value = FileCategory.ALL
         _selectedFiles.value = emptySet()
@@ -1556,8 +1551,13 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     fun createFolder(folderName: String) {
         if (folderName.isBlank()) return
         viewModelScope.launch {
-            val success = repository.createFolder(_currentPath.value, folderName.trim())
+            val trimmed = folderName.trim()
+            val success = repository.createFolder(_currentPath.value, trimmed)
             if (success) {
+                val createdDir = File(_currentPath.value, trimmed)
+                if (!appSettings.value.incognitoBrowsing && appSettings.value.trackRecentFiles) {
+                    recentFilesRepository.recordCreatedFolder(createdDir)
+                }
                 loadDirectory(_currentPath.value)
                 showSnackbar(localizedContext().getString(R.string.vm_folder_created))
             } else {
@@ -1571,6 +1571,13 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val success = repository.createFile(_currentPath.value, finalName, content)
             if (success) {
+                val createdFile = File(_currentPath.value, finalName)
+                if (!appSettings.value.incognitoBrowsing && appSettings.value.trackRecentFiles) {
+                    recentFilesRepository.recordLocalFile(
+                        createdFile,
+                        actionType = com.example.data.local.RecentFileEntity.ACTION_CREATED
+                    )
+                }
                 loadDirectory(_currentPath.value)
                 refreshRecentFiles()
                 showSnackbar(localizedContext().getString(R.string.vm_saved_name_fmt, finalName))
@@ -1903,7 +1910,15 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
         val trimmed = folderName.trim()
         if (trimmed.isEmpty() || trimmed.contains('/')) return@withContext null
         val created = repository.createFolder(parentPath, trimmed)
-        if (created) File(parentPath, trimmed) else null
+        if (created) {
+            val dir = File(parentPath, trimmed)
+            if (!appSettings.value.incognitoBrowsing && appSettings.value.trackRecentFiles) {
+                recentFilesRepository.recordCreatedFolder(dir)
+            }
+            dir
+        } else {
+            null
+        }
     }
 
     fun moveToVault(fileItem: FileItem) {
@@ -3020,6 +3035,10 @@ class LinkUpViewModel(application: Application) : AndroidViewModel(application) 
     suspend fun createFolderAndReturnSuccess(parentPath: String, folderName: String): Boolean {
         val created = repository.createFolder(parentPath, folderName)
         if (created) {
+            val dir = File(parentPath, folderName.trim())
+            if (!appSettings.value.incognitoBrowsing && appSettings.value.trackRecentFiles) {
+                recentFilesRepository.recordCreatedFolder(dir)
+            }
             loadDirectory(_currentPath.value)
         }
         return created

@@ -148,12 +148,14 @@ fun LocalShareFileBrowserScreen(
     onSafFolderPicked: ((Uri) -> Unit)? = null,
     onPermissionsChanged: (() -> Unit)? = null,
     continueLabel: String = "Send",
+    viewModePageKey: String = com.example.ui.components.BrowseViewModePage.LINKUP_SHARE,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var showReviewSheet by remember { mutableStateOf(false) }
+    val (shareViewMode, setShareViewMode) = com.example.ui.components.rememberBrowseViewMode(viewModePageKey)
 
     fun readAccessState(): Pair<Boolean, Boolean> {
         val allFiles = StoragePermissionHelper.hasAllFilesAccess()
@@ -353,6 +355,13 @@ fun LocalShareFileBrowserScreen(
                     }
                 }
             }
+
+            com.example.ui.components.ViewModeSwitchButton(
+                currentMode = shareViewMode,
+                onSelectMode = setShareViewMode,
+                tint = accent,
+                testTag = "local_share_view_mode_btn"
+            )
         }
 
         // 3. Permission / SAF notice (shown when storage/all-files permission isn't granted yet for this category)
@@ -681,22 +690,58 @@ fun LocalShareFileBrowserScreen(
                     }
                 }
 
-                category == LocalBrowserCategory.PICTURES -> {
+                shareViewMode == com.example.ui.components.BrowseViewMode.ICON -> {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 104.dp),
+                        columns = GridCells.Adaptive(minSize = 108.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.fillMaxSize()
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("local_share_icon_grid")
                     ) {
                         items(visibleItems, key = { it.key }) { item ->
-                            PictureGridTile(
-                                item = item,
-                                isSelected = item.key in selectedKeys,
-                                accent = accent,
-                                onAccent = onAccent,
-                                onClick = { onToggleItem(item) }
-                            )
+                            if (item.category == LocalBrowserCategory.PICTURES) {
+                                PictureGridTile(
+                                    item = item,
+                                    isSelected = item.key in selectedKeys,
+                                    accent = accent,
+                                    onAccent = onAccent,
+                                    onClick = { onToggleItem(item) }
+                                )
+                            } else {
+                                com.example.ui.components.BrowseIconGridTile(
+                                    title = item.name,
+                                    subtitle = if (item.isDirectory) {
+                                        "${item.childCount} item(s)"
+                                    } else {
+                                        LocalShareFormatters.formatBytes(item.sizeBytes)
+                                    },
+                                    icon = categoryIcon(item.category),
+                                    iconTint = accent,
+                                    isFolder = item.isDirectory,
+                                    isVideo = item.category == LocalBrowserCategory.VIDEOS,
+                                    thumbnailModel = when (item.category) {
+                                        LocalBrowserCategory.PICTURES,
+                                        LocalBrowserCategory.VIDEOS -> item.uri ?: item.path
+                                        else -> null
+                                    },
+                                    isSelected = item.key in selectedKeys,
+                                    showSelectionIndicator = true,
+                                    accentColor = accent,
+                                    testTag = "local_share_grid_item_${item.key}",
+                                    onClick = {
+                                        if (item.isDirectory && isAtVolumeRoot) {
+                                            onOpenFolder(item.path)
+                                        } else {
+                                            onToggleItem(item)
+                                        }
+                                    },
+                                    onLongClick = if (item.isDirectory) {
+                                        { onOpenFolder(item.path) }
+                                    } else null
+                                )
+                            }
                         }
                     }
                 }

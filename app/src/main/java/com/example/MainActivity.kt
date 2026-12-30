@@ -1421,7 +1421,7 @@ fun MainAppContent(
     }
     val latestSettings by rememberUpdatedState(appSettings)
 
-    // Enforce Stealth Mode (FLAG_SECURE blocks screenshots and hides recents thumbnail)
+    // Enforce Stealth Mode privacy (FLAG_SECURE blocks screenshots and hides recents thumbnail)
     LaunchedEffect(appSettings.stealthPrivacyMode) {
         val activity = BiometricAuthHelper.findFragmentActivity(context)
             ?: (context as? Activity)
@@ -1457,7 +1457,10 @@ fun MainAppContent(
     }
 
     val openFileItem: (FileItem) -> Unit = { file ->
-        val hasMixedVideoStream = !file.isDirectory &&
+        val isInstalledAppEntry = file.path.startsWith("app://")
+        val isLocalPath = !isInstalledAppEntry && !file.path.startsWith("content://") && !file.path.startsWith("http")
+        val isMissingLocalFile = isLocalPath && file.path.isNotBlank() && !File(file.path).exists()
+        val hasMixedVideoStream = !isInstalledAppEntry && !isMissingLocalFile && !file.isDirectory &&
             com.example.data.music.MusicFormatPolicy.isSupportedMusicFileItem(file) &&
             com.example.data.music.MusicFormatPolicy.containsVideoStream(
                 context = context,
@@ -1466,7 +1469,18 @@ fun MainAppContent(
                 modifiedMs = file.modifiedTime,
                 sizeBytes = file.sizeBytes
             )
-        if (file.isDirectory) {
+        if (isInstalledAppEntry) {
+            val pkgName = file.path.removePrefix("app://").trim()
+            val launchIntent = runCatching { context.packageManager.getLaunchIntentForPackage(pkgName) }.getOrNull()
+            if (launchIntent != null) {
+                runCatching { context.startActivity(launchIntent) }
+                    .onFailure { viewModel.showSnackbar(context.getString(R.string.recent_files_missing_msg)) }
+            } else {
+                viewModel.openSecondaryRoute("quick_applications")
+            }
+        } else if (isMissingLocalFile) {
+            viewModel.showSnackbar(context.getString(R.string.recent_files_missing_msg))
+        } else if (file.isDirectory) {
             viewModel.loadDirectory(file.path)
             viewModel.selectTab(1)
         } else if (com.example.data.video.VideoLibraryStore.isVideoFileItem(file) || hasMixedVideoStream) {
@@ -1546,6 +1560,7 @@ fun MainAppContent(
                     viewModel.authManager.ensureValidSession()
                 }
                 viewModel.refreshStorage()
+                viewModel.recentItemsTracker.onAppForegrounded()
                 viewModel.refreshPermissionStatus()
                 viewModel.musicController.refreshAudioConnectionStatus()
                 if (activeToolId == "video_player" || activeToolId == "quick_videos" || activeToolId == "videos") {
@@ -1907,6 +1922,14 @@ fun MainAppContent(
                 exit = shrinkVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    val filesViewPageKey = when (currentSource) {
+                        StorageSource.SD_CARD -> com.example.ui.components.BrowseViewModePage.SD_CARD
+                        StorageSource.GOOGLE_DRIVE -> com.example.ui.components.BrowseViewModePage.GOOGLE_DRIVE
+                        else -> com.example.ui.components.BrowseViewModePage.LOCAL_STORAGE
+                    }
+                    val (sourceBrowseViewMode, setSourceBrowseViewMode) =
+                        com.example.ui.components.rememberBrowseViewMode(filesViewPageKey)
+                    val showTopBarViewSwitch = activeToolId == null && selectedTab == 1
                     LinkUpTopBar(
                         onThemeToggleClick = { viewModel.toggleTheme() },
                         onSearchClick = { viewModel.toggleSearch() },
@@ -1916,6 +1939,17 @@ fun MainAppContent(
                         onNotificationsClick = { viewModel.openNotificationCenter() },
                         isSearchActive = isSearchExpanded && searchContext.isSearchAvailable,
                         showSearchButton = searchContext.isSearchAvailable,
+                        activeViewMode = if (showTopBarViewSwitch) sourceBrowseViewMode else null,
+                        onSelectViewMode = if (showTopBarViewSwitch) { chosen ->
+                            setSourceBrowseViewMode(chosen)
+                            viewModel.setViewMode(
+                                if (chosen == com.example.ui.components.BrowseViewMode.ICON) {
+                                    com.example.ui.viewmodel.ViewMode.GRID
+                                } else {
+                                    com.example.ui.viewmodel.ViewMode.LIST
+                                }
+                            )
+                        } else null,
                         musicState = musicState,
                         onMusicOpenFullPlayer = { viewModel.musicController.openFullPlayer() },
                         onMusicTogglePlayPause = { viewModel.musicController.togglePlayPause() },
@@ -2127,7 +2161,7 @@ fun MainAppContent(
                                 viewModel.openSecondaryRoute("storage_analyzer")
                             },
                             onOpenTool = { toolId ->
-                                if ((toolId == "tasks_tool" || toolId == "hidden_files" || toolId == "app_lock" || toolId == "cast_tool" || toolId in setOf("block_note", "digital_notes", "notes")) && !viewModel.vaultManager.isPremiumActive()) {
+                                if ((toolId == "tasks_tool" || toolId == "hidden_files" || toolId == "app_lock" || toolId == "cast_tool" || toolId == "crypted" || toolId in setOf("block_note", "digital_notes", "notes")) && !viewModel.vaultManager.isPremiumActive()) {
                                     viewModel.openSecondaryRoute("subscription_page")
                                 } else {
                                     viewModel.openSecondaryRoute(toolId)
@@ -2249,12 +2283,24 @@ fun MainAppContent(
                                     .filter { selectedFiles.contains(it.id) }
                                     .distinctBy { it.path }
                             }
+                            val activeFilesViewKey = when (currentSource) {
+                                StorageSource.SD_CARD -> com.example.ui.components.BrowseViewModePage.SD_CARD
+                                StorageSource.GOOGLE_DRIVE -> com.example.ui.components.BrowseViewModePage.GOOGLE_DRIVE
+                                else -> com.example.ui.components.BrowseViewModePage.LOCAL_STORAGE
+                            }
+                            val (persistedFilesViewMode, setPersistedFilesViewMode) =
+                                com.example.ui.components.rememberBrowseViewMode(activeFilesViewKey)
+                            val effectiveFilesViewMode = if (persistedFilesViewMode == com.example.ui.components.BrowseViewMode.ICON) {
+                                com.example.ui.viewmodel.ViewMode.GRID
+                            } else {
+                                com.example.ui.viewmodel.ViewMode.LIST
+                            }
                             FilesScreen(
                                 currentSource = currentSource,
                                 availableSources = availableFileSources,
                                 currentPath = currentPath,
                                 files = filesInCurrentDir,
-                                viewMode = viewMode,
+                                viewMode = effectiveFilesViewMode,
                                 sortBy = sortBy,
                                 sortAscending = sortAscending,
                                 selectedCategory = selectedCategory,
@@ -2282,8 +2328,21 @@ fun MainAppContent(
                             onNavigateTo = { path -> viewModel.loadDirectory(path) },
                             onNavigateUp = { viewModel.navigateUp() },
                             onToggleViewMode = {
+                                val next = if (persistedFilesViewMode == com.example.ui.components.BrowseViewMode.LIST) {
+                                    com.example.ui.components.BrowseViewMode.ICON
+                                } else {
+                                    com.example.ui.components.BrowseViewMode.LIST
+                                }
+                                setPersistedFilesViewMode(next)
                                 viewModel.setViewMode(
-                                    if (viewMode == com.example.ui.viewmodel.ViewMode.LIST) com.example.ui.viewmodel.ViewMode.GRID
+                                    if (next == com.example.ui.components.BrowseViewMode.ICON) com.example.ui.viewmodel.ViewMode.GRID
+                                    else com.example.ui.viewmodel.ViewMode.LIST
+                                )
+                            },
+                            onSelectViewMode = { chosen ->
+                                setPersistedFilesViewMode(chosen)
+                                viewModel.setViewMode(
+                                    if (chosen == com.example.ui.components.BrowseViewMode.ICON) com.example.ui.viewmodel.ViewMode.GRID
                                     else com.example.ui.viewmodel.ViewMode.LIST
                                 )
                             },
@@ -2399,12 +2458,20 @@ fun MainAppContent(
                             onSeeAllTools = { viewModel.selectTab(3) },
                             externalSearchQuery = searchQuery,
                             externalTypeFilter = searchTypeFilter,
-                            onClearExternalSearch = { viewModel.clearSearchQuery() }
+                            onClearExternalSearch = { viewModel.clearSearchQuery() },
+                            recentEntries = recentFilesHistory,
+                            onRecentEntryClick = { entry ->
+                                if (!entry.fileExists) {
+                                    viewModel.showSnackbar(context.getString(R.string.recent_files_missing_msg))
+                                } else {
+                                    openFileItem(entry.toFileItem())
+                                }
+                            }
                         )
 
                         3 -> ToolsScreen(
                             onToolClick = { toolId ->
-                                if ((toolId == "tasks_tool" || toolId == "hidden_files" || toolId == "app_lock" || toolId == "cast_tool" || toolId in setOf("block_note", "digital_notes", "notes")) && !viewModel.vaultManager.isPremiumActive()) {
+                                if ((toolId == "tasks_tool" || toolId == "hidden_files" || toolId == "app_lock" || toolId == "cast_tool" || toolId == "crypted" || toolId in setOf("block_note", "digital_notes", "notes")) && !viewModel.vaultManager.isPremiumActive()) {
                                     viewModel.openSecondaryRoute("subscription_page")
                                 } else {
                                     if (toolId == "storage_analyzer") {

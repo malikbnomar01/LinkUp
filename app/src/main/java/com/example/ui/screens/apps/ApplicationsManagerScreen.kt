@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,6 +91,13 @@ import com.example.data.model.InstalledAppPermissionInfo
 import com.example.data.model.InstalledAppSort
 import com.example.data.model.InstalledAppsCatalogUtils
 import com.example.data.model.StorageDevice
+import com.example.ui.components.BrowseIconGridTile
+import com.example.ui.components.BrowseViewMode
+import com.example.ui.components.BrowseViewModePage
+import com.example.ui.components.LocalUnifiedShareHandler
+import com.example.ui.components.ViewModeSwitchButton
+import com.example.ui.components.rememberBrowseViewMode
+import com.example.ui.components.responsiveIconGridColumns
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.theme.DarkPrimaryBackground
 import com.example.util.AppFormatting
@@ -117,6 +128,7 @@ fun ApplicationsManagerScreen(
     var selectedSort by rememberSaveable { mutableStateOf(InstalledAppSort.NAME_ASC) }
     var showSortMenu by remember { mutableStateOf(false) }
     var selectedPackageName by rememberSaveable { mutableStateOf<String?>(null) }
+    val (viewMode, setViewMode) = rememberBrowseViewMode(BrowseViewModePage.APPLICATIONS)
 
     LaunchedEffect(Unit) {
         onRefreshApps(false)
@@ -184,6 +196,12 @@ fun ApplicationsManagerScreen(
         pageTagKey = "applications_manager",
         modifier = modifier.testTag("applications_manager_screen"),
         actions = {
+            ViewModeSwitchButton(
+                currentMode = viewMode,
+                onSelectMode = setViewMode,
+                tint = MaterialTheme.colorScheme.onSurface,
+                testTag = "apps_view_mode_button"
+            )
             IconButton(
                 onClick = { onRefreshApps(true) },
                 modifier = Modifier
@@ -420,6 +438,46 @@ fun ApplicationsManagerScreen(
                     }
                 }
 
+                viewMode == BrowseViewMode.ICON -> {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val columns = responsiveIconGridColumns(maxWidth.value)
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("applications_grid"),
+                            contentPadding = PaddingValues(bottom = 84.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            gridItems(filteredApps, key = { it.packageName }) { app ->
+                                val sizeText = if (app.sizeBytes > 0L) {
+                                    StorageDevice.formatBytes(app.sizeBytes)
+                                } else {
+                                    stringResource(R.string.apps_size_unavailable)
+                                }
+                                BrowseIconGridTile(
+                                    title = app.appName,
+                                    subtitle = sizeText,
+                                    icon = Icons.Default.Android,
+                                    iconTint = if (app.isSystemApp) AppsSystemSlate else AppsEmerald,
+                                    accentColor = accentColor,
+                                    testTag = "app_item_${app.packageName}",
+                                    onClick = { selectedPackageName = app.packageName },
+                                    thumbnailSlot = {
+                                        AppIconThumbnail(
+                                            packageName = app.packageName,
+                                            appName = app.appName,
+                                            repository = repository,
+                                            size = 48.dp
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 else -> {
                     LazyColumn(
                         modifier = Modifier
@@ -609,14 +667,8 @@ fun InstalledAppDetailsScreen(
     val uninstallProtectedMsg = stringResource(R.string.apps_uninstall_protected_msg)
     val uninstallLaunchedMsg = stringResource(R.string.apps_uninstall_launched_msg)
     val shareUnavailableMsg = stringResource(R.string.apps_share_unavailable_msg)
-    val shareSubject = stringResource(R.string.apps_share_subject_fmt, app.appName, app.packageName)
-    val shareBody = stringResource(
-        R.string.apps_share_body_fmt,
-        app.appName,
-        app.packageName,
-        app.versionName,
-        formattedSize
-    )
+    val shareApkUnavailableMsg = stringResource(R.string.apps_share_apk_unavailable_msg)
+    val unifiedShareHandler = LocalUnifiedShareHandler.current
 
     ToolPageLayout(
         title = app.appName,
@@ -767,14 +819,11 @@ fun InstalledAppDetailsScreen(
                                 color = AppsEmerald,
                                 enabled = true,
                                 onClick = {
-                                    val shareIntent = repository.createShareAppIntent(
-                                        app = app,
-                                        formattedSize = formattedSize,
-                                        shareSubject = shareSubject,
-                                        shareBody = shareBody
-                                    )
-                                    if (!repository.launchIntentSafely(context, shareIntent)) {
-                                        onShowMessage(shareUnavailableMsg)
+                                    val apkItem = repository.toShareableApkFileItem(app)
+                                    when {
+                                        apkItem == null -> onShowMessage(shareApkUnavailableMsg)
+                                        unifiedShareHandler != null -> unifiedShareHandler(listOf(apkItem))
+                                        else -> onShowMessage(shareUnavailableMsg)
                                     }
                                 },
                                 modifier = Modifier

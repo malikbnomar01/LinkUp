@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Palette
@@ -1163,6 +1164,7 @@ private fun iconForVipBenefit(item: VipBenefitItem): ImageVector = when (item.id
     "remote_sharing" -> Icons.Default.Public
     "block_note" -> Icons.Default.EditNote
     "scan_convert" -> Icons.Default.DocumentScanner
+    "crypted" -> Icons.Default.EnhancedEncryption
     "bg_video" -> Icons.Default.PlayCircle
     "tv_casting" -> Icons.Default.CastConnected
     "unlimited_playlists" -> Icons.Default.LibraryMusic

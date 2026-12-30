@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -84,7 +89,13 @@ import com.example.data.local.StorageScannerEngine
 import com.example.data.model.DocumentClassifier
 import com.example.data.model.DocumentFilter
 import com.example.data.model.FileItem
+import com.example.ui.components.BrowseIconGridTile
+import com.example.ui.components.BrowseViewMode
+import com.example.ui.components.BrowseViewModePage
+import com.example.ui.components.ViewModeSwitchButton
 import com.example.ui.components.getFileIcon
+import com.example.ui.components.rememberBrowseViewMode
+import com.example.ui.components.responsiveIconGridColumns
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.search.UnifiedSearchEmptyState
 import com.example.ui.search.UnifiedSearchMatcher
@@ -152,9 +163,13 @@ fun DocumentsScreen(
         }
     }
 
+    val (viewMode, setViewMode) = rememberBrowseViewMode(BrowseViewModePage.DOCUMENTS)
+
     val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
     LaunchedEffect(selectedFilter, externalSearchQuery) {
         listState.scrollToItem(0)
+        gridState.scrollToItem(0)
     }
 
     ToolPageLayout(
@@ -164,7 +179,15 @@ fun DocumentsScreen(
         subtitle = null,
         onBack = onBack,
         pageTagKey = "Documents",
-        modifier = modifier.testTag("documents_screen")
+        modifier = modifier.testTag("documents_screen"),
+        actions = {
+            ViewModeSwitchButton(
+                currentMode = viewMode,
+                onSelectMode = setViewMode,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                testTag = "documents_view_mode_button"
+            )
+        }
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -341,6 +364,51 @@ fun DocumentsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
+                        }
+                    }
+                }
+
+                viewMode == BrowseViewMode.ICON -> {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val columns = responsiveIconGridColumns(maxWidth.value)
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            state = gridState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("documents_grid"),
+                            contentPadding = PaddingValues(bottom = 96.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            gridItems(filteredDocuments, key = { it.path }) { doc ->
+                                val isFav = doc.isFavorite ||
+                                    favoritePaths.contains(StorageScannerEngine.safeCanonicalPath(File(doc.path))) ||
+                                    favoritePaths.contains(doc.path)
+                                DocumentGridItemTile(
+                                    item = doc,
+                                    isFavorite = isFav,
+                                    primaryAccent = primaryAccent,
+                                    onOpen = { onOpenDocument(doc) },
+                                    onShare = { onShareDocument(doc) },
+                                    onToggleFavorite = { onToggleFavorite(doc) },
+                                    onRename = { docForRename = doc },
+                                    onMove = {
+                                        folderPickerRequest = FolderPickerRequest(doc, FolderPickerMode.MOVE)
+                                    },
+                                    onCopy = {
+                                        folderPickerRequest = FolderPickerRequest(doc, FolderPickerMode.COPY)
+                                    },
+                                    onDelete = {
+                                        if (confirmBeforeDelete) {
+                                            docForDeleteConfirm = doc
+                                        } else {
+                                            onDeleteDocument(doc)
+                                        }
+                                    },
+                                    onDetails = { docForDetails = doc }
+                                )
+                            }
                         }
                     }
                 }
@@ -591,148 +659,216 @@ private fun DocumentListItemRow(
                     )
                 }
 
-                DropdownMenu(
+                DocumentItemDropdownMenu(
+                    item = item,
                     expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.documents_menu_open), fontWeight = FontWeight.Medium) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = null,
-                                tint = primaryAccent
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onOpen()
-                        },
-                        modifier = Modifier.testTag("document_menu_open_${item.name}")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.documents_menu_share), fontWeight = FontWeight.Medium) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Share,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onShare()
-                        },
-                        modifier = Modifier.testTag("document_menu_share_${item.name}")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.documents_menu_rename), fontWeight = FontWeight.Medium) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.DriveFileRenameOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onRename()
-                        },
-                        modifier = Modifier.testTag("document_menu_rename_${item.name}")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.documents_menu_move), fontWeight = FontWeight.Medium) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onMove()
-                        },
-                        modifier = Modifier.testTag("document_menu_move_${item.name}")
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = if (isFavorite) {
-                                    stringResource(R.string.documents_reader_menu_remove_favorite)
-                                } else {
-                                    stringResource(R.string.documents_reader_menu_add_favorite)
-                                },
-                                fontWeight = FontWeight.Medium
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (isFavorite) Icons.Default.Star else Icons.Outlined.StarBorder,
-                                contentDescription = null,
-                                tint = if (isFavorite) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onToggleFavorite()
-                        },
-                        modifier = Modifier.testTag("document_menu_favorite_${item.name}")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.documents_menu_copy), fontWeight = FontWeight.Medium) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onCopy()
-                        },
-                        modifier = Modifier.testTag("document_menu_copy_${item.name}")
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = stringResource(R.string.documents_menu_delete),
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onDelete()
-                        },
-                        modifier = Modifier.testTag("document_menu_delete_${item.name}")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.documents_menu_details), fontWeight = FontWeight.Medium) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Info,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onDetails()
-                        },
-                        modifier = Modifier.testTag("document_menu_details_${item.name}")
-                    )
-                }
+                    onDismiss = { menuExpanded = false },
+                    isFavorite = isFavorite,
+                    primaryAccent = primaryAccent,
+                    onOpen = onOpen,
+                    onShare = onShare,
+                    onRename = onRename,
+                    onMove = onMove,
+                    onToggleFavorite = onToggleFavorite,
+                    onCopy = onCopy,
+                    onDelete = onDelete,
+                    onDetails = onDetails
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun DocumentGridItemTile(
+    item: FileItem,
+    isFavorite: Boolean,
+    primaryAccent: Color,
+    onOpen: () -> Unit,
+    onShare: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit,
+    onDetails: () -> Unit
+) {
+    val appPrefs = LocalAppPreferences.current
+    val (icon, iconColor) = getFileIcon(item)
+    val displayName = AppFormatting.formatDisplayFileName(item, appPrefs.showFileExtensions)
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Box {
+        BrowseIconGridTile(
+            title = displayName,
+            subtitle = item.formattedSize,
+            icon = icon,
+            iconTint = iconColor,
+            accentColor = primaryAccent,
+            testTag = "document_item_${item.name}",
+            moreButtonTestTag = "document_more_${item.name}",
+            onClick = onOpen,
+            onMoreClick = { menuExpanded = true },
+            badgeContent = if (isFavorite) {
+                {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = stringResource(R.string.documents_favorite_desc),
+                        tint = Color(0xFFF59E0B),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            } else null
+        )
+        DocumentItemDropdownMenu(
+            item = item,
+            expanded = menuExpanded,
+            onDismiss = { menuExpanded = false },
+            isFavorite = isFavorite,
+            primaryAccent = primaryAccent,
+            onOpen = onOpen,
+            onShare = onShare,
+            onRename = onRename,
+            onMove = onMove,
+            onToggleFavorite = onToggleFavorite,
+            onCopy = onCopy,
+            onDelete = onDelete,
+            onDetails = onDetails
+        )
+    }
+}
+
+@Composable
+private fun DocumentItemDropdownMenu(
+    item: FileItem,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    isFavorite: Boolean,
+    primaryAccent: Color,
+    onOpen: () -> Unit,
+    onShare: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit,
+    onDetails: () -> Unit
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss
+    ) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.documents_menu_open), fontWeight = FontWeight.Medium) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = null,
+                    tint = primaryAccent
+                )
+            },
+            onClick = { onDismiss(); onOpen() },
+            modifier = Modifier.testTag("document_menu_open_${item.name}")
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.documents_menu_share), fontWeight = FontWeight.Medium) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Share,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            onClick = { onDismiss(); onShare() },
+            modifier = Modifier.testTag("document_menu_share_${item.name}")
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.documents_menu_rename), fontWeight = FontWeight.Medium) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.DriveFileRenameOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            onClick = { onDismiss(); onRename() },
+            modifier = Modifier.testTag("document_menu_rename_${item.name}")
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.documents_menu_move), fontWeight = FontWeight.Medium) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            onClick = { onDismiss(); onMove() },
+            modifier = Modifier.testTag("document_menu_move_${item.name}")
+        )
+        DropdownMenuItem(
+            text = {
+                Text(
+                    text = if (isFavorite) {
+                        stringResource(R.string.documents_reader_menu_remove_favorite)
+                    } else {
+                        stringResource(R.string.documents_reader_menu_add_favorite)
+                    },
+                    fontWeight = FontWeight.Medium
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Default.Star else Icons.Outlined.StarBorder,
+                    contentDescription = null,
+                    tint = if (isFavorite) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            onClick = { onDismiss(); onToggleFavorite() },
+            modifier = Modifier.testTag("document_menu_favorite_${item.name}")
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.documents_menu_copy), fontWeight = FontWeight.Medium) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.ContentCopy,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            onClick = { onDismiss(); onCopy() },
+            modifier = Modifier.testTag("document_menu_copy_${item.name}")
+        )
+        DropdownMenuItem(
+            text = {
+                Text(
+                    text = stringResource(R.string.documents_menu_delete),
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.error
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            onClick = { onDismiss(); onDelete() },
+            modifier = Modifier.testTag("document_menu_delete_${item.name}")
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.documents_menu_details), fontWeight = FontWeight.Medium) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            onClick = { onDismiss(); onDetails() },
+            modifier = Modifier.testTag("document_menu_details_${item.name}")
+        )
     }
 }
 

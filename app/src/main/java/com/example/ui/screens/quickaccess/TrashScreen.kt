@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,6 +26,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -97,7 +102,13 @@ import com.example.data.model.StorageDevice
 import com.example.data.model.TrashFilter
 import com.example.data.model.TrashItem
 import com.example.data.model.TrashSortBy
+import com.example.ui.components.BrowseIconGridTile
+import com.example.ui.components.BrowseViewMode
+import com.example.ui.components.BrowseViewModePage
+import com.example.ui.components.ViewModeSwitchButton
 import com.example.ui.components.getFileIcon
+import com.example.ui.components.rememberBrowseViewMode
+import com.example.ui.components.responsiveIconGridColumns
 import com.example.ui.screens.toolpages.ToolPageLayout
 import com.example.ui.search.UnifiedSearchEmptyState
 import com.example.ui.search.UnifiedSearchMatcher
@@ -212,9 +223,13 @@ fun TrashScreen(
         trashItems.filter { activeSelectedIds.contains(it.id) }
     }
 
+    val (viewMode, setViewMode) = rememberBrowseViewMode(BrowseViewModePage.TRASH)
+
     val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
     LaunchedEffect(selectedFilter, externalSearchQuery, externalTypeFilter, sortBy, sortAscending) {
         listState.scrollToItem(0)
+        gridState.scrollToItem(0)
     }
 
     BackHandler(enabled = isSelectionMode) {
@@ -261,6 +276,13 @@ fun TrashScreen(
                         )
                     }
                 }
+
+                ViewModeSwitchButton(
+                    currentMode = viewMode,
+                    onSelectMode = setViewMode,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    testTag = "trash_view_mode_button"
+                )
 
                 Box {
                     IconButton(
@@ -536,6 +558,54 @@ fun TrashScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
+                        }
+                    }
+                }
+
+                viewMode == BrowseViewMode.ICON -> {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val columns = responsiveIconGridColumns(maxWidth.value)
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            state = gridState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("trash_items_grid"),
+                            contentPadding = PaddingValues(bottom = 96.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            gridItems(filteredSortedItems, key = { it.id }) { item ->
+                                val isSelected = activeSelectedIds.contains(item.id)
+                                TrashItemGridTile(
+                                    item = item,
+                                    primaryAccent = primaryAccent,
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = isSelected,
+                                    onToggleSelect = {
+                                        isSelectionMode = true
+                                        selectedIds = if (isSelected) {
+                                            selectedIds - item.id
+                                        } else {
+                                            selectedIds + item.id
+                                        }
+                                    },
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            selectedIds = if (isSelected) {
+                                                selectedIds - item.id
+                                            } else {
+                                                selectedIds + item.id
+                                            }
+                                        } else {
+                                            itemForDetails = item
+                                        }
+                                    },
+                                    onRestore = { onRestoreItem(item) },
+                                    onDeletePermanently = { itemPendingPermanentDelete = item },
+                                    onDetails = { itemForDetails = item }
+                                )
+                            }
                         }
                     }
                 }
@@ -1203,64 +1273,115 @@ private fun TrashItemRow(
                     )
                 }
 
-                DropdownMenu(
+                TrashItemDropdownMenu(
+                    item = item,
                     expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.trash_restore), fontWeight = FontWeight.Medium) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Restore,
-                                contentDescription = null,
-                                tint = primaryAccent
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onRestore()
-                        },
-                        modifier = Modifier.testTag("trash_menu_restore_${item.name}")
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = stringResource(R.string.trash_delete_permanently),
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.DeleteForever,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onDeletePermanently()
-                        },
-                        modifier = Modifier.testTag("trash_menu_delete_${item.name}")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.trash_details), fontWeight = FontWeight.Medium) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Info,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onDetails()
-                        },
-                        modifier = Modifier.testTag("trash_menu_details_${item.name}")
-                    )
-                }
+                    onDismiss = { menuExpanded = false },
+                    primaryAccent = primaryAccent,
+                    onRestore = onRestore,
+                    onDeletePermanently = onDeletePermanently,
+                    onDetails = onDetails
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun TrashItemGridTile(
+    item: TrashItem,
+    primaryAccent: Color,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onToggleSelect: () -> Unit,
+    onClick: () -> Unit,
+    onRestore: () -> Unit,
+    onDeletePermanently: () -> Unit,
+    onDetails: () -> Unit
+) {
+    val fileItem = remember(item) { item.toFileItem() }
+    val (icon, iconColor) = getFileIcon(fileItem)
+    val isMedia = !item.isDirectory &&
+        (fileItem.category == FileCategory.IMAGES || fileItem.category == FileCategory.VIDEOS)
+    val thumbModel: Any? = remember(item.trashedPath, isMedia) {
+        if (!isMedia) null else File(item.trashedPath).takeIf { it.exists() }
+    }
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Box {
+        BrowseIconGridTile(
+            title = item.name,
+            subtitle = if (item.isDirectory) item.fileTypeLabel else item.formattedSize,
+            icon = icon,
+            iconTint = iconColor,
+            isFolder = item.isDirectory,
+            isVideo = fileItem.category == FileCategory.VIDEOS,
+            thumbnailModel = thumbModel,
+            isSelected = isSelected,
+            showSelectionIndicator = isSelectionMode,
+            accentColor = primaryAccent,
+            testTag = "trash_item_${item.name}",
+            moreButtonTestTag = "trash_more_${item.name}",
+            onClick = onClick,
+            onLongClick = onToggleSelect,
+            onMoreClick = { menuExpanded = true }
+        )
+        TrashItemDropdownMenu(
+            item = item,
+            expanded = menuExpanded,
+            onDismiss = { menuExpanded = false },
+            primaryAccent = primaryAccent,
+            onRestore = onRestore,
+            onDeletePermanently = onDeletePermanently,
+            onDetails = onDetails
+        )
+    }
+}
+
+@Composable
+private fun TrashItemDropdownMenu(
+    item: TrashItem,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    primaryAccent: Color,
+    onRestore: () -> Unit,
+    onDeletePermanently: () -> Unit,
+    onDetails: () -> Unit
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss
+    ) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.trash_restore), fontWeight = FontWeight.Medium) },
+            leadingIcon = {
+                Icon(imageVector = Icons.Default.Restore, contentDescription = null, tint = primaryAccent)
+            },
+            onClick = { onDismiss(); onRestore() },
+            modifier = Modifier.testTag("trash_menu_restore_${item.name}")
+        )
+        DropdownMenuItem(
+            text = {
+                Text(
+                    text = stringResource(R.string.trash_delete_permanently),
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.error
+                )
+            },
+            leadingIcon = {
+                Icon(imageVector = Icons.Default.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+            },
+            onClick = { onDismiss(); onDeletePermanently() },
+            modifier = Modifier.testTag("trash_menu_delete_${item.name}")
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.trash_details), fontWeight = FontWeight.Medium) },
+            leadingIcon = {
+                Icon(imageVector = Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            },
+            onClick = { onDismiss(); onDetails() },
+            modifier = Modifier.testTag("trash_menu_details_${item.name}")
+        )
     }
 }
 

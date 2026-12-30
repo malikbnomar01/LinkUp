@@ -77,6 +77,8 @@ fun LinkUpTopBar(
     onNotificationsClick: (() -> Unit)? = null,
     isSearchActive: Boolean = false,
     showSearchButton: Boolean = true,
+    activeViewMode: BrowseViewMode? = null,
+    onSelectViewMode: ((BrowseViewMode) -> Unit)? = null,
     musicState: MusicUiState? = null,
     onMusicOpenFullPlayer: () -> Unit = {},
     onMusicTogglePlayPause: () -> Unit = {},
@@ -281,6 +283,18 @@ fun LinkUpTopBar(
                     }
 
                     Spacer(modifier = Modifier.width(if (isCompactForMiniPlayer) 3.dp else 6.dp))
+                }
+
+                // Optional universal View Mode switch button positioned right next to Search
+                if (activeViewMode != null && onSelectViewMode != null && !isCompactForMiniPlayer) {
+                    ViewModeSwitchButton(
+                        currentMode = activeViewMode,
+                        onSelectMode = onSelectViewMode,
+                        tint = if (isGolden) primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        iconSize = 18.dp,
+                        testTag = "topbar_view_mode_button"
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
                 }
 
                 // Action 2: Luminous Golden VIP Crown Pill

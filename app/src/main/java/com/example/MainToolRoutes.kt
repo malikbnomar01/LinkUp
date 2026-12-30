@@ -149,6 +149,7 @@ internal fun ActiveToolRouteHost(
         "audio_video_studio", "advanced_storage_analyzer", "private_vault_plus",
         "cloud_backup_sync", "advanced_archive_manager", "ai_file_assistant",
         "scan_convert", "scan_pictures",
+        "crypted",
         "block_note", "digital_notes", "notes",
         "tasks_tool", "tasks",
         "cast_tool", "cast",
@@ -1229,6 +1230,21 @@ private fun PremiumAndStudioToolRoute(
             onShowMessage = { msg -> viewModel.showSnackbar(msg) }
         )
 
+        "crypted" -> com.example.crypted.ui.CryptedScreen(
+            isPremiumActive = viewModel.vaultManager.isPremiumActive(),
+            stealthPrivacyMode = appSettings.stealthPrivacyMode,
+            onOpenSubscription = { onSetActiveToolId("subscription_page") },
+            onBack = { onSetActiveToolId(null) },
+            onFilesChanged = {
+                viewModel.refreshStorage(force = true)
+                viewModel.refreshRecentFiles()
+                viewModel.refreshDownloadsDirectory()
+                viewModel.refreshDocumentsIfNeeded()
+                viewModel.refreshExploreStorageInsights()
+            },
+            onShowMessage = { msg -> viewModel.showSnackbar(msg) }
+        )
+
         "block_note", "digital_notes", "notes" -> DigitalNotesScreen(
             noteRepository = viewModel.noteRepository,
             isPremiumActive = isPremiumActive,
@@ -1343,7 +1359,22 @@ private fun QuickAccessAndUtilityToolRoute(
     val isLoadingInstalledApps by viewModel.isLoadingInstalledApps.collectAsState()
     val favoriteItems by viewModel.favoriteItems.collectAsState()
     val favoritePaths by viewModel.favoritePaths.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val recentFilesHistory by viewModel.recentFilesHistory.collectAsState()
+    val recentUnmonitoredLocations by viewModel.recentUnmonitoredLocations.collectAsState()
+    val recentExternalAccessLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.recentItemsTracker.onAppForegrounded()
+        }
+    }
     val missingLocationRestoreQueue by viewModel.missingLocationRestoreQueue.collectAsState()
     val cloudAccounts by viewModel.cloudAccounts.collectAsState()
     val cloudBrowserState by viewModel.cloudBrowserState.collectAsState()
@@ -1625,13 +1656,24 @@ private fun QuickAccessAndUtilityToolRoute(
             onBack = { onSetActiveToolId(null) },
             onOpenFile = openFileItem,
             onShareFile = { file -> launchUnifiedShare(listOf(file)) },
+            onShareFiles = { files -> launchUnifiedShare(files) },
             onRenameFile = { f, n -> viewModel.renameFile(f, n) },
             onDeleteFile = { file -> viewModel.moveToTrash(file) },
+            onDeleteFiles = { files -> viewModel.moveFilesToTrash(files) },
+            onDeleteHistoryEntries = { keys -> viewModel.deleteRecentHistoryEntries(keys) },
             onOpenByPath = { file ->
                 viewModel.openByPath(file)
                 onSetActiveToolId(null)
             },
             onClearHistory = { viewModel.clearRecentHistory() },
+            unmonitoredLocations = recentUnmonitoredLocations,
+            onGrantExternalAccess = {
+                if (!viewModel.hasStoragePermission()) {
+                    requestStorageAccess()
+                } else {
+                    runCatching { recentExternalAccessLauncher.launch(null) }
+                }
+            },
             externalSearchQuery = searchQuery,
             onClearExternalSearch = { viewModel.clearSearchQuery() }
         )

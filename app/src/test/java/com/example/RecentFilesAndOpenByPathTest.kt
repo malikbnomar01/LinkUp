@@ -95,14 +95,19 @@ class RecentFilesAndOpenByPathTest {
         val itemPhoto = makeFileItem(photo, FileCategory.IMAGES)
         val itemDoc = makeFileItem(doc, FileCategory.DOCUMENTS)
 
-        recentRepo.recordAccess(itemPhoto, RecentFileEntity.ACTION_OPENED, accessedAtMillis = 1000L)
-        recentRepo.recordAccess(itemDoc, RecentFileEntity.ACTION_OPENED, accessedAtMillis = 2000L)
-        recentRepo.recordAccess(itemPhoto, RecentFileEntity.ACTION_MODIFIED, accessedAtMillis = 3000L)
+        recentRepo.recordAccess(itemPhoto, RecentFileEntity.ACTION_OPENED, accessedAtMillis = 5000L)
+        assertTrue("Opening files must NOT record into Recent Items history", recentRepo.getRecentFilesSnapshot().isEmpty())
+
+        recentRepo.recordAccess(itemPhoto, RecentFileEntity.ACTION_CREATED, accessedAtMillis = 1000L)
+        recentRepo.recordAccess(itemDoc, RecentFileEntity.ACTION_DOWNLOADED, accessedAtMillis = 2000L)
+        // Duplicate detection & modification must NOT create duplicates or bump original addedTime
+        recentRepo.recordAccess(itemPhoto, RecentFileEntity.ACTION_ADDED, accessedAtMillis = 3000L)
+        recentRepo.recordAccess(itemPhoto, RecentFileEntity.ACTION_MODIFIED, accessedAtMillis = 4000L)
 
         val snapshot = recentRepo.getRecentFilesSnapshot()
         assertEquals(2, snapshot.size)
-        assertEquals(photo.absolutePath, snapshot.first().path)
-        assertEquals(RecentFileEntity.ACTION_MODIFIED, snapshot.first().actionType)
+        assertEquals(doc.absolutePath, snapshot.first().path)
+        assertEquals(1000L, snapshot.last().addedTime)
 
         recentRepo.clearAll()
         assertTrue(recentRepo.getRecentFilesSnapshot().isEmpty())
@@ -110,29 +115,27 @@ class RecentFilesAndOpenByPathTest {
     }
 
     @Test
-    fun recentFilesRepository_matchesAllNineCategoryFilters() {
+    fun recentFilesRepository_matchesAllRequiredCategoryFilters() {
         val samples = listOf(
-            FileCategory.IMAGES to "a.png",
-            FileCategory.VIDEOS to "b.mp4",
-            FileCategory.AUDIO to "c.mp3",
-            FileCategory.DOCUMENTS to "d.docx",
-            FileCategory.PDF to "e.pdf",
-            FileCategory.ARCHIVES to "f.zip",
-            FileCategory.APK to "g.apk",
-            FileCategory.OTHER to "h.bin"
-        ).map { (cat, name) ->
-            makeFileItem(File(workDir, name), cat)
-        }
+            makeFileItem(File(workDir, "a.png"), FileCategory.IMAGES),
+            makeFileItem(File(workDir, "b.mp4"), FileCategory.VIDEOS),
+            makeFileItem(File(workDir, "c.mp3"), FileCategory.AUDIO),
+            makeFileItem(File(workDir, "d.docx"), FileCategory.DOCUMENTS),
+            makeFileItem(File(workDir, "e.pdf"), FileCategory.PDF),
+            makeFileItem(File(workDir, "f.zip"), FileCategory.ARCHIVES),
+            makeFileItem(File(workDir, "g.apk"), FileCategory.APK),
+            makeFileItem(File(workDir, "h.bin"), FileCategory.OTHER),
+            makeFileItem(File(workDir, "NewFolder"), FileCategory.OTHER).copy(isDirectory = true)
+        )
 
-        assertEquals(8, samples.count { RecentFilesRepository.matchesRecentFilter(it, RecentFilesFilter.ALL) })
+        assertEquals(9, samples.count { RecentFilesRepository.matchesRecentFilter(it, RecentFilesFilter.ALL) })
         assertEquals(1, samples.count { RecentFilesRepository.matchesRecentFilter(it, RecentFilesFilter.IMAGES) })
         assertEquals(1, samples.count { RecentFilesRepository.matchesRecentFilter(it, RecentFilesFilter.VIDEOS) })
         assertEquals(1, samples.count { RecentFilesRepository.matchesRecentFilter(it, RecentFilesFilter.MUSIC) })
-        assertEquals(1, samples.count { RecentFilesRepository.matchesRecentFilter(it, RecentFilesFilter.DOCUMENTS) })
-        assertEquals(1, samples.count { RecentFilesRepository.matchesRecentFilter(it, RecentFilesFilter.PDFS) })
-        assertEquals(1, samples.count { RecentFilesRepository.matchesRecentFilter(it, RecentFilesFilter.ARCHIVES) })
+        assertEquals(2, samples.count { RecentFilesRepository.matchesRecentFilter(it, RecentFilesFilter.DOCUMENTS) })
+        assertEquals(2, samples.count { RecentFilesRepository.matchesRecentFilter(it, RecentFilesFilter.FILES) })
+        assertEquals(1, samples.count { RecentFilesRepository.matchesRecentFilter(it, RecentFilesFilter.FOLDERS) })
         assertEquals(1, samples.count { RecentFilesRepository.matchesRecentFilter(it, RecentFilesFilter.APPLICATIONS) })
-        assertEquals(1, samples.count { RecentFilesRepository.matchesRecentFilter(it, RecentFilesFilter.OTHER) })
     }
 
     @Test
@@ -166,10 +169,10 @@ class RecentFilesAndOpenByPathTest {
         }
         composeRule.waitForIdle()
 
-        // Filter to PDFs
+        // Filter to Documents (includes PDFs)
         composeRule.onNodeWithTag("recent_files_filter_row")
-            .performScrollToNode(hasTestTag("recent_filter_${RecentFilesFilter.PDFS.name.lowercase()}"))
-        composeRule.onNodeWithTag("recent_filter_${RecentFilesFilter.PDFS.name.lowercase()}").performClick()
+            .performScrollToNode(hasTestTag("recent_filter_${RecentFilesFilter.DOCUMENTS.name.lowercase()}"))
+        composeRule.onNodeWithTag("recent_filter_${RecentFilesFilter.DOCUMENTS.name.lowercase()}").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("recent_file_row_contract.pdf").assertIsDisplayed()

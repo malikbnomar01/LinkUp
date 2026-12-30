@@ -66,12 +66,15 @@ import com.example.R
 import com.example.data.cloud.CloudAccount
 import com.example.data.cloud.CloudConnectionStatus
 import com.example.data.cloud.CloudProvider
+import com.example.data.local.RecentFileEntity
+import com.example.data.local.RecentFilesRepository
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
 import com.example.data.model.StorageDashboardStats
 import com.example.data.model.StorageDevice
 import com.example.data.model.StorageScanState
 import com.example.data.model.StorageSource
+import com.example.ui.screens.toolpages.HomeRecentItemRow
 import com.example.ui.components.FileItemRow
 import com.example.ui.components.GlassmorphicBadge
 import com.example.ui.components.GlassmorphicLabel
@@ -114,6 +117,8 @@ fun HomeScreen(
     externalSearchQuery: String = "",
     externalTypeFilter: UnifiedSearchTypeFilter = UnifiedSearchTypeFilter.ALL,
     onClearExternalSearch: () -> Unit = {},
+    recentEntries: List<RecentFileEntity> = emptyList(),
+    onRecentEntryClick: (RecentFileEntity) -> Unit = { entry -> onFileClick(entry.toFileItem()) },
     modifier: Modifier = Modifier
 ) {
     val isDark = com.example.ui.theme.LocalIsDarkTheme.current
@@ -131,10 +136,15 @@ fun HomeScreen(
         ShortcutData("quick_cloud_storage", stringResource(R.string.home_shortcut_cloud_storage), Icons.Default.CloudQueue, Color(0xFF06B6D4)),
         ShortcutData("quick_trash", stringResource(R.string.home_shortcut_trash), Icons.Default.Delete, Color(0xFFEF4444))
     )
+    val matchingRecentEntries = if (isSearchFiltering) {
+        recentEntries.filter { UnifiedSearchMatcher.matchesFileItem(it.toFileItem(), externalSearchQuery, externalTypeFilter) }
+    } else {
+        recentEntries.take(RecentFilesRepository.HOME_WIDGET_LIMIT)
+    }
     val matchingRecentFiles = if (isSearchFiltering) {
         recentFiles.filter { UnifiedSearchMatcher.matchesFileItem(it, externalSearchQuery, externalTypeFilter) }
     } else {
-        recentFiles.take(4)
+        recentFiles.take(RecentFilesRepository.HOME_WIDGET_LIMIT)
     }
     val matchingQuickShortcuts = if (isSearchFiltering && externalTypeFilter == UnifiedSearchTypeFilter.ALL) {
         quickShortcuts.filter { UnifiedSearchMatcher.matchesQuery(it.name, externalSearchQuery) }
@@ -553,27 +563,40 @@ fun HomeScreen(
                     }
                 }
 
-                if (recentFiles.isEmpty()) {
+                if (matchingRecentEntries.isEmpty() && matchingRecentFiles.isEmpty()) {
                     item {
                         Surface(
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_recent_empty")
                         ) {
                             Box(
                                 modifier = Modifier.padding(24.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = stringResource(R.string.home_no_recent_files),
+                                    text = stringResource(R.string.home_recent_empty_desc),
                                     fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
                     }
+                } else if (recentEntries.isNotEmpty()) {
+                    items(
+                        items = matchingRecentEntries,
+                        key = { "home_recent_${it.normalizedPath}" }
+                    ) { entry ->
+                        HomeRecentItemRow(
+                            entry = entry,
+                            onClick = { onRecentEntryClick(entry) }
+                        )
+                    }
                 } else {
-                    items(recentFiles.take(4)) { file ->
+                    items(matchingRecentFiles) { file ->
                         FileItemRow(
                             item = file,
                             isMultiSelectMode = false,

@@ -191,7 +191,10 @@ fun VideosHubScreen(
 
     var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
     var videosSortBy by remember { mutableStateOf(VideosSortBy.DATE_DESC) }
-    var isVideosGridView by remember { mutableStateOf(false) }
+    val (videosViewMode, setVideosViewMode) = com.example.ui.components.rememberBrowseViewMode(
+        com.example.ui.components.BrowseViewModePage.VIDEOS
+    )
+    val isVideosGridView = videosViewMode == com.example.ui.components.BrowseViewMode.ICON
 
     var pendingFilmResume by remember { mutableStateOf<VideoItem?>(null) }
     var detailsVideo by remember { mutableStateOf<VideoItem?>(null) }
@@ -441,7 +444,13 @@ fun VideosHubScreen(
                                 isDark = isDark,
                                 isFavorite = isVideoFavorite,
                                 onSortChange = { videosSortBy = it },
-                                onToggleGrid = { isVideosGridView = !isVideosGridView },
+                                onToggleGrid = {
+                                    setVideosViewMode(
+                                        if (isVideosGridView) com.example.ui.components.BrowseViewMode.LIST
+                                        else com.example.ui.components.BrowseViewMode.ICON
+                                    )
+                                },
+                                onSelectViewMode = setVideosViewMode,
                                 onPlayVideo = { vid -> onOpenVideo(vid, false) },
                                 onAddToFilms = { vid -> onAssignCategory(vid, VideoCategory.FILMS) },
                                 onMoveToShorts = { vid -> onAssignCategory(vid, VideoCategory.SHORTS) },
@@ -1240,6 +1249,7 @@ private fun RegularVideosSection(
     isFavorite: (VideoItem) -> Boolean,
     onSortChange: (VideosSortBy) -> Unit,
     onToggleGrid: () -> Unit,
+    onSelectViewMode: ((com.example.ui.components.BrowseViewMode) -> Unit)? = null,
     onPlayVideo: (VideoItem) -> Unit,
     onAddToFilms: (VideoItem) -> Unit,
     onMoveToShorts: (VideoItem) -> Unit,
@@ -1304,17 +1314,21 @@ private fun RegularVideosSection(
                     }
                 }
 
-                IconButton(
-                    onClick = onToggleGrid,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("videos_view_toggle_button")
-                ) {
-                    Icon(
-                        imageVector = if (isGridView) Icons.Default.ViewList else Icons.Default.GridView,
-                        contentDescription = if (isGridView) "Switch to list view" else "Switch to grid view"
-                    )
-                }
+                com.example.ui.components.ViewModeSwitchButton(
+                    currentMode = if (isGridView) {
+                        com.example.ui.components.BrowseViewMode.ICON
+                    } else {
+                        com.example.ui.components.BrowseViewMode.LIST
+                    },
+                    onSelectMode = { chosen ->
+                        if (onSelectViewMode != null) {
+                            onSelectViewMode(chosen)
+                        } else if ((chosen == com.example.ui.components.BrowseViewMode.ICON) != isGridView) {
+                            onToggleGrid()
+                        }
+                    },
+                    testTag = "videos_view_toggle_button"
+                )
             }
         }
 

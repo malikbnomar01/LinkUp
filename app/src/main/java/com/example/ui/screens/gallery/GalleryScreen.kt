@@ -24,7 +24,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items as lazyListItems
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -77,6 +81,10 @@ import com.example.data.gallery.GalleryLibraryStore
 import com.example.data.gallery.GalleryPermissionState
 import com.example.data.gallery.GalleryTopTab
 import com.example.data.gallery.GalleryUiState
+import com.example.ui.components.BrowseViewMode
+import com.example.ui.components.BrowseViewModePage
+import com.example.ui.components.ViewModeSwitchButton
+import com.example.ui.components.rememberBrowseViewMode
 import com.example.ui.search.UnifiedSearchEmptyState
 import com.example.ui.search.UnifiedSearchMatcher
 import com.example.util.LocalDevicePerformanceProfile
@@ -118,6 +126,7 @@ fun GalleryScreen(
     var selectedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isSelectionMode by remember { mutableStateOf(false) }
     var showMultiDeleteConfirm by remember { mutableStateOf(false) }
+    val (galleryViewMode, setGalleryViewMode) = rememberBrowseViewMode(BrowseViewModePage.IMAGES)
 
     // Viewer overlay state stores ordered selectionKeys so live updates (like Favorite) reflect instantly
     var viewerImageKeys by remember { mutableStateOf<List<String>?>(null) }
@@ -443,6 +452,13 @@ fun GalleryScreen(
                                 }
                             }
 
+                            ViewModeSwitchButton(
+                                currentMode = galleryViewMode,
+                                onSelectMode = setGalleryViewMode,
+                                tint = GalleryPalette.TextPrimary,
+                                testTag = "gallery_view_mode_button"
+                            )
+
                             if (currentVisibleImages.isNotEmpty()) {
                                 IconButton(
                                     onClick = {
@@ -586,21 +602,39 @@ fun GalleryScreen(
                                     )
                                 }
                                 else -> {
-                                    FlatImageThreeColumnGrid(
-                                        images = filteredFavoriteImages,
-                                        gridState = favoritesGridState,
-                                        isSelectionMode = isSelectionMode,
-                                        selectedKeys = selectedKeys,
-                                        onImageClick = { img ->
-                                            if (isSelectionMode) toggleImageSelection(img)
-                                            else openImageInViewer(img, filteredFavoriteImages)
-                                        },
-                                        onImageLongClick = { img ->
-                                            isSelectionMode = true
-                                            toggleImageSelection(img)
-                                        },
-                                        modifier = Modifier.testTag("gallery_favorites_grid")
-                                    )
+                                    if (galleryViewMode == BrowseViewMode.LIST) {
+                                        GalleryImageList(
+                                            images = filteredFavoriteImages,
+                                            isSelectionMode = isSelectionMode,
+                                            selectedKeys = selectedKeys,
+                                            onImageClick = { img ->
+                                                if (isSelectionMode) toggleImageSelection(img)
+                                                else openImageInViewer(img, filteredFavoriteImages)
+                                            },
+                                            onImageLongClick = { img ->
+                                                isSelectionMode = true
+                                                toggleImageSelection(img)
+                                            },
+                                            onToggleFavorite = onToggleFavorite,
+                                            modifier = Modifier.testTag("gallery_favorites_list")
+                                        )
+                                    } else {
+                                        FlatImageThreeColumnGrid(
+                                            images = filteredFavoriteImages,
+                                            gridState = favoritesGridState,
+                                            isSelectionMode = isSelectionMode,
+                                            selectedKeys = selectedKeys,
+                                            onImageClick = { img ->
+                                                if (isSelectionMode) toggleImageSelection(img)
+                                                else openImageInViewer(img, filteredFavoriteImages)
+                                            },
+                                            onImageLongClick = { img ->
+                                                isSelectionMode = true
+                                                toggleImageSelection(img)
+                                            },
+                                            modifier = Modifier.testTag("gallery_favorites_grid")
+                                        )
+                                    }
                                 }
                             }
                         } else if (albumId != null) {
@@ -625,24 +659,42 @@ fun GalleryScreen(
                                     )
                                 }
                                 else -> {
-                                    val albumDateGroups = remember(album.images) {
-                                        GalleryLibraryStore.groupImagesByDate(album.images)
+                                    if (galleryViewMode == BrowseViewMode.LIST) {
+                                        GalleryImageList(
+                                            images = album.images,
+                                            isSelectionMode = isSelectionMode,
+                                            selectedKeys = selectedKeys,
+                                            onImageClick = { img ->
+                                                if (isSelectionMode) toggleImageSelection(img)
+                                                else openImageInViewer(img, album.images)
+                                            },
+                                            onImageLongClick = { img ->
+                                                isSelectionMode = true
+                                                toggleImageSelection(img)
+                                            },
+                                            onToggleFavorite = onToggleFavorite,
+                                            modifier = Modifier.testTag("gallery_album_detail_list")
+                                        )
+                                    } else {
+                                        val albumDateGroups = remember(album.images) {
+                                            GalleryLibraryStore.groupImagesByDate(album.images)
+                                        }
+                                        DateGroupedThreeColumnGrid(
+                                            dateGroups = albumDateGroups,
+                                            gridState = albumDetailGridState,
+                                            isSelectionMode = isSelectionMode,
+                                            selectedKeys = selectedKeys,
+                                            onImageClick = { img ->
+                                                if (isSelectionMode) toggleImageSelection(img)
+                                                else openImageInViewer(img, album.images)
+                                            },
+                                            onImageLongClick = { img ->
+                                                isSelectionMode = true
+                                                toggleImageSelection(img)
+                                            },
+                                            modifier = Modifier.testTag("gallery_album_detail_grid")
+                                        )
                                     }
-                                    DateGroupedThreeColumnGrid(
-                                        dateGroups = albumDateGroups,
-                                        gridState = albumDetailGridState,
-                                        isSelectionMode = isSelectionMode,
-                                        selectedKeys = selectedKeys,
-                                        onImageClick = { img ->
-                                            if (isSelectionMode) toggleImageSelection(img)
-                                            else openImageInViewer(img, album.images)
-                                        },
-                                        onImageLongClick = { img ->
-                                            isSelectionMode = true
-                                            toggleImageSelection(img)
-                                        },
-                                        modifier = Modifier.testTag("gallery_album_detail_grid")
-                                    )
                                 }
                             }
                         } else if (tab == GalleryTopTab.ALBUMS) {
@@ -707,22 +759,40 @@ fun GalleryScreen(
                                     )
                                 }
                                 else -> {
-                                    DateGroupedThreeColumnGrid(
-                                        dateGroups = filteredDateGroups,
-                                        gridState = photosGridState,
-                                        isSelectionMode = isSelectionMode,
-                                        selectedKeys = selectedKeys,
-                                        onImageClick = { img ->
-                                            if (isSelectionMode) toggleImageSelection(img)
-                                            else openImageInViewer(img, filteredAllImages)
-                                        },
-                                        onImageLongClick = { img ->
-                                            isSelectionMode = true
-                                            toggleImageSelection(img)
-                                        },
-                                        isCompactPhotosMode = true,
-                                        modifier = Modifier.testTag("gallery_photos_grid")
-                                    )
+                                    if (galleryViewMode == BrowseViewMode.LIST) {
+                                        GalleryImageList(
+                                            images = filteredAllImages,
+                                            isSelectionMode = isSelectionMode,
+                                            selectedKeys = selectedKeys,
+                                            onImageClick = { img ->
+                                                if (isSelectionMode) toggleImageSelection(img)
+                                                else openImageInViewer(img, filteredAllImages)
+                                            },
+                                            onImageLongClick = { img ->
+                                                isSelectionMode = true
+                                                toggleImageSelection(img)
+                                            },
+                                            onToggleFavorite = onToggleFavorite,
+                                            modifier = Modifier.testTag("gallery_photos_list")
+                                        )
+                                    } else {
+                                        DateGroupedThreeColumnGrid(
+                                            dateGroups = filteredDateGroups,
+                                            gridState = photosGridState,
+                                            isSelectionMode = isSelectionMode,
+                                            selectedKeys = selectedKeys,
+                                            onImageClick = { img ->
+                                                if (isSelectionMode) toggleImageSelection(img)
+                                                else openImageInViewer(img, filteredAllImages)
+                                            },
+                                            onImageLongClick = { img ->
+                                                isSelectionMode = true
+                                                toggleImageSelection(img)
+                                            },
+                                            isCompactPhotosMode = true,
+                                            modifier = Modifier.testTag("gallery_photos_grid")
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -920,6 +990,107 @@ private fun FlatImageThreeColumnGrid(
                 onClick = { onImageClick(image) },
                 onLongClick = { onImageLongClick(image) }
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GalleryImageList(
+    images: List<GalleryImage>,
+    isSelectionMode: Boolean,
+    selectedKeys: Set<String>,
+    onImageClick: (GalleryImage) -> Unit,
+    onImageLongClick: (GalleryImage) -> Unit,
+    onToggleFavorite: (GalleryImage) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        lazyListItems(
+            items = images,
+            key = { it.selectionKey }
+        ) { image ->
+            val isSelected = image.selectionKey in selectedKeys
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (isSelected) {
+                    GalleryPalette.RedAccent.copy(alpha = 0.16f)
+                } else {
+                    GalleryPalette.SurfaceDark
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .combinedClickable(
+                        onClick = { onImageClick(image) },
+                        onLongClick = { onImageLongClick(image) }
+                    )
+                    .testTag("gallery_list_item_${image.name}")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.size(54.dp)) {
+                        GalleryImageThumbnail(
+                            image = image,
+                            isSelectionMode = isSelectionMode,
+                            isSelected = isSelected,
+                            onClick = { onImageClick(image) },
+                            onLongClick = { onImageLongClick(image) },
+                            cornerRadius = 8.dp,
+                            compactOverlay = true,
+                            targetSizePx = 144
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = image.name,
+                            color = GalleryPalette.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${image.bucketName} • ${image.formattedSize}",
+                            color = GalleryPalette.TextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val extLabel = image.name.substringAfterLast('.', "IMAGE").uppercase()
+                        Text(
+                            text = if (image.width > 0 && image.height > 0) {
+                                "$extLabel • ${image.width}×${image.height}"
+                            } else {
+                                extLabel
+                            },
+                            color = GalleryPalette.TextMuted,
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                    }
+                    IconButton(
+                        onClick = { onToggleFavorite(image) },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (image.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (image.isFavorite) "Remove from favorites" else "Add to favorites",
+                            tint = if (image.isFavorite) GalleryPalette.RedAccent else GalleryPalette.TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

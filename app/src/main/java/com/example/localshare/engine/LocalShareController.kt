@@ -586,7 +586,7 @@ class LocalShareController(
             val resolved = withContext(Dispatchers.IO) {
                 items.mapNotNull { item ->
                     val contentUri = item.contentUriString?.takeIf { it.isNotBlank() }?.let { android.net.Uri.parse(it) }
-                    when {
+                    val resolvedItem = when {
                         item.path.isNotBlank() && java.io.File(item.path).let { it.exists() && it.canRead() } ->
                             LocalShareStorage.resolveSelectedFileFromPath(item.path, item.mimeType)
                         contentUri != null ->
@@ -594,6 +594,12 @@ class LocalShareController(
                         item.path.startsWith("content://") ->
                             LocalShareStorage.resolveSelectedFileFromUri(context, android.net.Uri.parse(item.path))
                         else -> null
+                    }
+                    if (resolvedItem != null && !resolvedItem.isFolder && item.name.isNotBlank()) {
+                        val preferred = LocalShareStorage.sanitizeFileName(item.name)
+                        resolvedItem.copy(name = preferred, relativePath = preferred)
+                    } else {
+                        resolvedItem
                     }
                 }
             }

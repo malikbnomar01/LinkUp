@@ -21,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,6 +34,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -1469,6 +1473,9 @@ fun HiddenFilesPage(
     var keepHiddenAfterMove by remember { mutableStateOf(false) }
     var showMovePicker by remember { mutableStateOf(false) }
     var deleteRecord by remember { mutableStateOf<com.example.data.local.HiddenItemRecord?>(null) }
+    val (viewMode, setViewMode) = com.example.ui.components.rememberBrowseViewMode(
+        com.example.ui.components.BrowseViewModePage.HIDDEN_ITEMS
+    )
 
     LaunchedEffect(isPremiumActive) {
         if (!isPremiumActive) {
@@ -1728,6 +1735,12 @@ fun HiddenFilesPage(
         iconBg = Color(0xFF64748B),
         onBack = onBack,
         actions = {
+            com.example.ui.components.ViewModeSwitchButton(
+                currentMode = viewMode,
+                onSelectMode = setViewMode,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                testTag = "hidden_files_view_mode_button"
+            )
             IconButton(
                 enabled = isPremiumActive && !isScanning,
                 onClick = {
@@ -1924,11 +1937,120 @@ fun HiddenFilesPage(
                         }
                     }
                 }
+            } else if (viewMode == com.example.ui.components.BrowseViewMode.ICON) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    val columns = com.example.ui.components.responsiveIconGridColumns(maxWidth.value)
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("hidden_items_grid"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        gridItems(filteredRecords, key = { it.id }) { rec ->
+                            var menuExpanded by remember { mutableStateOf(false) }
+                            val isMedia = !rec.isDirectory &&
+                                (rec.categoryName == FileCategory.IMAGES.name || rec.categoryName == FileCategory.VIDEOS.name)
+                            val thumbModel: Any? = if (isMedia) File(rec.hiddenPath).takeIf { it.exists() } else null
+                            Box {
+                                com.example.ui.components.BrowseIconGridTile(
+                                    title = rec.displayName,
+                                    subtitle = "${rec.itemTypeLabel} • ${rec.formattedSize}",
+                                    icon = if (rec.isDirectory) Icons.Default.Folder else Icons.Default.VisibilityOff,
+                                    iconTint = if (rec.isDirectory) Color(0xFFF59E0B) else primaryAccent,
+                                    isFolder = rec.isDirectory,
+                                    isVideo = rec.categoryName == FileCategory.VIDEOS.name,
+                                    thumbnailModel = thumbModel,
+                                    accentColor = primaryAccent,
+                                    testTag = "hidden_item_card_${rec.displayName}",
+                                    onClick = {
+                                        if (!isPremiumActive) onOpenPremiumPaywall()
+                                        else if (rec.isDirectory) folderInspectRecord = rec
+                                        else onOpenRecord(rec)
+                                    },
+                                    onMoreClick = if (isPremiumActive) {
+                                        { menuExpanded = true }
+                                    } else null
+                                )
+                                DropdownMenu(
+                                    expanded = menuExpanded,
+                                    onDismissRequest = { menuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.file_action_open)) },
+                                        leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            if (!isPremiumActive) onOpenPremiumPaywall()
+                                            else if (rec.isDirectory) folderInspectRecord = rec
+                                            else onOpenRecord(rec)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.sec_hidden_reveal_unhide)) },
+                                        leadingIcon = { Icon(Icons.Default.Visibility, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            if (!isPremiumActive) onOpenPremiumPaywall()
+                                            else onUnhideRecord(rec)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.file_action_rename)) },
+                                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            renameText = rec.displayName
+                                            renameRecord = rec
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.file_action_move)) },
+                                        leadingIcon = { Icon(Icons.Default.DriveFileMove, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            keepHiddenAfterMove = false
+                                            moveRecord = rec
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.file_action_share)) },
+                                        leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onShareRecord(rec)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.sec_hidden_delete_perm_action), color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            deleteRecord = rec
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             } else {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f)
+                        .testTag("hidden_items_list"),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(filteredRecords, key = { it.id }) { rec ->

@@ -21,8 +21,11 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
+import com.example.data.model.FileCategory
+import com.example.data.model.FileItem
 import com.example.data.model.InstalledAppInfo
 import com.example.data.model.InstalledAppPermissionInfo
+import com.example.localshare.engine.LocalShareStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -430,6 +433,54 @@ class InstalledAppsRepository private constructor(context: Context) {
             data = Uri.fromParts("package", app.packageName, null)
         }
         return launchIntentSafely(context, intent)
+    }
+
+    /**
+     * Resolves an installed application's original APK file (both user-installed and system apps)
+     * into a shareable [FileItem] without copying the file into memory or cache.
+     * Supports arbitrarily large APKs using 64-bit file sizes and preserves metadata.
+     */
+    fun toShareableApkFileItem(app: InstalledAppInfo): FileItem? {
+        val candidatePaths = LinkedHashSet<String>()
+        if (app.sourceDir.isNotBlank()) candidatePaths.add(app.sourceDir)
+        runCatching {
+            val liveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getApplicationInfo(
+                    app.packageName,
+                    PackageManager.ApplicationInfoFlags.of(0L)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getApplicationInfo(app.packageName, 0)
+            }
+            liveInfo.publicSourceDir?.takeIf { it.isNotBlank() }?.let { candidatePaths.add(it) }
+            liveInfo.sourceDir?.takeIf { it.isNotBlank() }?.let { candidatePaths.add(it) }
+        }
+        val apkFile = candidatePaths
+            .map { File(it) }
+            .firstOrNull { it.exists() && it.isFile && it.canRead() }
+            ?: return null
+
+        val safeAppName = LocalShareStorage.sanitizeFileName(app.appName.ifBlank { app.packageName })
+        val safeVer = LocalShareStorage.sanitizeFileName(app.versionName.ifBlank { "1.0" })
+        val exportName = if (safeAppName.endsWith(".apk", ignoreCase = true)) {
+            safeAppName
+        } else {
+            "${safeAppName}_${safeVer}.apk"
+        }
+        val modTime = app.lastUpdateTimeMs.takeIf { it > 0L } ?: apkFile.lastModified()
+        return FileItem(
+            id = "app:${app.packageName}",
+            name = exportName,
+            path = apkFile.absolutePath,
+            sizeBytes = apkFile.length().coerceAtLeast(0L),
+            modifiedTime = modTime,
+            isDirectory = false,
+            extension = "apk",
+            category = FileCategory.APK,
+            mimeType = "application/vnd.android.package-archive",
+            parentDirectory = apkFile.parent.orEmpty()
+        )
     }
 
     fun createShareAppIntent(app: InstalledAppInfo, formattedSize: String, shareSubject: String, shareBody: String): Intent {

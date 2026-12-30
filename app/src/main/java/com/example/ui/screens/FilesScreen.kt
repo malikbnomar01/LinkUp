@@ -133,6 +133,7 @@ fun FilesScreen(
     onNavigateTo: (String) -> Unit,
     onNavigateUp: () -> Unit,
     onToggleViewMode: () -> Unit,
+    onSelectViewMode: ((com.example.ui.components.BrowseViewMode) -> Unit)? = null,
     onSortChange: (FileSortBy) -> Unit,
     onCategoryChange: (FileCategory) -> Unit,
     onFileClick: (FileItem) -> Unit,
@@ -482,6 +483,7 @@ fun FilesScreen(
                     sortBy = sortBy,
                     showSortMenu = showSortMenu,
                     onToggleViewMode = onToggleViewMode,
+                    onSelectViewMode = onSelectViewMode,
                     onShowSortMenu = { showSortMenu = true },
                     onDismissSortMenu = { showSortMenu = false },
                     onSortChange = onSortChange,
@@ -1114,6 +1116,7 @@ private fun BreadcrumbAndControlsBar(
     sortBy: FileSortBy,
     showSortMenu: Boolean,
     onToggleViewMode: () -> Unit,
+    onSelectViewMode: ((com.example.ui.components.BrowseViewMode) -> Unit)? = null,
     onShowSortMenu: () -> Unit,
     onDismissSortMenu: () -> Unit,
     onSortChange: (FileSortBy) -> Unit,
@@ -1194,14 +1197,25 @@ private fun BreadcrumbAndControlsBar(
                 }
             }
 
-            IconButton(onClick = onToggleViewMode, modifier = Modifier.size(32.dp)) {
-                Icon(
-                    imageVector = if (viewMode == ViewMode.LIST) Icons.Default.GridView else Icons.Default.ViewList,
-                    contentDescription = stringResource(R.string.files_toggle_view),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+            com.example.ui.components.ViewModeSwitchButton(
+                currentMode = if (viewMode == ViewMode.LIST) {
+                    com.example.ui.components.BrowseViewMode.LIST
+                } else {
+                    com.example.ui.components.BrowseViewMode.ICON
+                },
+                onSelectMode = { chosen ->
+                    if (onSelectViewMode != null) {
+                        onSelectViewMode(chosen)
+                    } else if ((chosen == com.example.ui.components.BrowseViewMode.LIST && viewMode != ViewMode.LIST) ||
+                        (chosen == com.example.ui.components.BrowseViewMode.ICON && viewMode != ViewMode.GRID)
+                    ) {
+                        onToggleViewMode()
+                    }
+                },
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                iconSize = 18.dp,
+                testTag = "files_view_mode_button"
+            )
         }
     }
 }

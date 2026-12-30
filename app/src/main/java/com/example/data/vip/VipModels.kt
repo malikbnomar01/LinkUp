@@ -170,7 +170,7 @@ data class VipMembershipSnapshot(
 }
 
 object VipConstants {
-    /** Exact official 8 VIP tools shown in the VIP tab of ToolsScreen. */
+    /** Exact official 9 VIP tools shown in the VIP tab of ToolsScreen. */
     val OFFICIAL_VIP_TOOL_IDS: Set<String> = linkedSetOf(
         "tasks_tool",
         "hidden_files",
@@ -179,7 +179,8 @@ object VipConstants {
         "premium_converter",
         "remote_sharing",
         "block_note",
-        "scan_convert"
+        "scan_convert",
+        "crypted"
     )
 
     const val FREE_MAX_MUSIC_PLAYLISTS: Int = 3
@@ -245,7 +246,7 @@ object VipBenefitsCatalog {
     val categories: List<VipBenefitCategory> = listOf(
         VipBenefitCategory(
             id = "vip_tools",
-            title = "8 Official VIP Tools",
+            title = "9 Official VIP Tools",
             subtitle = "Core productivity, security, conversion, sharing, and casting tools",
             items = listOf(
                 VipBenefitItem("tasks_tool", "Tasks", "Create reminders, recurring schedules, categories, and interactive widgets"),
@@ -255,7 +256,8 @@ object VipBenefitsCatalog {
                 VipBenefitItem("premium_converter", "Files Converter", "Convert images, audio, and documents between supported formats"),
                 VipBenefitItem("remote_sharing", "Remote Share", "Share files across networks with access controls and expiring links"),
                 VipBenefitItem("block_note", "Block Note", "Rich-text notebooks with mind maps, sketches, exports, and ZIP backups"),
-                VipBenefitItem("scan_convert", "Scan & Convert", "Scan documents with the camera, extract text, and export to PDF or DOCX")
+                VipBenefitItem("scan_convert", "Scan & Convert", "Scan documents with the camera, extract text, and export to PDF or DOCX"),
+                VipBenefitItem("crypted", "CRYPTED", "Offline AES-256-GCM encrypted private storage for any file or folder")
             )
         ),
         VipBenefitCategory(

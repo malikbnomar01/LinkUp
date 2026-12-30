@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -67,6 +68,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ui.components.BrowseIconGridTile
+import com.example.ui.components.BrowseViewMode
+import com.example.ui.components.BrowseViewModePage
+import com.example.ui.components.ViewModeSwitchButton
+import com.example.ui.components.rememberBrowseViewMode
+import com.example.ui.components.responsiveIconGridColumns
 import com.example.ui.search.UnifiedSearchEmptyState
 import com.example.ui.search.UnifiedSearchMatcher
 import com.example.data.model.StorageDevice
@@ -104,6 +111,7 @@ fun MusicAllSongsTab(
     var showFiltersBar by remember { mutableStateOf(false) }
     var onlyFavoritesFilter by remember { mutableStateOf(false) }
     var drillDown by remember { mutableStateOf<AllSongsDrillDown?>(null) }
+    val (musicViewMode, setMusicViewMode) = rememberBrowseViewMode(BrowseViewModePage.MUSIC)
 
     BackHandler(enabled = drillDown != null) {
         drillDown = null
@@ -243,6 +251,13 @@ fun MusicAllSongsTab(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f)
+            )
+
+            ViewModeSwitchButton(
+                currentMode = musicViewMode,
+                onSelectMode = setMusicViewMode,
+                tint = MusicPalette.TextPrimary,
+                testTag = "music_view_mode_button"
             )
 
             Box {
@@ -386,9 +401,50 @@ fun MusicAllSongsTab(
                                 subtitle = stringResource(R.string.music_no_songs_sub)
                             )
                         }
+                    } else if (musicViewMode == BrowseViewMode.ICON) {
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val columns = responsiveIconGridColumns(maxWidth.value)
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(columns),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("music_songs_grid"),
+                                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(displayedTracks, key = { it.path }) { track ->
+                                    val isCurrent = track.path == state.currentTrack?.path
+                                    BrowseIconGridTile(
+                                        title = track.title,
+                                        subtitle = track.artist,
+                                        icon = Icons.Default.MusicNote,
+                                        iconTint = MusicPalette.RedAccent,
+                                        isSelected = isCurrent,
+                                        accentColor = MusicPalette.RedAccent,
+                                        testTag = "music_song_grid_item_${track.fileName}",
+                                        onClick = { onPlayTrack(track, displayedTracks) },
+                                        onMoreClick = { onMoreTrackClick(track) },
+                                        thumbnailSlot = if (!track.artworkCachePath.isNullOrBlank()) {
+                                            {
+                                                MusicArtworkImage(
+                                                    artworkPath = track.artworkCachePath,
+                                                    contentDescription = track.title,
+                                                    size = 96.dp,
+                                                    cornerRadius = 10.dp,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                        } else null
+                                    )
+                                }
+                            }
+                        }
                     } else {
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("music_songs_list"),
                             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
