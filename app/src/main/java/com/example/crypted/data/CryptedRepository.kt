@@ -6,10 +6,8 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
-import android.util.Base64
 import android.webkit.MimeTypeMap
 import com.example.crypted.crypto.CryptedCryptoEngine
-import com.example.crypted.model.CryptedAuthMethod
 import com.example.crypted.model.CryptedBackupResult
 import com.example.crypted.model.CryptedCategory
 import com.example.crypted.model.CryptedItem
@@ -24,6 +22,7 @@ import com.example.crypted.model.CryptedSettings
 import com.example.crypted.model.CryptedStatus
 import com.example.crypted.model.CryptedStorageStats
 import com.example.crypted.model.sanitizeSafeEntryName
+import com.example.crypted.ui.CryptedFileBrowserHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +39,7 @@ import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
+import javax.crypto.Cipher
 
 /**
  * Offline private encrypted storage repository for CRYPTED.
@@ -104,6 +104,10 @@ class CryptedRepository(
 
     fun isConfigured(): Boolean = _settings.value.isConfigured
 
+    fun isVaultUnlocked(): Boolean = crypto.isUnlocked()
+
+    fun hasWrappedMasterKey(): Boolean = crypto.hasWrappedMasterKey(vaultDir)
+
     private fun readAuthJson(): JSONObject? {
         if (!authFile.exists()) return null
         return try {
@@ -121,242 +125,137 @@ class CryptedRepository(
     private fun loadAuthSettings() {
         val json = readAuthJson()
         if (json == null) {
-            _settings.value = CryptedSettings(isConfigured = false)
+            val hasExistingKey = crypto.hasWrappedMasterKey(vaultDir)
+            _settings.value = CryptedSettings(isConfigured = hasExistingKey)
             return
         }
-        val method = runCatching {
-            CryptedAuthMethod.valueOf(json.optString("authMethod", CryptedAuthMethod.PIN.name))
-        }.getOrDefault(CryptedAuthMethod.PIN)
         val timeout = runCatching {
             CryptedLockTimeout.valueOf(json.optString("autoLockTimeout", CryptedLockTimeout.MINUTES_1.name))
         }.getOrDefault(CryptedLockTimeout.MINUTES_1)
         _settings.value = CryptedSettings(
-            isConfigured = json.optBoolean("configured", false),
-            authMethod = method,
-            biometricEnabled = json.optBoolean("biometricEnabled", false),
-            lockOnBackground = json.optBoolean("lockOnBackground", true),
+            isConfigured = json.optBoolean("configured", false) || crypto.hasWrappedMasterKey(vaultDir),
             autoLockTimeout = timeout,
-            hasRecoveryCode = json.optString("recoveryHash", "").isNotBlank(),
             lastBackupAtMs = json.optLong("lastBackupAtMs", 0L)
         )
     }
 
     /**
-     * Initializes CRYPTED credentials with salted PBKDF2WithHmacSHA256.
-     * Generates and returns a one-time recovery code so users can reset credentials if forgotten.
+     * First-time setup: wraps a fresh 256-bit master DEK with the BiometricPrompt-authenticated
+     * BIOMETRIC_STRONG ENCRYPT [authenticatedEncryptCipher]. No PIN, password, or recovery code
+     * is ever created or stored.
      */
-    suspend fun setupCredentials(
-        secret: CharArray,
-        method: CryptedAuthMethod,
-        enableBiometric: Boolean
-    ): Result<String> = withContext(Dispatchers.IO) {
-        val validationError = validateSecret(secret, method)
-        if (validationError != null) return@withContext Result.failure(IllegalArgumentException(validationError))
+    suspend fun setupFingerprintVault(
+        authenticatedEncryptCipher: Cipher
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             ensurePrivateDirsAndNoMedia()
-            val masterKey = crypto.getOrCreateMasterKey(vaultDir)
-            val hashRecord = crypto.hashSecret(secret, method)
-            val recoveryCode = crypto.generateRecoveryCode()
-            val normalizedRecovery = crypto.normalizeRecoveryCode(recoveryCode).toCharArray()
-            val recoveryHash = crypto.hashSecret(normalizedRecovery, CryptedAuthMethod.PASSWORD)
-            val recoveryWrappedKey = crypto.wrapKeyWithPassword(masterKey, normalizedRecovery)
-
+            val masterKey = crypto.initAndStoreMasterKey(vaultDir, authenticatedEncryptCipher)
             val json = JSONObject().apply {
                 put("configured", true)
-                put("authMethod", method.name)
-                put("salt", hashRecord.saltBase64)
-                put("hash", hashRecord.hashBase64)
-                put("iterations", hashRecord.iterations)
-                put("biometricEnabled", enableBiometric)
+                put("authMode", AUTH_MODE_FINGERPRINT_ONLY)
                 put("lockOnBackground", true)
                 put("autoLockTimeout", CryptedLockTimeout.MINUTES_1.name)
-                put("recoverySalt", recoveryHash.saltBase64)
-                put("recoveryHash", recoveryHash.hashBase64)
-                put("recoveryIterations", recoveryHash.iterations)
-                put("recoveryWrappedMasterKey", Base64.encodeToString(recoveryWrappedKey, Base64.NO_WRAP))
-                put("failedAttempts", 0)
-                put("lockedUntilMs", 0L)
+                put("lastBackupAtMs", 0L)
             }
             writeAuthJson(json)
             loadAuthSettings()
             if (!indexFile.exists()) {
                 persistIndexLocked(emptyList(), masterKey)
             }
+            performStartupRecovery()
             loadVaultData()
-            Result.success(recoveryCode)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            crypto.clearMemoryKey()
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Unlocks the vault strictly via the BiometricPrompt-authenticated BIOMETRIC_STRONG DECRYPT
+     * [authenticatedDecryptCipher]. Strips any legacy PIN/password fields from auth.json upon
+     * successful unlock so no fallback secrets remain on disk.
+     */
+    suspend fun unlockFingerprintVault(
+        authenticatedDecryptCipher: Cipher
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            ensurePrivateDirsAndNoMedia()
+            crypto.unlockMasterKey(vaultDir, authenticatedDecryptCipher)
+            // Scrub any legacy PIN/password/recovery hashes immediately on upgrade to fingerprint-only
+            val existing = readAuthJson()
+            val timeoutName = existing?.optString("autoLockTimeout", CryptedLockTimeout.MINUTES_1.name)
+                ?: CryptedLockTimeout.MINUTES_1.name
+            val lastBackup = existing?.optLong("lastBackupAtMs", 0L) ?: 0L
+            val clean = JSONObject().apply {
+                put("configured", true)
+                put("authMode", AUTH_MODE_FINGERPRINT_ONLY)
+                put("lockOnBackground", true)
+                put("autoLockTimeout", timeoutName)
+                put("lastBackupAtMs", lastBackup)
+            }
+            writeAuthJson(clean)
+            loadAuthSettings()
+            performStartupRecovery()
+            loadVaultData()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            crypto.clearMemoryKey()
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Upgrades a legacy-wrapped master key (v1) to the BIOMETRIC_STRONG-bound key (v2)
+     * after the user has completed strong fingerprint authentication.
+     */
+    suspend fun migrateLegacyKeyWithCipher(
+        authenticatedEncryptCipher: Cipher
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val masterKey = crypto.requireUnlockedMasterKey()
+            crypto.rewrapMasterKeyWithCipher(vaultDir, masterKey, authenticatedEncryptCipher)
+            Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    fun getLockoutRemainingMs(nowMs: Long = System.currentTimeMillis()): Long {
-        val json = readAuthJson() ?: return 0L
-        val lockedUntil = json.optLong("lockedUntilMs", 0L)
-        return (lockedUntil - nowMs).coerceAtLeast(0L)
-    }
-
-    fun getFailedAttempts(): Int = readAuthJson()?.optInt("failedAttempts", 0) ?: 0
-
-    sealed class AuthResult {
-        data object Success : AuthResult()
-        data class Invalid(val attemptsRemainingBeforeLockout: Int) : AuthResult()
-        data class LockedOut(val remainingMs: Long) : AuthResult()
-        data object NotConfigured : AuthResult()
-    }
-
-    suspend fun verifyCredentials(
-        secret: CharArray,
-        nowMs: Long = System.currentTimeMillis()
-    ): AuthResult = withContext(Dispatchers.IO) {
-        val json = readAuthJson() ?: return@withContext AuthResult.NotConfigured
-        if (!json.optBoolean("configured", false)) return@withContext AuthResult.NotConfigured
-
-        val lockedUntil = json.optLong("lockedUntilMs", 0L)
-        if (nowMs < lockedUntil) {
-            return@withContext AuthResult.LockedOut(lockedUntil - nowMs)
-        }
-
-        val method = runCatching {
-            CryptedAuthMethod.valueOf(json.optString("authMethod", CryptedAuthMethod.PIN.name))
-        }.getOrDefault(CryptedAuthMethod.PIN)
-        val record = CryptedCryptoEngine.PasswordHashRecord(
-            method = method,
-            saltBase64 = json.optString("salt"),
-            hashBase64 = json.optString("hash"),
-            iterations = json.optInt("iterations", CryptedCryptoEngine.PBKDF2_ITERATIONS)
-        )
-
-        val valid = crypto.verifySecret(secret, record)
-        if (valid) {
-            json.put("failedAttempts", 0)
-            json.put("lockedUntilMs", 0L)
-            writeAuthJson(json)
-            performStartupRecovery()
-            loadVaultData()
-            AuthResult.Success
-        } else {
-            val fails = json.optInt("failedAttempts", 0) + 1
-            json.put("failedAttempts", fails)
-            if (fails >= MAX_FAILED_ATTEMPTS) {
-                val multiplier = 1L shl (fails - MAX_FAILED_ATTEMPTS).coerceAtMost(4)
-                val cooldownMs = (BASE_LOCKOUT_MS * multiplier).coerceAtMost(MAX_LOCKOUT_MS)
-                json.put("lockedUntilMs", nowMs + cooldownMs)
-                writeAuthJson(json)
-                AuthResult.LockedOut(cooldownMs)
-            } else {
-                writeAuthJson(json)
-                AuthResult.Invalid(MAX_FAILED_ATTEMPTS - fails)
-            }
-        }
-    }
-
-    suspend fun resetCredentialsWithRecoveryCode(
-        recoveryCode: String,
-        newSecret: CharArray,
-        newMethod: CryptedAuthMethod
-    ): Result<String> = withContext(Dispatchers.IO) {
-        val validationError = validateSecret(newSecret, newMethod)
-        if (validationError != null) return@withContext Result.failure(IllegalArgumentException(validationError))
-        val json = readAuthJson() ?: return@withContext Result.failure(IllegalStateException("CRYPTED is not configured."))
-        val rSalt = json.optString("recoverySalt")
-        val rHash = json.optString("recoveryHash")
-        val rIter = json.optInt("recoveryIterations", CryptedCryptoEngine.PBKDF2_ITERATIONS)
-        if (rSalt.isBlank() || rHash.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("No recovery code is configured."))
-        }
-        val normalized = crypto.normalizeRecoveryCode(recoveryCode).toCharArray()
-        val ok = crypto.verifySecret(
-            normalized,
-            CryptedCryptoEngine.PasswordHashRecord(CryptedAuthMethod.PASSWORD, rSalt, rHash, rIter)
-        )
-        if (!ok) return@withContext Result.failure(SecurityException("Invalid recovery code."))
-
-        // Restore master key if wrapped with recovery code and missing in keystore
-        val wrappedB64 = json.optString("recoveryWrappedMasterKey")
-        if (wrappedB64.isNotBlank()) {
-            val wrapped = runCatching { Base64.decode(wrappedB64, Base64.NO_WRAP) }.getOrNull()
-            if (wrapped != null) {
-                val recoveredKey = crypto.unwrapKeyWithPassword(wrapped, normalized)
-                if (recoveredKey != null && recoveredKey.size == 32) {
-                    crypto.installMasterKey(vaultDir, recoveredKey)
+    /**
+     * Called only after explicit user confirmation when Android Keystore permanently invalidated
+     * the previous key after fingerprint enrollment changed. Archives old metadata files safely
+     * without deleting encrypted .crpt blobs, then initializes a new fingerprint-bound vault key.
+     */
+    suspend fun reinitializeAfterKeyInvalidation(
+        authenticatedEncryptCipher: Cipher
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val ts = System.currentTimeMillis()
+            listOf(
+                File(vaultDir, "master.key.enc"),
+                indexFile,
+                journalFile
+            ).forEach { file ->
+                if (file.exists()) {
+                    val archive = File(vaultDir, "${file.name}.invalidated.$ts")
+                    file.renameTo(archive)
                 }
             }
+            setupFingerprintVault(authenticatedEncryptCipher)
+        } catch (e: Exception) {
+            Result.failure(e)
         }
-
-        val masterKey = crypto.getOrCreateMasterKey(vaultDir)
-        val newRecord = crypto.hashSecret(newSecret, newMethod)
-        val newRecoveryCode = crypto.generateRecoveryCode()
-        val newNormalized = crypto.normalizeRecoveryCode(newRecoveryCode).toCharArray()
-        val newRecoveryHash = crypto.hashSecret(newNormalized, CryptedAuthMethod.PASSWORD)
-        val newRecoveryWrapped = crypto.wrapKeyWithPassword(masterKey, newNormalized)
-
-        json.apply {
-            put("authMethod", newMethod.name)
-            put("salt", newRecord.saltBase64)
-            put("hash", newRecord.hashBase64)
-            put("iterations", newRecord.iterations)
-            put("recoverySalt", newRecoveryHash.saltBase64)
-            put("recoveryHash", newRecoveryHash.hashBase64)
-            put("recoveryIterations", newRecoveryHash.iterations)
-            put("recoveryWrappedMasterKey", Base64.encodeToString(newRecoveryWrapped, Base64.NO_WRAP))
-            put("failedAttempts", 0)
-            put("lockedUntilMs", 0L)
-        }
-        writeAuthJson(json)
-        loadAuthSettings()
-        loadVaultData()
-        Result.success(newRecoveryCode)
-    }
-
-    suspend fun changeCredentials(
-        currentSecret: CharArray,
-        newSecret: CharArray,
-        newMethod: CryptedAuthMethod
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        val check = verifyCredentials(currentSecret)
-        if (check !is AuthResult.Success) {
-            return@withContext Result.failure(SecurityException("Current PIN/password is incorrect."))
-        }
-        val validationError = validateSecret(newSecret, newMethod)
-        if (validationError != null) return@withContext Result.failure(IllegalArgumentException(validationError))
-        val json = readAuthJson() ?: return@withContext Result.failure(IllegalStateException("Not configured."))
-        val record = crypto.hashSecret(newSecret, newMethod)
-        json.apply {
-            put("authMethod", newMethod.name)
-            put("salt", record.saltBase64)
-            put("hash", record.hashBase64)
-            put("iterations", record.iterations)
-            put("failedAttempts", 0)
-            put("lockedUntilMs", 0L)
-        }
-        writeAuthJson(json)
-        loadAuthSettings()
-        Result.success(Unit)
     }
 
     fun updateSettings(
-        biometricEnabled: Boolean? = null,
-        lockOnBackground: Boolean? = null,
         autoLockTimeout: CryptedLockTimeout? = null
     ) {
         val json = readAuthJson() ?: return
-        biometricEnabled?.let { json.put("biometricEnabled", it) }
-        lockOnBackground?.let { json.put("lockOnBackground", it) }
+        json.put("authMode", AUTH_MODE_FINGERPRINT_ONLY)
+        json.put("lockOnBackground", true)
         autoLockTimeout?.let { json.put("autoLockTimeout", it.name) }
         writeAuthJson(json)
         loadAuthSettings()
-    }
-
-    fun validateSecret(secret: CharArray, method: CryptedAuthMethod): String? = when (method) {
-        CryptedAuthMethod.PIN -> when {
-            secret.size !in 4..12 -> "PIN must be between 4 and 12 digits."
-            !secret.all { it.isDigit() } -> "PIN must contain only digits."
-            else -> null
-        }
-        CryptedAuthMethod.PASSWORD -> when {
-            secret.size < 6 -> "Password must be at least 6 characters."
-            else -> null
-        }
     }
 
     /**
@@ -390,7 +289,7 @@ class CryptedRepository(
             return@withContext
         }
         try {
-            val masterKey = crypto.getOrCreateMasterKey(vaultDir)
+            val masterKey = crypto.requireUnlockedMasterKey()
             val plainBytes = crypto.decryptBytes(indexFile.readBytes(), masterKey, INDEX_AAD)
             val parsed = deserializeItems(String(plainBytes, StandardCharsets.UTF_8))
             _items.value = parsed
@@ -441,7 +340,7 @@ class CryptedRepository(
     private fun readJournal(): List<CryptedJournalEntry> {
         if (!journalFile.exists()) return emptyList()
         return try {
-            val masterKey = crypto.getOrCreateMasterKey(vaultDir)
+            val masterKey = crypto.requireUnlockedMasterKey()
             val plain = crypto.decryptBytes(journalFile.readBytes(), masterKey, JOURNAL_AAD)
             val arr = JSONArray(String(plain, StandardCharsets.UTF_8))
             (0 until arr.length()).map { i ->
@@ -463,7 +362,7 @@ class CryptedRepository(
 
     private fun writeJournal(entries: List<CryptedJournalEntry>) {
         try {
-            val masterKey = crypto.getOrCreateMasterKey(vaultDir)
+            val masterKey = crypto.requireUnlockedMasterKey()
             val arr = JSONArray()
             entries.forEach { e ->
                 arr.put(JSONObject().apply {
@@ -597,9 +496,11 @@ class CryptedRepository(
     }
 
     private fun countLocalDirRecursive(dir: File): Pair<Int, Long> {
+        val privRoots = CryptedFileBrowserHelper.getAppPrivateRoots(context)
         var count = 0
         var size = 0L
         dir.listFiles()?.forEach { child ->
+            if (CryptedFileBrowserHelper.isProtectedOrRestricted(child, privRoots)) return@forEach
             if (child.isDirectory) {
                 val (c, s) = countLocalDirRecursive(child)
                 count += c
@@ -651,7 +552,7 @@ class CryptedRepository(
         onFilesChanged: () -> Unit = {}
     ): CryptedOperationResult = withContext(Dispatchers.IO) {
         ensurePrivateDirsAndNoMedia()
-        val masterKey = crypto.getOrCreateMasterKey(vaultDir)
+        val masterKey = crypto.requireUnlockedMasterKey()
         val currentList = _items.value.toMutableList()
         var succeeded = 0
         var originalsRemoved = 0
@@ -777,7 +678,11 @@ class CryptedRepository(
         if (!sourceFile.exists() || !sourceFile.isFile) {
             return@withContext Result.failure(IOException("Source file does not exist."))
         }
-        val masterKey = crypto.getOrCreateMasterKey(vaultDir)
+        val masterKey = try {
+            crypto.requireUnlockedMasterKey()
+        } catch (e: SecurityException) {
+            return@withContext Result.failure(e)
+        }
         val currentList = _items.value.toMutableList()
         val outcome = encryptSingleSource(
             name = sourceFile.name,
@@ -907,10 +812,11 @@ class CryptedRepository(
                 expectedSha256Hex = encResult.sha256Hex
             )
 
-            // Step 4: Save item into encrypted index BEFORE attempting original removal
+            // Step 4: Save verified item into encrypted index.
+            // Original files are NEVER deleted automatically during encryption.
             val extension = name.substringAfterLast('.', "").takeIf { name.contains('.') && it.length <= 15 }.orEmpty()
             val resolvedMime = mimeType.ifBlank { guessMimeType(name) }
-            val provisionalItem = CryptedItem(
+            val finalItem = CryptedItem(
                 id = itemId,
                 name = name,
                 extension = extension,
@@ -929,36 +835,8 @@ class CryptedRepository(
                 status = CryptedStatus.ENCRYPTED_ORIGINAL_EXISTS,
                 statusMessage = null
             )
-            itemsList.add(provisionalItem)
+            itemsList.add(finalItem)
             persistIndexLocked(itemsList, masterKey)
-
-            // Step 5: ONLY NOW attempt to remove the original unencrypted copy
-            writeJournal(
-                listOf(
-                    CryptedJournalEntry(
-                        opId = opId,
-                        itemId = itemId,
-                        blobId = blobId,
-                        state = CryptedJournalState.REMOVING_ORIGINAL,
-                        startedAtMs = System.currentTimeMillis(),
-                        description = name
-                    )
-                )
-            )
-            val removal = removeOriginalCopy(sourcePath, sourceUri, isSafDocument)
-            val finalItem = provisionalItem.copy(
-                originalRemoved = removal.removed,
-                status = if (removal.removed) CryptedStatus.ENCRYPTED_HIDDEN else CryptedStatus.ENCRYPTED_ORIGINAL_EXISTS,
-                statusMessage = if (removal.removed) null else removal.warningMessage
-            )
-            val replaceIdx = itemsList.indexOfFirst { it.id == itemId }
-            if (replaceIdx >= 0) itemsList[replaceIdx] = finalItem
-            persistIndexLocked(itemsList, masterKey)
-
-            // Step 6: Refresh media index when original was removed
-            if (removal.removed && sourcePath != null) {
-                notifyMediaScanner(sourcePath)
-            }
 
             SingleEncryptOutcome.Success(finalItem)
         } catch (e: Exception) {
@@ -1010,7 +888,9 @@ class CryptedRepository(
         val messages = mutableListOf<String>()
         var bytesSoFar = 0L
 
+        val privRoots = CryptedFileBrowserHelper.getAppPrivateRoots(context)
         folder.listFiles()?.forEach { child ->
+            if (CryptedFileBrowserHelper.isProtectedOrRestricted(child, privRoots)) return@forEach
             if (child.isDirectory) {
                 val sub = encryptLocalFolderRecursive(child, folderItem.id, masterKey, itemsList, totalBytes, baseProcessedBytes + bytesSoFar)
                 succeeded += sub.succeeded
@@ -1049,12 +929,11 @@ class CryptedRepository(
             }
         }
 
-        // Remove original folder only if empty after verified removal of all children
-        val folderDeleted = (folder.listFiles()?.isEmpty() == true) && folder.delete()
+        // Never delete original folders automatically during encryption
         val updatedFolder = folderItem.copy(
-            originalRemoved = folderDeleted,
-            status = if (folderDeleted || (failed == 0 && stillExists == 0)) CryptedStatus.ENCRYPTED_HIDDEN else CryptedStatus.ENCRYPTED_ORIGINAL_EXISTS,
-            statusMessage = if (folderDeleted) null else if (failed > 0 || stillExists > 0) "Some original files inside this folder still exist." else null
+            originalRemoved = false,
+            status = CryptedStatus.ENCRYPTED_ORIGINAL_EXISTS,
+            statusMessage = null
         )
         val idx = itemsList.indexOfFirst { it.id == folderItem.id }
         if (idx >= 0) itemsList[idx] = updatedFolder
@@ -1155,19 +1034,13 @@ class CryptedRepository(
             }
         }
 
-        val removedFolder = if (failed == 0 && stillExists == 0) {
-            runCatching {
-                val dirUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                DocumentsContract.deleteDocument(context.contentResolver, dirUri)
-            }.getOrDefault(false)
-        } else false
-
+        // Never delete original folders automatically during encryption
         val idx = itemsList.indexOfFirst { it.id == folderItem.id }
         if (idx >= 0) {
             itemsList[idx] = folderItem.copy(
-                originalRemoved = removedFolder,
-                status = if (removedFolder) CryptedStatus.ENCRYPTED_HIDDEN else CryptedStatus.ENCRYPTED_ORIGINAL_EXISTS,
-                statusMessage = if (removedFolder) null else "Original folder may still exist due to Android storage permissions."
+                originalRemoved = false,
+                status = CryptedStatus.ENCRYPTED_ORIGINAL_EXISTS,
+                statusMessage = null
             )
         }
         persistIndexLocked(itemsList, masterKey)
@@ -1243,7 +1116,7 @@ class CryptedRepository(
         request: CryptedRestoreRequest,
         onFilesChanged: () -> Unit = {}
     ): CryptedOperationResult = withContext(Dispatchers.IO) {
-        val masterKey = crypto.getOrCreateMasterKey(vaultDir)
+        val masterKey = crypto.requireUnlockedMasterKey()
         val allItems = _items.value
         val currentList = allItems.toMutableList()
         var succeeded = 0
@@ -1444,7 +1317,7 @@ class CryptedRepository(
         val safeName = sanitizeSafeEntryName(item.name, fallback = "preview")
         val outFile = File(sessionDir, safeName)
         try {
-            val masterKey = crypto.getOrCreateMasterKey(vaultDir)
+            val masterKey = crypto.requireUnlockedMasterKey()
             FileOutputStream(outFile).use { fout ->
                 crypto.decryptFileToStream(
                     sourceFile = blobFile,
@@ -1490,7 +1363,7 @@ class CryptedRepository(
     // region Delete, Backup & Helpers
 
     suspend fun deleteEncryptedItems(itemIds: Set<String>): Int = withContext(Dispatchers.IO) {
-        val masterKey = crypto.getOrCreateMasterKey(vaultDir)
+        val masterKey = crypto.requireUnlockedMasterKey()
         val currentList = _items.value.toMutableList()
         var deleted = 0
         itemIds.forEach { id ->
@@ -1515,7 +1388,7 @@ class CryptedRepository(
     }
 
     suspend fun exportEncryptedBackup(output: OutputStream, password: CharArray): CryptedBackupResult {
-        val masterKey = crypto.getOrCreateMasterKey(vaultDir)
+        val masterKey = crypto.requireUnlockedMasterKey()
         val res = CryptedBackupHelper.exportBackup(
             output = output,
             backupPassword = password,
@@ -1536,7 +1409,7 @@ class CryptedRepository(
     }
 
     suspend fun importEncryptedBackup(input: InputStream, password: CharArray): CryptedBackupResult {
-        val masterKey = crypto.getOrCreateMasterKey(vaultDir)
+        val masterKey = crypto.requireUnlockedMasterKey()
         return CryptedBackupHelper.importBackup(
             input = input,
             backupPassword = password,
@@ -1656,8 +1529,6 @@ class CryptedRepository(
         private const val JOURNAL_FILE_NAME = "journal.enc"
         private const val INDEX_AAD = "LINKUP_CRYPTED_INDEX_V1"
         private const val JOURNAL_AAD = "LINKUP_CRYPTED_JOURNAL_V1"
-        const val MAX_FAILED_ATTEMPTS = 5
-        private const val BASE_LOCKOUT_MS = 30_000L
-        private const val MAX_LOCKOUT_MS = 5 * 60_000L
+        private const val AUTH_MODE_FINGERPRINT_ONLY = "FINGERPRINT_ONLY"
     }
 }

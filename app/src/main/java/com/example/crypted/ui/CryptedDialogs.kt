@@ -54,7 +54,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.crypted.model.CryptedAuthMethod
 import com.example.crypted.model.CryptedItem
 import com.example.crypted.model.CryptedLockTimeout
 import com.example.crypted.model.CryptedPendingImport
@@ -131,7 +130,7 @@ fun CryptedImportConfirmDialog(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Total: ${formatByteSize(totalSize)}. Each file will be encrypted with AES-256-GCM and fully verified before CRYPTED attempts to remove the original copy. If Android blocks removing an original, you will be clearly notified.",
+                    text = "Total: ${formatByteSize(totalSize)}. Each file will be encrypted with AES-256-GCM and fully verified before being added to CRYPTED. Original files will NOT be deleted automatically.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -301,11 +300,7 @@ fun CryptedDeleteConfirmDialog(
 fun CryptedSecureSettingsDialog(
     settings: CryptedSettings,
     stats: CryptedStorageStats,
-    biometricAvailable: Boolean,
-    onToggleBiometric: (Boolean) -> Unit,
-    onToggleLockOnBackground: (Boolean) -> Unit,
     onChangeTimeout: (CryptedLockTimeout) -> Unit,
-    onOpenChangeCredential: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onDismiss: () -> Unit
@@ -350,38 +345,21 @@ fun CryptedSecureSettingsDialog(
                     }
                 }
 
-                if (biometricAvailable) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Fingerprint Unlock", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            Text("Require biometrics or credential", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked = settings.biometricEnabled,
-                            onCheckedChange = onToggleBiometric,
-                            colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary)
+                        Text("Security Policy (Always Active)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(
+                            text = "• Authentication: Strong fingerprint only (no PIN/password)\n• Encryption: Android Keystore + AES-256-GCM\n• Background lock: Always enabled (wipes temp previews)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Lock on Background", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                        Text("Lock & wipe temp previews when leaving LinkUp", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(
-                        checked = settings.lockOnBackground,
-                        onCheckedChange = onToggleLockOnBackground,
-                        colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary)
-                    )
                 }
 
                 Text("Inactivity Auto-Lock", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -401,15 +379,6 @@ fun CryptedSecureSettingsDialog(
                 }
 
                 HorizontalDivider()
-
-                OutlinedButton(
-                    onClick = onOpenChangeCredential,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) {
-                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Change PIN / Password")
-                }
 
                 Text("Offline Backup & Recovery", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 Text(
@@ -512,107 +481,6 @@ fun CryptedBackupPasswordDialog(
             ) {
                 Text(if (isExport) "Export" else "Restore")
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-}
-
-@Composable
-fun CryptedChangeCredentialDialog(
-    onConfirm: (current: String, newSecret: String, method: CryptedAuthMethod) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var current by remember { mutableStateOf("") }
-    var method by remember { mutableStateOf(CryptedAuthMethod.PIN) }
-    var newSecret by remember { mutableStateOf("") }
-    var confirmNew by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        titleContentColor = MaterialTheme.colorScheme.onSurface,
-        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        title = { Text("Change PIN / Password", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = current,
-                    onValueChange = { current = it; error = null },
-                    label = { Text("Current PIN / Password") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = method == CryptedAuthMethod.PIN,
-                        onClick = { method = CryptedAuthMethod.PIN; newSecret = ""; confirmNew = "" },
-                        label = { Text("PIN") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
-                            selectedLabelColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                    FilterChip(
-                        selected = method == CryptedAuthMethod.PASSWORD,
-                        onClick = { method = CryptedAuthMethod.PASSWORD; newSecret = ""; confirmNew = "" },
-                        label = { Text("Password") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
-                            selectedLabelColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                }
-                OutlinedTextField(
-                    value = newSecret,
-                    onValueChange = {
-                        newSecret = if (method == CryptedAuthMethod.PIN) it.filter { c -> c.isDigit() }.take(12) else it
-                        error = null
-                    },
-                    label = { Text(if (method == CryptedAuthMethod.PIN) "New PIN (4–12 digits)" else "New Password (6+)") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = confirmNew,
-                    onValueChange = {
-                        confirmNew = if (method == CryptedAuthMethod.PIN) it.filter { c -> c.isDigit() }.take(12) else it
-                        error = null
-                    },
-                    label = { Text("Confirm New") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (error != null) {
-                    Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                onClick = {
-                    if (newSecret != confirmNew) {
-                        error = "New entries do not match."
-                    } else if (method == CryptedAuthMethod.PIN && newSecret.length !in 4..12) {
-                        error = "PIN must be 4–12 digits."
-                    } else if (method == CryptedAuthMethod.PASSWORD && newSecret.length < 6) {
-                        error = "Password must be at least 6 characters."
-                    } else {
-                        onConfirm(current, newSecret, method)
-                    }
-                }
-            ) { Text("Update") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }

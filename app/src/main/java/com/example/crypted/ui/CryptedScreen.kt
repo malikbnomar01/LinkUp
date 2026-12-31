@@ -114,8 +114,10 @@ import com.example.ui.theme.LightWarning
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalIsGoldenTheme
 import com.example.ui.theme.VipGold
+import com.example.crypted.crypto.CryptedCryptoEngine
 import com.example.util.BiometricAuthHelper
 import com.example.util.LocalAppPreferences
+import com.example.util.StrongFingerprintAuthResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -125,7 +127,7 @@ import java.util.Date
 /**
  * Main CRYPTED screen:
  * - Strictly VIP-exclusive (expired VIP members NEVER lose data, but cannot access/encrypt/decrypt).
- * - Non-bypassable authentication (PIN, password, or fingerprint).
+ * - Strictly fingerprint-only authentication (BIOMETRIC_STRONG + Android Keystore).
  * - Honors Stealth Privacy Mode for FLAG_SECURE (prevents screenshots & recents thumbnail leaks when enabled).
  * - Background & inactivity auto-lock wipes decrypted temporary previews immediately.
  * - Offline-first: zero internet calls, zero cloud uploads, zero external media leakage.
@@ -158,7 +160,6 @@ fun CryptedScreen(
     var activeViewerItem by remember { mutableStateOf<Pair<CryptedItem, File>?>(null) }
 
     val latestStealth by rememberUpdatedState(stealthPrivacyMode)
-    val latestSettings by rememberUpdatedState(settings)
 
     // Honor Stealth Privacy Mode for FLAG_SECURE so screen-streaming/mirroring displays
     // do not render CRYPTED as a completely black page when Stealth Mode is off.
@@ -193,10 +194,10 @@ fun CryptedScreen(
         }
     }
 
-    // Auto-lock when app moves to background
+    // Always auto-lock when app moves to background
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && latestSettings.lockOnBackground) {
+            if (event == Lifecycle.Event.ON_STOP) {
                 activeViewerItem?.second?.let { repository.wipeTempFile(it) }
                 activeViewerItem = null
                 isUnlocked = false
@@ -264,40 +265,61 @@ fun CryptedScreen(
     var currentFolderId by remember { mutableStateOf<String?>(null) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showSortMenu by remember { mutableStateOf(false) }
-    var showImportMenu by remember { mutableStateOf(false) }
+    var showInternalBrowser by remember { mutableStateOf(false) }
     var pendingImportList by remember { mutableStateOf<List<CryptedPendingImport>?>(null) }
     var restoreTargets by remember { mutableStateOf<List<CryptedItem>?>(null) }
     var restoreDestUri by remember { mutableStateOf<Uri?>(null) }
     var deleteTargets by remember { mutableStateOf<List<CryptedItem>?>(null) }
     var showSettingsDialog by remember { mutableStateOf(false) }
-    var showChangeCredentialDialog by remember { mutableStateOf(false) }
     var warningItemDialog by remember { mutableStateOf<CryptedItem?>(null) }
     var pendingBackupExport by remember { mutableStateOf<String?>(null) } // holds password until picker returns
     var pendingBackupImport by remember { mutableStateOf<String?>(null) }
     var showBackupExportPassword by remember { mutableStateOf(false) }
     var showBackupImportPassword by remember { mutableStateOf(false) }
 
-    val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            scope.launch {
-                val inspected = uris.mapNotNull { repository.inspectUriForImport(it) }
-                if (inspected.isNotEmpty()) pendingImportList = inspected
-            }
+    fun requireStrongFingerprint(
+        title: String,
+        subtitle: String,
+        onVerified: () -> Unit
+    ) {
+        val unwrapRes = repository.crypto.createUnwrapCipher(repository.vaultDir)
+        if (unwrapRes !is CryptedCryptoEngine.KeyCipherResult.Ready) {
+            onShowMessage("Fingerprint verification is required to access encrypted content.")
+            return
         }
-    }
-
-    val folderImportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val inspected = repository.inspectTreeUriForImport(uri)
-                if (inspected != null) pendingImportList = listOf(inspected)
-                else onShowMessage("Could not inspect selected folder.")
+        BiometricAuthHelper.authenticateStrongFingerprint(
+            context = context,
+            title = title,
+            subtitle = subtitle,
+            negativeButtonText = "Cancel",
+            cipher = unwrapRes.cipher,
+            onResult = { authResult ->
+                when (authResult) {
+                    is StrongFingerprintAuthResult.Succeeded -> {
+                        val authedCipher = authResult.cipher
+                        if (authedCipher == null) {
+                            onShowMessage("Fingerprint key verification failed. Access denied.")
+                            return@authenticateStrongFingerprint
+                        }
+                        scope.launch {
+                            val unlockRes = repository.unlockFingerprintVault(authedCipher)
+                            if (unlockRes.isSuccess) {
+                                lastInteractionMs = System.currentTimeMillis()
+                                onVerified()
+                            } else {
+                                onShowMessage(unlockRes.exceptionOrNull()?.message ?: "Could not verify fingerprint key.")
+                            }
+                        }
+                    }
+                    StrongFingerprintAuthResult.Cancelled -> {
+                        // Cancelled never grants access to protected content
+                    }
+                    is StrongFingerprintAuthResult.Failed -> {
+                        onShowMessage(authResult.message)
+                    }
+                }
             }
-        }
+        )
     }
 
     val restoreDestPickerLauncher = rememberLauncherForActivityResult(
@@ -365,6 +387,25 @@ fun CryptedScreen(
         }
     }
 
+    // Internal LinkUp file & folder browser overlay for Import
+    if (showInternalBrowser) {
+        CryptedFileBrowserScreen(
+            onConfirmSelection = { chosenFiles ->
+                showInternalBrowser = false
+                scope.launch {
+                    val inspected = chosenFiles.mapNotNull { repository.inspectFileForImport(it) }
+                    if (inspected.isNotEmpty()) {
+                        pendingImportList = inspected
+                    } else {
+                        onShowMessage("No readable files or folders were selected.")
+                    }
+                }
+            },
+            onCancel = { showInternalBrowser = false }
+        )
+        return
+    }
+
     // Active viewer overlay (strictly in-app, wipes temp on close)
     activeViewerItem?.let { (item, tempFile) ->
         CryptedInternalViewerOverlay(
@@ -377,8 +418,13 @@ fun CryptedScreen(
             onRequestDecrypt = {
                 repository.wipeTempFile(tempFile)
                 activeViewerItem = null
-                restoreTargets = listOf(item)
-                restoreDestUri = null
+                requireStrongFingerprint(
+                    title = "Decrypt & Restore",
+                    subtitle = "Verify your fingerprint to decrypt \"${item.name}\""
+                ) {
+                    restoreTargets = listOf(item)
+                    restoreDestUri = null
+                }
             }
         )
         return
@@ -539,41 +585,26 @@ fun CryptedScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box {
-                Button(
-                    onClick = { showImportMenu = true },
-                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("crypted_import_button")
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Import", fontWeight = FontWeight.Bold)
-                }
-                DropdownMenu(expanded = showImportMenu, onDismissRequest = { showImportMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Import Files (Images, Videos, Music, Docs…)") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, contentDescription = null) },
-                        onClick = {
-                            showImportMenu = false
-                            filePickerLauncher.launch(arrayOf("*/*"))
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Import Entire Folder") },
-                        leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
-                        onClick = {
-                            showImportMenu = false
-                            folderImportLauncher.launch(null)
-                        }
-                    )
-                }
+            Button(
+                onClick = { showInternalBrowser = true },
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("crypted_import_button")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Import", fontWeight = FontWeight.Bold)
             }
 
             OutlinedButton(
                 onClick = {
                     if (selectedItems.isNotEmpty()) {
-                        restoreTargets = selectedItems
-                        restoreDestUri = null
+                        requireStrongFingerprint(
+                            title = "Decrypt & Restore",
+                            subtitle = "Verify your fingerprint to decrypt ${selectedItems.size} item(s)"
+                        ) {
+                            restoreTargets = selectedItems
+                            restoreDestUri = null
+                        }
                     } else {
                         onShowMessage("Select one or more items to decrypt and restore.")
                     }
@@ -742,12 +773,17 @@ fun CryptedScreen(
                     currentFolderId = item.id
                     selectedIds = emptySet()
                 } else {
-                    scope.launch {
-                        val res = repository.materializeTempFileForViewing(item)
-                        res.onSuccess { tempFile ->
-                            activeViewerItem = item to tempFile
-                        }.onFailure { err ->
-                            onShowMessage("Could not open item: ${err.message ?: "Decryption error"}")
+                    requireStrongFingerprint(
+                        title = "Open Encrypted Item",
+                        subtitle = "Verify your fingerprint to view \"${item.name}\""
+                    ) {
+                        scope.launch {
+                            val res = repository.materializeTempFileForViewing(item)
+                            res.onSuccess { tempFile ->
+                                activeViewerItem = item to tempFile
+                            }.onFailure { err ->
+                                onShowMessage("Could not open item: ${err.message ?: "Decryption error"}")
+                            }
                         }
                     }
                 }
@@ -855,8 +891,7 @@ fun CryptedScreen(
                     )
                     val summary = buildString {
                         append("Encrypted ${res.succeeded} item(s)")
-                        if (res.originalsRemoved > 0) append(" • ${res.originalsRemoved} original(s) removed")
-                        if (res.originalsStillExist > 0) append(" • ${res.originalsStillExist} original(s) still exist")
+                        if (res.originalsStillExist > 0) append(" • Originals kept untouched")
                         if (res.duplicatesSkipped > 0) append(" • ${res.duplicatesSkipped} duplicate(s) skipped")
                         if (res.failed > 0) append(" • ${res.failed} failed")
                     }
@@ -902,10 +937,15 @@ fun CryptedScreen(
             items = targets,
             onConfirm = {
                 deleteTargets = null
-                scope.launch {
-                    val count = repository.deleteEncryptedItems(targets.map { it.id }.toSet())
-                    selectedIds = emptySet()
-                    onShowMessage("Deleted $count encrypted item(s).")
+                requireStrongFingerprint(
+                    title = "Confirm Delete",
+                    subtitle = "Verify your fingerprint to delete ${targets.size} encrypted item(s)"
+                ) {
+                    scope.launch {
+                        val count = repository.deleteEncryptedItems(targets.map { it.id }.toSet())
+                        selectedIds = emptySet()
+                        onShowMessage("Deleted $count encrypted item(s).")
+                    }
                 }
             },
             onDismiss = { deleteTargets = null }
@@ -916,37 +956,26 @@ fun CryptedScreen(
         CryptedSecureSettingsDialog(
             settings = settings,
             stats = stats,
-            biometricAvailable = BiometricAuthHelper.getHardwareCapabilities(context).canUseAnyBiometric,
-            onToggleBiometric = { repository.updateSettings(biometricEnabled = it) },
-            onToggleLockOnBackground = { repository.updateSettings(lockOnBackground = it) },
             onChangeTimeout = { repository.updateSettings(autoLockTimeout = it) },
-            onOpenChangeCredential = {
-                showSettingsDialog = false
-                showChangeCredentialDialog = true
-            },
             onExportBackup = {
                 showSettingsDialog = false
-                showBackupExportPassword = true
+                requireStrongFingerprint(
+                    title = "Export Encrypted Backup",
+                    subtitle = "Verify your fingerprint to export your vault"
+                ) {
+                    showBackupExportPassword = true
+                }
             },
             onImportBackup = {
                 showSettingsDialog = false
-                showBackupImportPassword = true
-            },
-            onDismiss = { showSettingsDialog = false }
-        )
-    }
-
-    if (showChangeCredentialDialog) {
-        CryptedChangeCredentialDialog(
-            onConfirm = { current, newSecret, method ->
-                showChangeCredentialDialog = false
-                scope.launch {
-                    val res = repository.changeCredentials(current.toCharArray(), newSecret.toCharArray(), method)
-                    res.onSuccess { onShowMessage("PIN/Password updated securely.") }
-                        .onFailure { onShowMessage(it.message ?: "Could not update credential.") }
+                requireStrongFingerprint(
+                    title = "Restore Encrypted Backup",
+                    subtitle = "Verify your fingerprint to import a backup"
+                ) {
+                    showBackupImportPassword = true
                 }
             },
-            onDismiss = { showChangeCredentialDialog = false }
+            onDismiss = { showSettingsDialog = false }
         )
     }
 

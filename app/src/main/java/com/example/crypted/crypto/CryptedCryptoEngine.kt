@@ -3,9 +3,9 @@ package com.example.crypted.crypto
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import com.example.crypted.model.CryptedAuthMethod
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -43,16 +43,16 @@ import javax.crypto.spec.SecretKeySpec
  * - Uses Cipher.doFinal per chunk (never CipherInputStream) so any 1-bit tamper
  *   throws AEADBadTagException immediately.
  * - Computes and verifies SHA-256 digest + exact plaintext byte count.
- * - Wraps the 256-bit vault master DEK using Android Keystore (Hardware-backed
- *   when available). In JVM unit tests without AndroidKeyStore, falls back to
- *   an app-private wrapped key file inside filesDir only when the AndroidKeyStore
- *   provider is unavailable.
- * - Hashes PIN/password/recovery codes with salted PBKDF2WithHmacSHA256 (120,000
- *   iterations) and compares using MessageDigest.isEqual (constant-time).
+ * - Wraps the 256-bit vault master DEK strictly with an Android Keystore key
+ *   configured for BIOMETRIC_STRONG authentication (`setUserAuthenticationRequired(true)`,
+ *   `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG)`, and
+ *   `setInvalidatedByBiometricEnrollment(true)`).
+ * - Never writes plaintext encryption keys to preferences or files.
  */
 class CryptedCryptoEngine(
     private val context: Context? = null,
-    private val vaultDir: File? = null
+    private val vaultDir: File? = null,
+    private val testKeyOverride: ByteArray? = null
 ) {
 
     data class EncryptedFileResult(
@@ -68,12 +68,12 @@ class CryptedCryptoEngine(
         val chunkCount: Int
     )
 
-    data class PasswordHashRecord(
-        val method: CryptedAuthMethod,
-        val saltBase64: String,
-        val hashBase64: String,
-        val iterations: Int
-    )
+    sealed class KeyCipherResult {
+        data class Ready(val cipher: Cipher, val isLegacyMigration: Boolean = false) : KeyCipherResult()
+        data object KeyMissing : KeyCipherResult()
+        data object KeyInvalidated : KeyCipherResult()
+        data class Error(val message: String) : KeyCipherResult()
+    }
 
     private val secureRandom = SecureRandom()
 
@@ -83,44 +83,6 @@ class CryptedCryptoEngine(
     private fun randomBytes(count: Int): ByteArray = ByteArray(count).also { secureRandom.nextBytes(it) }
 
     fun generateSalt(length: Int = SALT_SIZE_BYTES): ByteArray = randomBytes(length)
-
-    fun generateRecoveryCode(): String {
-        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        val groups = (0 until 6).map {
-            (0 until 4).map { alphabet[secureRandom.nextInt(alphabet.length)] }.joinToString("")
-        }
-        return groups.joinToString("-")
-    }
-
-    fun normalizeRecoveryCode(code: String): String =
-        code.uppercase().replace("-", "").replace(" ", "").trim()
-
-    fun hashSecret(secret: CharArray, method: CryptedAuthMethod, iterations: Int = PBKDF2_ITERATIONS): PasswordHashRecord {
-        val salt = generateSalt()
-        val derived = derivePbkdf2Key(secret, salt, iterations, KEY_SIZE_BITS)
-        return try {
-            PasswordHashRecord(
-                method = method,
-                saltBase64 = Base64.encodeToString(salt, Base64.NO_WRAP),
-                hashBase64 = Base64.encodeToString(derived, Base64.NO_WRAP),
-                iterations = iterations
-            )
-        } finally {
-            Arrays.fill(derived, 0.toByte())
-        }
-    }
-
-    fun verifySecret(secret: CharArray, record: PasswordHashRecord): Boolean {
-        if (record.iterations < 10_000) return false
-        val salt = decodeBase64(record.saltBase64) ?: return false
-        val expected = decodeBase64(record.hashBase64) ?: return false
-        val actual = derivePbkdf2Key(secret, salt, record.iterations, expected.size * 8)
-        return try {
-            MessageDigest.isEqual(actual, expected)
-        } finally {
-            Arrays.fill(actual, 0.toByte())
-        }
-    }
 
     fun deriveKeyFromPassword(password: CharArray, salt: ByteArray, iterations: Int = PBKDF2_ITERATIONS): ByteArray =
         derivePbkdf2Key(password, salt, iterations, KEY_SIZE_BITS)
@@ -135,52 +97,199 @@ class CryptedCryptoEngine(
         }
     }
 
+    fun hasWrappedMasterKey(storageDir: File): Boolean =
+        File(storageDir, MASTER_KEY_FILE).exists()
+
+    @Synchronized
+    fun isUnlocked(): Boolean = cachedMasterKey != null
+
+    @Synchronized
+    fun requireUnlockedMasterKey(): ByteArray {
+        return cachedMasterKey?.copyOf()
+            ?: throw SecurityException("Crypted is locked. Fingerprint authentication is required.")
+    }
+
     /**
-     * Loads or initializes the 256-bit vault master DEK wrapped by Android Keystore.
+     * Prepares a BIOMETRIC_STRONG-bound ENCRYPT Cipher to wrap a fresh 256-bit vault DEK
+     * during first-time fingerprint setup. Must be passed into BiometricPrompt.CryptoObject.
+     */
+    fun createWrapCipher(forceRecreateKey: Boolean = false): KeyCipherResult {
+        if (testKeyOverride != null) {
+            return try {
+                val cipher = Cipher.getInstance(CIPHER_TRANSFORM)
+                cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(testKeyOverride, "AES"))
+                KeyCipherResult.Ready(cipher)
+            } catch (e: Exception) {
+                KeyCipherResult.Error(e.message ?: "Unable to prepare encryption key.")
+            }
+        }
+        return try {
+            val ksKey = getOrCreateBiometricKeystoreKey(forceRecreate = forceRecreateKey)
+                ?: return KeyCipherResult.Error("Hardware-backed Android Keystore is unavailable on this device.")
+            val cipher = Cipher.getInstance(CIPHER_TRANSFORM)
+            cipher.init(Cipher.ENCRYPT_MODE, ksKey)
+            KeyCipherResult.Ready(cipher)
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            KeyCipherResult.KeyInvalidated
+        } catch (e: Exception) {
+            KeyCipherResult.Error(e.message ?: "Unable to initialize fingerprint-protected encryption key.")
+        }
+    }
+
+    /**
+     * Prepares a BIOMETRIC_STRONG-bound DECRYPT Cipher to unwrap master.key.enc.
+     * Detects biometric enrollment invalidation explicitly without deleting any encrypted data.
+     */
+    fun createUnwrapCipher(storageDir: File): KeyCipherResult {
+        val wrappedFile = File(storageDir, MASTER_KEY_FILE)
+        if (!wrappedFile.exists()) return KeyCipherResult.KeyMissing
+        val payload = try {
+            wrappedFile.readBytes()
+        } catch (e: Exception) {
+            return KeyCipherResult.Error(e.message ?: "Unable to read encrypted key record.")
+        }
+        if (payload.size < 2 + NONCE_SIZE_BYTES + GCM_TAG_BYTES) {
+            return KeyCipherResult.Error("Encrypted master key record is truncated.")
+        }
+        val mode = payload[0]
+        val ivLen = payload[1].toInt() and 0xFF
+        if (ivLen !in 12..16 || payload.size < 2 + ivLen + GCM_TAG_BYTES) {
+            return KeyCipherResult.Error("Encrypted master key record is corrupted.")
+        }
+        val iv = payload.copyOfRange(2, 2 + ivLen)
+
+        if (testKeyOverride != null) {
+            return try {
+                val cipher = Cipher.getInstance(CIPHER_TRANSFORM)
+                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(testKeyOverride, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
+                KeyCipherResult.Ready(cipher, isLegacyMigration = mode == WRAP_MODE_LEGACY_KEYSTORE)
+            } catch (e: Exception) {
+                KeyCipherResult.Error(e.message ?: "Unable to initialize test decrypt cipher.")
+            }
+        }
+
+        return when (mode) {
+            WRAP_MODE_BIOMETRIC_KEYSTORE -> {
+                try {
+                    val ksKey = getExistingKeystoreKey(BIOMETRIC_KEYSTORE_ALIAS)
+                        ?: return KeyCipherResult.KeyInvalidated
+                    val cipher = Cipher.getInstance(CIPHER_TRANSFORM)
+                    cipher.init(Cipher.DECRYPT_MODE, ksKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+                    KeyCipherResult.Ready(cipher, isLegacyMigration = false)
+                } catch (_: KeyPermanentlyInvalidatedException) {
+                    KeyCipherResult.KeyInvalidated
+                } catch (e: Exception) {
+                    KeyCipherResult.Error(e.message ?: "Unable to unlock fingerprint-protected key.")
+                }
+            }
+            WRAP_MODE_LEGACY_KEYSTORE -> {
+                // Existing encrypted vaults created before the v2 fingerprint-only upgrade:
+                // verify with BIOMETRIC_STRONG first, then unwrap using the legacy alias.
+                try {
+                    val legacyKey = getExistingKeystoreKey(LEGACY_KEYSTORE_ALIAS)
+                        ?: return KeyCipherResult.Error("Legacy vault key is no longer available in device keystore.")
+                    val cipher = Cipher.getInstance(CIPHER_TRANSFORM)
+                    cipher.init(Cipher.DECRYPT_MODE, legacyKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+                    KeyCipherResult.Ready(cipher, isLegacyMigration = true)
+                } catch (_: KeyPermanentlyInvalidatedException) {
+                    KeyCipherResult.KeyInvalidated
+                } catch (e: Exception) {
+                    KeyCipherResult.Error(e.message ?: "Unable to access legacy vault key.")
+                }
+            }
+            else -> KeyCipherResult.Error("Unsupported encrypted key format.")
+        }
+    }
+
+    /**
+     * Generates a fresh 256-bit vault DEK, wraps it using the BiometricPrompt-authenticated
+     * ENCRYPT [authenticatedCipher], persists master.key.enc, and keeps the DEK in memory
+     * until lock/background.
      */
     @Synchronized
-    fun getOrCreateMasterKey(storageDir: File): ByteArray {
-        cachedMasterKey?.let { return it.copyOf() }
+    fun initAndStoreMasterKey(storageDir: File, authenticatedCipher: Cipher): ByteArray {
         storageDir.mkdirs()
         val wrappedFile = File(storageDir, MASTER_KEY_FILE)
-        val existing = if (wrappedFile.exists()) {
-            val payload = wrappedFile.readBytes()
-            unwrapWithKeystore(payload, storageDir)
-        } else {
-            null
-        }
-        if (existing != null && existing.size == KEY_SIZE_BYTES) {
-            cachedMasterKey = existing.copyOf()
-            return existing
-        }
-        if (wrappedFile.exists()) {
-            // Do not silently destroy an existing wrapped key if keystore failed unexpectedly
-            throw IOException("Unable to unlock existing encryption key from device keystore.")
-        }
         val freshKey = randomBytes(KEY_SIZE_BYTES)
-        val wrapped = wrapWithKeystore(freshKey, storageDir)
+        val wrapped = wrapWithCipher(freshKey, authenticatedCipher, WRAP_MODE_BIOMETRIC_KEYSTORE)
         atomicWriteBytes(wrappedFile, wrapped)
+        cachedMasterKey?.let { Arrays.fill(it, 0.toByte()) }
         cachedMasterKey = freshKey.copyOf()
         return freshKey
     }
 
     /**
-     * Replaces the wrapped master key inside storageDir (used during verified backup recovery).
+     * Unwraps master.key.enc using the BiometricPrompt-authenticated DECRYPT [authenticatedCipher].
      */
     @Synchronized
-    fun installMasterKey(storageDir: File, masterKey: ByteArray) {
+    fun unlockMasterKey(storageDir: File, authenticatedCipher: Cipher): ByteArray {
+        val wrappedFile = File(storageDir, MASTER_KEY_FILE)
+        if (!wrappedFile.exists()) {
+            throw IOException("Vault master key record is missing.")
+        }
+        val payload = wrappedFile.readBytes()
+        if (payload.size < 2 + NONCE_SIZE_BYTES + GCM_TAG_BYTES) {
+            throw IOException("Vault master key record is truncated.")
+        }
+        val mode = payload[0]
+        val ivLen = payload[1].toInt() and 0xFF
+        if (ivLen !in 12..16 || payload.size < 2 + ivLen + GCM_TAG_BYTES) {
+            throw IOException("Vault master key record is corrupted.")
+        }
+        if (mode != WRAP_MODE_BIOMETRIC_KEYSTORE && mode != WRAP_MODE_LEGACY_KEYSTORE) {
+            throw IOException("Unsupported encrypted key format.")
+        }
+        val ct = payload.copyOfRange(2 + ivLen, payload.size)
+        authenticatedCipher.updateAAD(KEYSTORE_WRAP_AAD)
+        val unwrapped = authenticatedCipher.doFinal(ct)
+        if (unwrapped.size != KEY_SIZE_BYTES) {
+            throw IOException("Unwrapped vault master key has an invalid length.")
+        }
+        cachedMasterKey?.let { Arrays.fill(it, 0.toByte()) }
+        cachedMasterKey = unwrapped.copyOf()
+        return unwrapped
+    }
+
+    /**
+     * Re-wraps the already-unlocked master DEK under the BIOMETRIC_STRONG Keystore key
+     * (used to upgrade legacy vaults after fingerprint authentication or restore from backup).
+     */
+    @Synchronized
+    fun rewrapMasterKeyWithCipher(storageDir: File, masterKey: ByteArray, authenticatedEncryptCipher: Cipher) {
         require(masterKey.size == KEY_SIZE_BYTES) { "Master key must be 256 bits." }
         storageDir.mkdirs()
-        val wrapped = wrapWithKeystore(masterKey, storageDir)
+        val wrapped = wrapWithCipher(masterKey, authenticatedEncryptCipher, WRAP_MODE_BIOMETRIC_KEYSTORE)
         atomicWriteBytes(File(storageDir, MASTER_KEY_FILE), wrapped)
         cachedMasterKey?.let { Arrays.fill(it, 0.toByte()) }
         cachedMasterKey = masterKey.copyOf()
     }
 
+    /**
+     * Clears the in-memory vault master key immediately on lock or backgrounding.
+     */
     @Synchronized
     fun clearMemoryKey() {
         cachedMasterKey?.let { Arrays.fill(it, 0.toByte()) }
         cachedMasterKey = null
+    }
+
+    @Synchronized
+    internal fun unlockWithLegacyOrTestKey(storageDir: File): ByteArray {
+        val testKey = testKeyOverride
+            ?: throw SecurityException("Biometric-authenticated cipher is required.")
+        val wrappedFile = File(storageDir, MASTER_KEY_FILE)
+        return if (wrappedFile.exists()) {
+            val payload = wrappedFile.readBytes()
+            val ivLen = payload[1].toInt() and 0xFF
+            val iv = payload.copyOfRange(2, 2 + ivLen)
+            val cipher = Cipher.getInstance(CIPHER_TRANSFORM)
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(testKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
+            unlockMasterKey(storageDir, cipher)
+        } else {
+            val cipher = Cipher.getInstance(CIPHER_TRANSFORM)
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(testKey, "AES"))
+            initAndStoreMasterKey(storageDir, cipher)
+        }
     }
 
     /**
@@ -537,84 +646,57 @@ class CryptedCryptoEngine(
         }.array()
     }
 
-    private fun wrapWithKeystore(plainKey: ByteArray, storageDir: File): ByteArray {
-        val ksKey = getOrCreateAndroidKeystoreKey()
-        if (ksKey != null) {
-            val cipher = Cipher.getInstance(CIPHER_TRANSFORM)
-            cipher.init(Cipher.ENCRYPT_MODE, ksKey)
-            cipher.updateAAD(KEYSTORE_WRAP_AAD)
-            val iv = cipher.iv
-            val ct = cipher.doFinal(plainKey)
-            return ByteBuffer.allocate(1 + 1 + iv.size + ct.size).apply {
-                put(WRAP_MODE_ANDROID_KEYSTORE)
-                put(iv.size.toByte())
-                put(iv)
-                put(ct)
-            }.array()
-        }
-        // Fallback strictly for non-Keystore JVM unit tests (Robolectric)
-        val localKey = getOrCreateFallbackKey(storageDir)
-        val iv = randomBytes(NONCE_SIZE_BYTES)
-        val cipher = Cipher.getInstance(CIPHER_TRANSFORM)
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(localKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
+    private fun wrapWithCipher(plainKey: ByteArray, cipher: Cipher, modeByte: Byte): ByteArray {
+        val iv = cipher.iv ?: throw IOException("Encryption cipher missing generated IV.")
         cipher.updateAAD(KEYSTORE_WRAP_AAD)
         val ct = cipher.doFinal(plainKey)
         return ByteBuffer.allocate(1 + 1 + iv.size + ct.size).apply {
-            put(WRAP_MODE_LOCAL_FALLBACK)
+            put(modeByte)
             put(iv.size.toByte())
             put(iv)
             put(ct)
         }.array()
     }
 
-    private fun unwrapWithKeystore(payload: ByteArray, storageDir: File): ByteArray? {
-        if (payload.size < 2 + NONCE_SIZE_BYTES + GCM_TAG_BYTES) return null
-        val buf = ByteBuffer.wrap(payload)
-        val mode = buf.get()
-        val ivLen = buf.get().toInt() and 0xFF
-        if (ivLen !in 12..16 || buf.remaining() < ivLen + GCM_TAG_BYTES) return null
-        val iv = ByteArray(ivLen).also { buf.get(it) }
-        val ct = ByteArray(buf.remaining()).also { buf.get(it) }
+    private fun getExistingKeystoreKey(alias: String): SecretKey? {
         return try {
-            when (mode) {
-                WRAP_MODE_ANDROID_KEYSTORE -> {
-                    val ksKey = getOrCreateAndroidKeystoreKey() ?: return null
-                    val cipher = Cipher.getInstance(CIPHER_TRANSFORM)
-                    cipher.init(Cipher.DECRYPT_MODE, ksKey, GCMParameterSpec(GCM_TAG_BITS, iv))
-                    cipher.updateAAD(KEYSTORE_WRAP_AAD)
-                    cipher.doFinal(ct)
-                }
-                WRAP_MODE_LOCAL_FALLBACK -> {
-                    val localKey = readFallbackKey(storageDir) ?: return null
-                    val cipher = Cipher.getInstance(CIPHER_TRANSFORM)
-                    cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(localKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
-                    cipher.updateAAD(KEYSTORE_WRAP_AAD)
-                    cipher.doFinal(ct)
-                }
-                else -> null
-            }
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE_PROVIDER)
+            ks.load(null)
+            ks.getKey(alias, null) as? SecretKey
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun getOrCreateAndroidKeystoreKey(): SecretKey? {
+    private fun getOrCreateBiometricKeystoreKey(forceRecreate: Boolean = false): SecretKey? {
         return try {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE_PROVIDER)
             ks.load(null)
-            val existing = ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey
-            if (existing != null) return existing
+            if (forceRecreate && ks.containsAlias(BIOMETRIC_KEYSTORE_ALIAS)) {
+                ks.deleteEntry(BIOMETRIC_KEYSTORE_ALIAS)
+            }
+            val existing = ks.getKey(BIOMETRIC_KEYSTORE_ALIAS, null) as? SecretKey
+            if (existing != null && !forceRecreate) return existing
+
             val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE_PROVIDER)
             val builder = KeyGenParameterSpec.Builder(
-                KEYSTORE_ALIAS,
+                BIOMETRIC_KEYSTORE_ALIAS,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(KEY_SIZE_BITS)
                 .setRandomizedEncryptionRequired(true)
+                .setUserAuthenticationRequired(true)
+                .setInvalidatedByBiometricEnrollment(true)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+            } else {
+                @Suppress("DEPRECATION")
+                builder.setUserAuthenticationValidityDurationSeconds(-1)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                // StrongBox is optional; fall back gracefully on devices without StrongBox hardware
                 builder.setIsStrongBoxBacked(false)
             }
             keyGenerator.init(builder.build())
@@ -622,21 +704,6 @@ class CryptedCryptoEngine(
         } catch (_: Exception) {
             null
         }
-    }
-
-    private fun getOrCreateFallbackKey(storageDir: File): ByteArray {
-        val f = File(storageDir, FALLBACK_KEK_FILE)
-        readFallbackKey(storageDir)?.let { return it }
-        val bytes = randomBytes(KEY_SIZE_BYTES)
-        atomicWriteBytes(f, bytes)
-        return bytes
-    }
-
-    private fun readFallbackKey(storageDir: File): ByteArray? {
-        val f = File(storageDir, FALLBACK_KEK_FILE)
-        if (!f.exists()) return null
-        val bytes = f.readBytes()
-        return if (bytes.size == KEY_SIZE_BYTES) bytes else null
     }
 
     fun atomicWriteBytes(target: File, data: ByteArray) {
@@ -679,7 +746,8 @@ class CryptedCryptoEngine(
 
     companion object {
         private const val ANDROID_KEYSTORE_PROVIDER = "AndroidKeyStore"
-        private const val KEYSTORE_ALIAS = "linkup_crypted_master_key_v1"
+        private const val LEGACY_KEYSTORE_ALIAS = "linkup_crypted_master_key_v1"
+        private const val BIOMETRIC_KEYSTORE_ALIAS = "linkup_crypted_strong_bio_key_v2"
         private const val CIPHER_TRANSFORM = "AES/GCM/NoPadding"
         private const val KEY_SIZE_BITS = 256
         private const val KEY_SIZE_BYTES = 32
@@ -699,10 +767,9 @@ class CryptedCryptoEngine(
         private val KEYSTORE_WRAP_AAD = "LINKUP_CRYPTED_DEK_WRAP_V1".toByteArray(StandardCharsets.UTF_8)
         private val RECOVERY_WRAP_AAD = "LINKUP_CRYPTED_RECOVERY_WRAP_V1".toByteArray(StandardCharsets.UTF_8)
 
-        private const val WRAP_MODE_ANDROID_KEYSTORE: Byte = 1
-        private const val WRAP_MODE_LOCAL_FALLBACK: Byte = 2
+        private const val WRAP_MODE_LEGACY_KEYSTORE: Byte = 1
+        private const val WRAP_MODE_BIOMETRIC_KEYSTORE: Byte = 3
 
         private const val MASTER_KEY_FILE = "master.key.enc"
-        private const val FALLBACK_KEK_FILE = ".test_kek"
     }
 }

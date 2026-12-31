@@ -285,10 +285,9 @@ class RecentItemsTrackingTest {
         composeRule.onNodeWithTag("recent_files_select_all_btn").performClick()
         composeRule.onNodeWithText("3 selected").assertIsDisplayed()
 
-        // Switch to Icon View
+        // Switch to Icon View with a single click (no dropdown menu)
         composeRule.onNodeWithTag("recent_files_cancel_selection_btn").performClick()
         composeRule.onNodeWithTag("recent_files_view_mode_button").performClick()
-        composeRule.onNodeWithTag("view_mode_option_icon").performClick()
         composeRule.onNodeWithTag("recent_files_grid").assertIsDisplayed()
     }
 

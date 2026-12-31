@@ -37,6 +37,24 @@ data class BiometricHardwareCapabilities(
         get() = isBiometricEnrolled && (hasAnyHardware || rawCanAuthenticateResult == BiometricManager.BIOMETRIC_SUCCESS)
 }
 
+sealed class StrongFingerprintStatus {
+    data object Ready : StrongFingerprintStatus()
+    data object NoHardware : StrongFingerprintStatus()
+    data object NoneEnrolled : StrongFingerprintStatus()
+    data object HardwareUnavailable : StrongFingerprintStatus()
+    data object SecurityUpdateRequired : StrongFingerprintStatus()
+    data class Unsupported(val reason: String) : StrongFingerprintStatus()
+
+    val isReady: Boolean
+        get() = this is Ready
+}
+
+sealed class StrongFingerprintAuthResult {
+    data class Succeeded(val cipher: javax.crypto.Cipher?) : StrongFingerprintAuthResult()
+    data object Cancelled : StrongFingerprintAuthResult()
+    data class Failed(val message: String, val isLockout: Boolean = false, val isPermanentLockout: Boolean = false, val errorCode: Int = 0) : StrongFingerprintAuthResult()
+}
+
 object BiometricAuthHelper {
 
     @Volatile
@@ -49,6 +67,17 @@ object BiometricAuthHelper {
         onSuccess: () -> Unit,
         onError: (String) -> Unit,
         onCancel: () -> Unit
+    ) -> Unit)? = null
+
+    @Volatile
+    var testStrongFingerprintStatusOverride: StrongFingerprintStatus? = null
+
+    @Volatile
+    var testStrongAuthenticateOverride: ((
+        title: String,
+        subtitle: String,
+        cipher: javax.crypto.Cipher?,
+        onResult: (StrongFingerprintAuthResult) -> Unit
     ) -> Unit)? = null
 
     fun findFragmentActivity(context: Context): FragmentActivity? {
@@ -250,5 +279,201 @@ object BiometricAuthHelper {
         }
 
         prompt.authenticate(promptBuilder.build())
+    }
+
+    /**
+     * Checks strictly for BIOMETRIC_STRONG capability paired with fingerprint hardware.
+     * Never accepts BIOMETRIC_WEAK or DEVICE_CREDENTIAL (PIN, pattern, or password).
+     */
+    fun getStrongFingerprintStatus(context: Context): StrongFingerprintStatus {
+        testStrongFingerprintStatusOverride?.let { return it }
+
+        val pm = context.packageManager
+        val hasFingerprintHardware = pm.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
+        if (!hasFingerprintHardware) {
+            return StrongFingerprintStatus.NoHardware
+        }
+
+        val canAuth = try {
+            BiometricManager.from(context)
+                .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+        } catch (_: Throwable) {
+            return StrongFingerprintStatus.Unsupported("Strong biometric authentication is unavailable on this device.")
+        }
+
+        return when (canAuth) {
+            BiometricManager.BIOMETRIC_SUCCESS -> StrongFingerprintStatus.Ready
+            BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> StrongFingerprintStatus.NoHardware
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> StrongFingerprintStatus.NoneEnrolled
+            BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE -> StrongFingerprintStatus.HardwareUnavailable
+            BiometricManager.BIOMETRIC_ERROR_SECURITY_UPDATE_REQUIRED -> StrongFingerprintStatus.SecurityUpdateRequired
+            else -> StrongFingerprintStatus.Unsupported("Strong fingerprint authentication is not supported on this device.")
+        }
+    }
+
+    /**
+     * Opens system biometric enrollment strictly scoped to BIOMETRIC_STRONG.
+     */
+    fun createStrongFingerprintEnrollIntent(): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Intent(Settings.ACTION_BIOMETRIC_ENROLL).apply {
+                putExtra(
+                    Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED,
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG
+                )
+            }
+        } else {
+            Intent(Settings.ACTION_SECURITY_SETTINGS)
+        }
+    }
+
+    /**
+     * Prompts exclusively with BIOMETRIC_STRONG (never BIOMETRIC_WEAK, never DEVICE_CREDENTIAL).
+     * When [cipher] is provided, wraps it in a BiometricPrompt.CryptoObject so Android Keystore
+     * unlocks the cryptographic key only upon successful strong biometric verification.
+     */
+    fun authenticateStrongFingerprint(
+        context: Context,
+        title: String,
+        subtitle: String,
+        negativeButtonText: String,
+        cipher: javax.crypto.Cipher? = null,
+        onRetryMessage: ((String) -> Unit)? = null,
+        onResult: (StrongFingerprintAuthResult) -> Unit
+    ) {
+        val localized = LocaleHelper.withPersistedLocale(context)
+
+        testStrongAuthenticateOverride?.let { override ->
+            override(title, subtitle, cipher, onResult)
+            return
+        }
+
+        when (val status = getStrongFingerprintStatus(context)) {
+            StrongFingerprintStatus.Ready -> {}
+            StrongFingerprintStatus.NoHardware -> {
+                onResult(StrongFingerprintAuthResult.Failed("This device does not have fingerprint hardware required for Crypted."))
+                return
+            }
+            StrongFingerprintStatus.NoneEnrolled -> {
+                onResult(StrongFingerprintAuthResult.Failed("No fingerprint is enrolled. Please set up a fingerprint in device Settings."))
+                return
+            }
+            StrongFingerprintStatus.HardwareUnavailable -> {
+                onResult(StrongFingerprintAuthResult.Failed("Fingerprint sensor is temporarily unavailable. Please try again."))
+                return
+            }
+            StrongFingerprintStatus.SecurityUpdateRequired -> {
+                onResult(StrongFingerprintAuthResult.Failed("A security update is required before fingerprint authentication can be used."))
+                return
+            }
+            is StrongFingerprintStatus.Unsupported -> {
+                onResult(StrongFingerprintAuthResult.Failed(status.reason))
+                return
+            }
+        }
+
+        val activity = findFragmentActivity(context)
+        if (activity == null) {
+            onResult(StrongFingerprintAuthResult.Failed(localized.getString(R.string.bio_err_no_activity)))
+            return
+        }
+
+        val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val executor = ContextCompat.getMainExecutor(context)
+        val prompt = BiometricPrompt(
+            activity,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (settled.compareAndSet(false, true)) {
+                        val authedCipher = result.cryptoObject?.cipher
+                        if (cipher != null && authedCipher == null) {
+                            onResult(
+                                StrongFingerprintAuthResult.Failed(
+                                    "Hardware-backed fingerprint authentication did not return an unlocked key."
+                                )
+                            )
+                        } else {
+                            onResult(StrongFingerprintAuthResult.Succeeded(authedCipher))
+                        }
+                    }
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (!settled.compareAndSet(false, true)) return
+                    when (errorCode) {
+                        BiometricPrompt.ERROR_NEGATIVE_BUTTON,
+                        BiometricPrompt.ERROR_USER_CANCELED,
+                        BiometricPrompt.ERROR_CANCELED -> {
+                            onResult(StrongFingerprintAuthResult.Cancelled)
+                        }
+                        BiometricPrompt.ERROR_LOCKOUT -> {
+                            onResult(
+                                StrongFingerprintAuthResult.Failed(
+                                    message = "Too many failed fingerprint attempts. Wait a moment and try again.",
+                                    isLockout = true,
+                                    errorCode = errorCode
+                                )
+                            )
+                        }
+                        BiometricPrompt.ERROR_LOCKOUT_PERMANENT -> {
+                            onResult(
+                                StrongFingerprintAuthResult.Failed(
+                                    message = "Fingerprint sensor is locked by Android after too many failed attempts.",
+                                    isLockout = true,
+                                    isPermanentLockout = true,
+                                    errorCode = errorCode
+                                )
+                            )
+                        }
+                        BiometricPrompt.ERROR_NO_BIOMETRICS -> {
+                            onResult(
+                                StrongFingerprintAuthResult.Failed(
+                                    message = "No fingerprint is enrolled. Please add a fingerprint in device Settings.",
+                                    errorCode = errorCode
+                                )
+                            )
+                        }
+                        BiometricPrompt.ERROR_HW_UNAVAILABLE,
+                        BiometricPrompt.ERROR_HW_NOT_PRESENT -> {
+                            onResult(
+                                StrongFingerprintAuthResult.Failed(
+                                    message = "Fingerprint hardware is unavailable.",
+                                    errorCode = errorCode
+                                )
+                            )
+                        }
+                        else -> {
+                            onResult(
+                                StrongFingerprintAuthResult.Failed(
+                                    message = errString.toString().ifBlank { "Fingerprint authentication failed." },
+                                    errorCode = errorCode
+                                )
+                            )
+                        }
+                    }
+                }
+
+                override fun onAuthenticationFailed() {
+                    if (!settled.get()) {
+                        onRetryMessage?.invoke("Fingerprint not recognized. Try again.")
+                    }
+                }
+            }
+        )
+
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setSubtitle(subtitle)
+            .setNegativeButtonText(negativeButtonText)
+            .setConfirmationRequired(true)
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            .build()
+
+        if (cipher != null) {
+            prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+        } else {
+            prompt.authenticate(promptInfo)
+        }
     }
 }

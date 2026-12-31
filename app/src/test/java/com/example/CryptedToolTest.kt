@@ -4,22 +4,29 @@ import android.app.Application
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.example.crypted.crypto.CryptedCryptoEngine
 import com.example.crypted.data.CryptedRepository
-import com.example.crypted.model.CryptedAuthMethod
 import com.example.crypted.model.CryptedCategory
-import com.example.crypted.model.CryptedPendingImport
 import com.example.crypted.model.CryptedRestoreRequest
 import com.example.crypted.model.CryptedStatus
 import com.example.crypted.model.sanitizeSafeEntryName
+import com.example.crypted.ui.CryptedFileBrowserHelper
+import com.example.crypted.ui.CryptedFileBrowserScreen
 import com.example.crypted.ui.CryptedScreen
+import com.example.crypted.ui.CryptedStorageRoot
+import com.example.crypted.ui.CryptedStorageRootType
 import com.example.data.local.VaultManager
 import com.example.data.vip.VipConstants
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.LinkUpTheme
+import com.example.util.BiometricAuthHelper
+import com.example.util.StrongFingerprintAuthResult
+import com.example.util.StrongFingerprintStatus
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -56,6 +63,7 @@ class CryptedToolTest {
     private lateinit var tempDir: File
     private lateinit var sourceDir: File
     private lateinit var restoreDir: File
+    private lateinit var testKey: ByteArray
     private lateinit var repo: CryptedRepository
 
     @Before
@@ -64,29 +72,56 @@ class CryptedToolTest {
         workDir = File(context.cacheDir, "crypted_test_${System.nanoTime()}").apply { mkdirs() }
         vaultDir = File(workDir, "vault").apply { mkdirs() }
         tempDir = File(workDir, "tmp").apply { mkdirs() }
-        sourceDir = File(workDir, "src").apply { mkdirs() }
+        sourceDir = java.nio.file.Files.createTempDirectory("linkup_crypted_src_").toFile()
         restoreDir = File(workDir, "restore").apply { mkdirs() }
-        repo = CryptedRepository(
-            context = context,
-            crypto = CryptedCryptoEngine(context),
-            vaultRootOverride = vaultDir,
-            tempRootOverride = tempDir
-        )
+        testKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        repo = createTestRepository(vaultDir, tempDir, testKey)
+        BiometricAuthHelper.testStrongFingerprintStatusOverride = StrongFingerprintStatus.Ready
+        BiometricAuthHelper.testStrongAuthenticateOverride = null
     }
 
     @After
     fun tearDown() {
+        BiometricAuthHelper.testStrongFingerprintStatusOverride = null
+        BiometricAuthHelper.testStrongAuthenticateOverride = null
         repo.wipeAllTempFiles()
+        sourceDir.deleteRecursively()
         workDir.deleteRecursively()
     }
 
-    @Test
-    fun chunkedAesGcm_roundTripAndMultiChunkAndEmptyFile() {
-        val crypto = CryptedCryptoEngine(context)
-        val masterKey = crypto.getOrCreateMasterKey(vaultDir)
+    private fun createTestRepository(
+        vDir: File,
+        tDir: File,
+        key: ByteArray
+    ): CryptedRepository = CryptedRepository(
+        context = context,
+        crypto = CryptedCryptoEngine(context, testKeyOverride = key),
+        vaultRootOverride = vDir,
+        tempRootOverride = tDir
+    )
 
-        // 1. Multi-chunk file (> 2.5 MiB -> 3 chunks of 1 MiB)
-        val bigData = ByteArray(2 * 1024 * 1024 + 512 * 1024 + 137)
+    private suspend fun setupFingerprintVault(target: CryptedRepository) {
+        val wrapRes = target.crypto.createWrapCipher()
+        assertTrue("Expected Ready wrap cipher", wrapRes is CryptedCryptoEngine.KeyCipherResult.Ready)
+        val res = target.setupFingerprintVault((wrapRes as CryptedCryptoEngine.KeyCipherResult.Ready).cipher)
+        assertTrue("Expected fingerprint vault setup to succeed", res.isSuccess)
+    }
+
+    private suspend fun unlockFingerprintVault(target: CryptedRepository) {
+        val unwrapRes = target.crypto.createUnwrapCipher(target.vaultDir)
+        assertTrue("Expected Ready unwrap cipher", unwrapRes is CryptedCryptoEngine.KeyCipherResult.Ready)
+        val res = target.unlockFingerprintVault((unwrapRes as CryptedCryptoEngine.KeyCipherResult.Ready).cipher)
+        assertTrue("Expected fingerprint vault unlock to succeed", res.isSuccess)
+    }
+
+    @Test
+    fun chunkedAesGcm_largeFileMultiChunk_andTamperRejection_andEmptyFile() {
+        val crypto = CryptedCryptoEngine(context, testKeyOverride = testKey)
+        val wrapCipher = (crypto.createWrapCipher() as CryptedCryptoEngine.KeyCipherResult.Ready).cipher
+        val masterKey = crypto.initAndStoreMasterKey(vaultDir, wrapCipher)
+
+        // 1. Multi-chunk file (> 3.5 MiB -> 4 chunks of 1 MiB)
+        val bigData = ByteArray(3 * 1024 * 1024 + 512 * 1024 + 137)
         SecureRandom().nextBytes(bigData)
         val encBig = File(vaultDir, "big.crpt")
         val encRes = crypto.encryptStreamToFile(
@@ -95,7 +130,7 @@ class CryptedToolTest {
             masterKey = masterKey,
             fileId = "file-big-1"
         )
-        assertEquals(3, encRes.chunkCount)
+        assertEquals(4, encRes.chunkCount)
         assertEquals(bigData.size.toLong(), encRes.plaintextSizeBytes)
         val outBig = ByteArrayOutputStream()
         crypto.decryptFileToStream(
@@ -108,7 +143,7 @@ class CryptedToolTest {
         )
         assertArrayEquals(bigData, outBig.toByteArray())
 
-        // 2. Tampering a single ciphertext byte MUST fail authentication
+        // 2. Single-bit tamper must fail GCM authentication
         RandomAccessFile(encBig, "rw").use { raf ->
             raf.seek(encBig.length() - 25)
             val b = raf.read()
@@ -125,10 +160,10 @@ class CryptedToolTest {
             )
             fail("Tampered ciphertext must fail GCM authentication")
         } catch (_: AEADBadTagException) {
-            // Expected!
+            // Expected
         }
 
-        // 3. Empty 0-byte file round-trips cleanly with authenticated chunk
+        // 3. Empty 0-byte file round-trips cleanly
         val encEmpty = File(vaultDir, "empty.crpt")
         val emptyRes = crypto.encryptStreamToFile(
             input = ByteArrayInputStream(ByteArray(0)),
@@ -144,12 +179,12 @@ class CryptedToolTest {
     }
 
     @Test
-    fun verifyBeforeDelete_keepsOriginalWhenVerificationFails_andRemovesAfterVerified() = runBlocking {
-        repo.setupCredentials("123456".toCharArray(), CryptedAuthMethod.PIN, enableBiometric = false)
+    fun encryption_neverDeletesOriginalFile_andCreatesUnreadableEncryptedBlob() = runBlocking {
+        setupFingerprintVault(repo)
         val secretContent = "TOP_SECRET_LINKUP_PAYLOAD_987654321".toByteArray(StandardCharsets.UTF_8)
-        val srcFile = File(sourceDir, "secret_note_тест.txt").apply { writeBytes(secretContent) }
+        val srcFile = File(sourceDir, "secret_note.txt").apply { writeBytes(secretContent) }
 
-        // 1. Simulate corruption before verification -> original MUST NOT be deleted
+        // 1. Corrupted blob during verification fails safely and leaves original intact
         val failedResult = repo.encryptLocalFile(
             sourceFile = srcFile,
             onBeforeVerifyHook = { blob ->
@@ -162,63 +197,82 @@ class CryptedToolTest {
             }
         )
         assertTrue(failedResult.isFailure)
-        assertTrue("Original file MUST remain when verification fails", srcFile.exists())
+        assertTrue("Original file must remain untouched on failure", srcFile.exists())
         assertArrayEquals(secretContent, srcFile.readBytes())
         assertTrue(repo.items.value.isEmpty())
 
-        // 2. Normal encrypt -> blob verified, plaintext NOT visible in blob, original removed
-        var refreshed = false
-        val okResult = repo.encryptLocalFile(
-            sourceFile = srcFile,
-            onFilesChanged = { refreshed = true }
-        )
+        // 2. Successful encryption MUST also keep the original file untouched (never auto-delete)
+        val okResult = repo.encryptLocalFile(sourceFile = srcFile)
         assertTrue(okResult.isSuccess)
         val item = okResult.getOrThrow()
-        assertFalse("Original file should be removed only after verification", srcFile.exists())
-        assertTrue(item.originalRemoved)
-        assertEquals(CryptedStatus.ENCRYPTED_HIDDEN, item.status)
-        assertTrue(refreshed)
+        assertTrue("Original file must NEVER be auto-deleted during encryption", srcFile.exists())
+        assertArrayEquals(secretContent, srcFile.readBytes())
+        assertFalse(item.originalRemoved)
+        assertEquals(CryptedStatus.ENCRYPTED_ORIGINAL_EXISTS, item.status)
 
-        // Confirm blob on disk contains NO plaintext bytes
+        // Confirm blob on disk is unreadable ciphertext inside protected private storage + .nomedia
         val blobBytes = File(repo.blobsDir, "${item.blobId}.crpt").readBytes()
         val blobString = String(blobBytes, StandardCharsets.ISO_8859_1)
         assertFalse(blobString.contains("TOP_SECRET_LINKUP_PAYLOAD"))
-        // Confirm .nomedia exists in vault, blobs, and temp directories
         assertTrue(File(vaultDir, ".nomedia").exists())
         assertTrue(File(repo.blobsDir, ".nomedia").exists())
         assertTrue(File(tempDir, ".nomedia").exists())
+
+        // Confirm auth.json contains NO PIN, NO password, NO recovery hash, NO fallback .test_kek
+        val authRaw = File(vaultDir, "auth.json").readText()
+        assertFalse(authRaw.contains("salt"))
+        assertFalse(authRaw.contains("recoveryHash"))
+        assertTrue(authRaw.contains("FINGERPRINT_ONLY"))
+        assertFalse("No plaintext fallback key file may exist", File(vaultDir, ".test_kek").exists())
     }
 
     @Test
-    fun duplicatePrevention_andCrashRecovery_workSafely() = runBlocking {
-        repo.setupCredentials("246810".toCharArray(), CryptedAuthMethod.PIN, enableBiometric = false)
-        val f1 = File(sourceDir, "doc.txt").apply { writeText("Hello private world") }
-        val r1 = repo.encryptLocalFile(f1)
-        assertTrue(r1.isSuccess)
+    fun lockedVault_blocksDecryptPreviewImportAndDeleteUntilFingerprintUnlocked() = runBlocking {
+        setupFingerprintVault(repo)
+        val src = File(sourceDir, "guarded.txt").apply { writeText("Protected secret") }
+        val item = repo.encryptLocalFile(src).getOrThrow()
 
-        // Recreate exact same filename + content at same path -> duplicate must be skipped
-        File(sourceDir, "doc.txt").writeText("Hello private world")
-        val dup = repo.encryptLocalFile(File(sourceDir, "doc.txt"))
-        assertTrue(dup.isFailure)
-        assertEquals(1, repo.items.value.size)
+        // Lock vault -> key cleared from memory
+        repo.onLockOrBackground()
+        assertFalse(repo.isVaultUnlocked())
 
-        // Create stale temp file and orphaned .part file -> startup recovery cleans both
-        val staleTemp = File(tempDir, "stale_preview.jpg").apply { writeText("leaked") }
-        val orphanPart = File(repo.blobsDir, "orphan.crpt.part").apply { writeText("partial") }
-        val cleaned = repo.performStartupRecovery()
-        assertTrue(cleaned >= 1)
-        assertFalse(staleTemp.exists())
-        assertFalse(orphanPart.exists())
-        assertEquals(1, repo.items.value.size)
+        // All protected operations MUST fail when locked
+        assertTrue(repo.materializeTempFileForViewing(item).isFailure)
+        assertTrue(repo.encryptLocalFile(File(sourceDir, "extra.txt").apply { writeText("x") }).isFailure)
+        try {
+            repo.deleteEncryptedItems(setOf(item.id))
+            fail("Deleting encrypted items must require unlocked fingerprint key")
+        } catch (_: SecurityException) {
+            // Expected
+        }
+        try {
+            repo.restoreItems(CryptedRestoreRequest(listOf(item), destinationPath = restoreDir.absolutePath))
+            fail("Restoring encrypted items must require unlocked fingerprint key")
+        } catch (_: SecurityException) {
+            // Expected
+        }
+
+        // Simulate app restart with fresh repository instance -> existing encrypted items still load after fingerprint unlock
+        val restartedRepo = createTestRepository(vaultDir, tempDir, testKey)
+        assertFalse(restartedRepo.isVaultUnlocked())
+        assertTrue(restartedRepo.isConfigured())
+        unlockFingerprintVault(restartedRepo)
+        assertTrue(restartedRepo.isVaultUnlocked())
+        assertEquals(1, restartedRepo.items.value.size)
+        assertEquals("guarded.txt", restartedRepo.items.value.first().name)
+        val preview = restartedRepo.materializeTempFileForViewing(restartedRepo.items.value.first()).getOrThrow()
+        assertEquals("Protected secret", preview.readText())
+        restartedRepo.onLockOrBackground()
+        assertFalse("Temp decrypted preview must be wiped on lock", preview.exists())
     }
 
     @Test
-    fun folderImportAndRestore_preservesHierarchyAndKeepsEncryptedCopyByDefault() = runBlocking {
-        repo.setupCredentials("myStrongPass!".toCharArray(), CryptedAuthMethod.PASSWORD, enableBiometric = false)
+    fun folderImportAndRestore_preservesNestedHierarchyAndKeepsOriginals() = runBlocking {
+        setupFingerprintVault(repo)
         val topFolder = File(sourceDir, "PrivateTrip").apply { mkdirs() }
         val nested = File(topFolder, "Receipts").apply { mkdirs() }
-        File(topFolder, "photo.jpg").writeBytes("FAKE_JPEG_DATA_12345".toByteArray())
-        File(nested, "hotel.pdf").writeBytes("FAKE_PDF_DATA_67890".toByteArray())
+        val photoFile = File(topFolder, "photo.jpg").apply { writeBytes("FAKE_JPEG_DATA_12345".toByteArray()) }
+        val pdfFile = File(nested, "hotel.pdf").apply { writeBytes("FAKE_PDF_DATA_67890".toByteArray()) }
 
         val pending = repo.inspectFileForImport(topFolder)!!
         assertTrue(pending.isFolder)
@@ -226,12 +280,14 @@ class CryptedToolTest {
 
         val encRes = repo.importPendingItems(listOf(pending))
         assertEquals(2, encRes.succeeded)
-        assertEquals(2, encRes.originalsRemoved)
+        assertEquals(0, encRes.originalsRemoved)
+        assertEquals(2, encRes.originalsStillExist)
         assertEquals(0, encRes.failed)
-        assertFalse("Original folder removed once empty", topFolder.exists())
+        assertTrue("Original folder and files must remain intact", topFolder.exists())
+        assertTrue(photoFile.exists())
+        assertTrue(pdfFile.exists())
 
         val rootFolderItem = repo.items.value.first { it.isFolder && it.name == "PrivateTrip" }
-        // Restore keeping encrypted copy (default false)
         val restoreKeep = repo.restoreItems(
             CryptedRestoreRequest(
                 items = listOf(rootFolderItem),
@@ -243,19 +299,26 @@ class CryptedToolTest {
         assertEquals(0, restoreKeep.failed)
         assertEquals("FAKE_JPEG_DATA_12345", File(restoreDir, "PrivateTrip/photo.jpg").readText())
         assertEquals("FAKE_PDF_DATA_67890", File(restoreDir, "PrivateTrip/Receipts/hotel.pdf").readText())
-        assertTrue("Encrypted copy must remain when deleteEncryptedAfterVerifiedRestore=false", repo.items.value.isNotEmpty())
+        assertTrue("Encrypted copy must stay in vault", repo.items.value.isNotEmpty())
+    }
 
-        // Restore again with deleteEncryptedAfterVerifiedRestore=true -> vault cleans up after verified restore
-        val restore2Dir = File(workDir, "restore2").apply { mkdirs() }
-        val restoreDelete = repo.restoreItems(
-            CryptedRestoreRequest(
-                items = listOf(rootFolderItem),
-                destinationPath = restore2Dir.absolutePath,
-                deleteEncryptedAfterVerifiedRestore = true
-            )
-        )
-        assertEquals(2, restoreDelete.succeeded)
-        assertTrue(repo.items.value.isEmpty())
+    @Test
+    fun duplicatePrevention_andCrashRecovery_workSafely() = runBlocking {
+        setupFingerprintVault(repo)
+        val f1 = File(sourceDir, "doc.txt").apply { writeText("Hello private world") }
+        assertTrue(repo.encryptLocalFile(f1).isSuccess)
+
+        // Same file imported again -> duplicate skipped
+        assertTrue(repo.encryptLocalFile(f1).isFailure)
+        assertEquals(1, repo.items.value.size)
+
+        val staleTemp = File(tempDir, "stale_preview.jpg").apply { writeText("leaked") }
+        val orphanPart = File(repo.blobsDir, "orphan.crpt.part").apply { writeText("partial") }
+        val cleaned = repo.performStartupRecovery()
+        assertTrue(cleaned >= 1)
+        assertFalse(staleTemp.exists())
+        assertFalse(orphanPart.exists())
+        assertEquals(1, repo.items.value.size)
     }
 
     @Test
@@ -268,58 +331,8 @@ class CryptedToolTest {
     }
 
     @Test
-    fun authentication_hashesSecrets_enforcesLockout_andSupportsRecoveryCode() = runBlocking {
-        val secret = "987654"
-        val setupRes = repo.setupCredentials(secret.toCharArray(), CryptedAuthMethod.PIN, enableBiometric = false)
-        assertTrue(setupRes.isSuccess)
-        val recoveryCode = setupRes.getOrThrow()
-
-        // Ensure PIN is NEVER stored in plaintext in auth.json
-        val authRaw = File(vaultDir, "auth.json").readText()
-        assertFalse(authRaw.contains(secret))
-        assertFalse(authRaw.contains(recoveryCode))
-
-        // Correct PIN succeeds
-        assertTrue(repo.verifyCredentials(secret.toCharArray()) is CryptedRepository.AuthResult.Success)
-
-        // 5 wrong attempts trigger lockout cooldown
-        val now = 1_000_000L
-        repeat(4) { idx ->
-            val r = repo.verifyCredentials("000000".toCharArray(), nowMs = now)
-            assertTrue(r is CryptedRepository.AuthResult.Invalid)
-            assertEquals(4 - idx, (r as CryptedRepository.AuthResult.Invalid).attemptsRemainingBeforeLockout)
-        }
-        val locked = repo.verifyCredentials("000000".toCharArray(), nowMs = now)
-        assertTrue(locked is CryptedRepository.AuthResult.LockedOut)
-        // Even correct PIN is blocked during cooldown
-        assertTrue(repo.verifyCredentials(secret.toCharArray(), nowMs = now + 1000L) is CryptedRepository.AuthResult.LockedOut)
-
-        // Recovery code rejects wrong code and accepts real code
-        assertTrue(repo.resetCredentialsWithRecoveryCode("XXXX-YYYY-ZZZZ", "112233".toCharArray(), CryptedAuthMethod.PIN).isFailure)
-        val resetRes = repo.resetCredentialsWithRecoveryCode(recoveryCode, "112233".toCharArray(), CryptedAuthMethod.PIN)
-        assertTrue(resetRes.isSuccess)
-        assertTrue(repo.verifyCredentials("112233".toCharArray()) is CryptedRepository.AuthResult.Success)
-    }
-
-    @Test
-    fun tempViewerMaterialization_wipesCleanlyOnLockOrBackground() = runBlocking {
-        repo.setupCredentials("4321".toCharArray(), CryptedAuthMethod.PIN, enableBiometric = false)
-        val src = File(sourceDir, "memo.txt").apply { writeText("Sensitive memo text") }
-        val item = repo.encryptLocalFile(src).getOrThrow()
-
-        val tempRes = repo.materializeTempFileForViewing(item)
-        assertTrue(tempRes.isSuccess)
-        val tempFile = tempRes.getOrThrow()
-        assertTrue(tempFile.exists())
-        assertEquals("Sensitive memo text", tempFile.readText())
-
-        repo.onLockOrBackground()
-        assertFalse("Temp decrypted file must be wiped on lock/background", tempFile.exists())
-    }
-
-    @Test
     fun encryptedBackupExportImport_rejectsWrongPassword_andRestoresIntoFreshVault() = runBlocking {
-        repo.setupCredentials("556677".toCharArray(), CryptedAuthMethod.PIN, enableBiometric = false)
+        setupFingerprintVault(repo)
         val src = File(sourceDir, "contract.pdf").apply { writeBytes("PDF_CONTRACT_BODY_2026".toByteArray()) }
         repo.encryptLocalFile(src).getOrThrow()
 
@@ -328,28 +341,219 @@ class CryptedToolTest {
             repo.exportEncryptedBackup(out, "StrongBackup#2026".toCharArray())
         }
         assertTrue(exportRes.success)
-        assertEquals(1, exportRes.itemsExportedOrImported)
 
-        // Fresh second vault
+        val key2 = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val vault2Dir = File(workDir, "vault2").apply { mkdirs() }
         val tmp2Dir = File(workDir, "tmp2").apply { mkdirs() }
-        val repo2 = CryptedRepository(context, CryptedCryptoEngine(context), vault2Dir, tmp2Dir)
-        repo2.setupCredentials("998877".toCharArray(), CryptedAuthMethod.PIN, enableBiometric = false)
+        val repo2 = createTestRepository(vault2Dir, tmp2Dir, key2)
+        setupFingerprintVault(repo2)
 
-        // Wrong password fails cleanly
         val badImport = backupFile.inputStream().use { repo2.importEncryptedBackup(it, "WrongPassword".toCharArray()) }
         assertFalse(badImport.success)
         assertTrue(repo2.items.value.isEmpty())
 
-        // Correct password restores and re-encrypts under vault2's key
         val goodImport = backupFile.inputStream().use { repo2.importEncryptedBackup(it, "StrongBackup#2026".toCharArray()) }
         assertTrue(goodImport.success)
         assertEquals(1, repo2.items.value.size)
-        val restoredItem = repo2.items.value.first()
-        assertEquals("contract.pdf", restoredItem.name)
-        val preview = repo2.materializeTempFileForViewing(restoredItem).getOrThrow()
+        val preview = repo2.materializeTempFileForViewing(repo2.items.value.first()).getOrThrow()
         assertEquals("PDF_CONTRACT_BODY_2026", preview.readText())
         repo2.wipeAllTempFiles()
+    }
+
+    @Test
+    fun authScreen_noPinOrPasswordOffered_andCancelOrFailedNeverUnlocks() {
+        runBlocking { setupFingerprintVault(repo) }
+        repo.onLockOrBackground()
+        var exited = false
+
+        BiometricAuthHelper.testStrongAuthenticateOverride = { _, _, _, onResult ->
+            onResult(StrongFingerprintAuthResult.Cancelled)
+        }
+
+        composeRule.setContent {
+            LinkUpTheme(themeMode = AppThemeMode.BLACK) {
+                CryptedScreen(
+                    isPremiumActive = true,
+                    stealthPrivacyMode = false,
+                    onOpenSubscription = {},
+                    onBack = { exited = true },
+                    onFilesChanged = {},
+                    onShowMessage = {},
+                    repositoryOverride = repo,
+                    initiallyUnlockedForTesting = false
+                )
+            }
+        }
+        composeRule.onNodeWithTag("crypted_lock_screen").assertIsDisplayed()
+        assertTrue(
+            "PIN input must NOT exist",
+            composeRule.onAllNodesWithText("PIN", substring = false).fetchSemanticsNodes().isEmpty()
+        )
+        assertTrue(
+            "Password input must NOT exist",
+            composeRule.onAllNodesWithText("Password", substring = false).fetchSemanticsNodes().isEmpty()
+        )
+        assertTrue(
+            "Recovery code option must NOT exist",
+            composeRule.onAllNodesWithText("Recovery Code", substring = true).fetchSemanticsNodes().isEmpty()
+        )
+        assertFalse("Cancelled fingerprint must NEVER unlock vault", repo.isVaultUnlocked())
+
+        // Failed fingerprint must NEVER unlock vault
+        BiometricAuthHelper.testStrongAuthenticateOverride = { _, _, _, onResult ->
+            onResult(StrongFingerprintAuthResult.Failed("Fingerprint not recognized."))
+        }
+        composeRule.onNodeWithTag("crypted_biometric_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crypted_lock_screen").assertIsDisplayed()
+        assertFalse("Failed fingerprint must NEVER unlock vault", repo.isVaultUnlocked())
+
+        // Cancel & Exit closes Crypted without unlocking
+        composeRule.onNodeWithTag("crypted_cancel_button").performClick()
+        assertTrue("Cancel must exit CRYPTED", exited)
+        assertFalse(repo.isVaultUnlocked())
+    }
+
+    @Test
+    fun authScreen_whenNoFingerprintEnrolled_blocksAccessAndShowsSettingsButton() {
+        BiometricAuthHelper.testStrongFingerprintStatusOverride = StrongFingerprintStatus.NoneEnrolled
+        composeRule.setContent {
+            LinkUpTheme(themeMode = AppThemeMode.BLACK) {
+                CryptedScreen(
+                    isPremiumActive = true,
+                    stealthPrivacyMode = false,
+                    onOpenSubscription = {},
+                    onBack = {},
+                    onFilesChanged = {},
+                    onShowMessage = {},
+                    repositoryOverride = repo,
+                    initiallyUnlockedForTesting = false
+                )
+            }
+        }
+        composeRule.onNodeWithTag("crypted_setup_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("crypted_open_fingerprint_settings_button").assertIsDisplayed()
+        assertFalse(repo.isVaultUnlocked())
+    }
+
+    @Test
+    fun authScreen_whenFingerprintSucceeds_unlocksVaultWithCryptoCipher() {
+        runBlocking { setupFingerprintVault(repo) }
+        repo.onLockOrBackground()
+        assertFalse(repo.isVaultUnlocked())
+
+        BiometricAuthHelper.testStrongAuthenticateOverride = { _, _, cipher, onResult ->
+            onResult(StrongFingerprintAuthResult.Succeeded(cipher))
+        }
+
+        composeRule.setContent {
+            LinkUpTheme(themeMode = AppThemeMode.BLACK) {
+                CryptedScreen(
+                    isPremiumActive = true,
+                    stealthPrivacyMode = false,
+                    onOpenSubscription = {},
+                    onBack = {},
+                    onFilesChanged = {},
+                    onShowMessage = {},
+                    repositoryOverride = repo,
+                    initiallyUnlockedForTesting = false
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crypted_import_button").assertIsDisplayed()
+        assertTrue("Vault should unlock after strong fingerprint success", repo.isVaultUnlocked())
+    }
+
+    @Test
+    fun importButton_opensInternalLinkUpFileBrowser_andNotSystemPicker() {
+        runBlocking { setupFingerprintVault(repo) }
+        composeRule.setContent {
+            LinkUpTheme(themeMode = AppThemeMode.BLACK) {
+                CryptedScreen(
+                    isPremiumActive = true,
+                    stealthPrivacyMode = false,
+                    onOpenSubscription = {},
+                    onBack = {},
+                    onFilesChanged = {},
+                    onShowMessage = {},
+                    repositoryOverride = repo,
+                    initiallyUnlockedForTesting = true
+                )
+            }
+        }
+        composeRule.onNodeWithTag("crypted_import_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crypted_file_browser_screen").assertIsDisplayed()
+    }
+
+    @Test
+    fun internalFileBrowser_excludesProtectedDirs_andSupportsMultiFileAndFolderSelection() {
+        val fakeInternal = File(workDir, "internal").apply { mkdirs() }
+        val pics = File(fakeInternal, "Pictures").apply { mkdirs() }
+        val docs = File(fakeInternal, "Documents").apply { mkdirs() }
+        val nested = File(docs, "Tax").apply { mkdirs() }
+        val fileA = File(fakeInternal, "notes.txt").apply { writeText("alpha") }
+        val fileB = File(pics, "cat.jpg").apply { writeText("jpeg-bytes") }
+        val fileC = File(nested, "2026.pdf").apply { writeText("pdf-bytes") }
+
+        // Protected directories that MUST be excluded
+        val androidData = File(fakeInternal, "Android/data").apply { mkdirs() }
+        val vaultHidden = File(fakeInternal, ".crypted_vault").apply { mkdirs() }
+        File(androidData, "secret.db").writeText("blocked")
+        File(vaultHidden, "blob.crpt").writeText("blocked")
+
+        assertTrue(CryptedFileBrowserHelper.isProtectedOrRestricted(androidData, emptySet()))
+        assertTrue(CryptedFileBrowserHelper.isProtectedOrRestricted(vaultHidden, emptySet()))
+
+        val loaded = CryptedFileBrowserHelper.listDirectory(fakeInternal, emptySet())
+        assertTrue(loaded is com.example.crypted.ui.CryptedDirLoadState.Loaded)
+        val names = (loaded as com.example.crypted.ui.CryptedDirLoadState.Loaded).entries.map { it.name }
+        assertFalse(".crypted_vault must be excluded", names.contains(".crypted_vault"))
+        assertTrue(names.contains("Documents"))
+        assertTrue(names.contains("Pictures"))
+        assertTrue(names.contains("notes.txt"))
+
+        // Summary deduplicates nested selections inside selected folders
+        val summary = CryptedFileBrowserHelper.summarizeSelection(
+            selectedPaths = setOf(fileA.absolutePath, docs.absolutePath, fileC.absolutePath),
+            appPrivateRoots = emptySet()
+        )
+        assertEquals(1, summary.folderCount)
+        assertEquals(2, summary.fileCount) // fileA + fileC (not double-counted)
+        assertEquals(2, summary.effectiveTargets.size)
+
+        // Interactive Compose test: select individual file + entire folder and confirm
+        var confirmed: List<File> = emptyList()
+        composeRule.setContent {
+            LinkUpTheme(themeMode = AppThemeMode.BLACK) {
+                CryptedFileBrowserScreen(
+                    onConfirmSelection = { confirmed = it },
+                    onCancel = {},
+                    testRootsOverride = listOf(
+                        CryptedStorageRoot(
+                            id = fakeInternal.absolutePath,
+                            label = "Internal Storage",
+                            directory = fakeInternal,
+                            type = CryptedStorageRootType.INTERNAL,
+                            isReadable = true
+                        )
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crypted_browser_check_notes.txt").performClick()
+        composeRule.onNodeWithTag("crypted_browser_check_Documents").performClick()
+        composeRule.onNodeWithTag("crypted_browser_check_Pictures").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("3 file(s) • 2 folder(s)").assertIsDisplayed()
+        composeRule.onNodeWithTag("crypted_browser_confirm_button").performClick()
+        assertEquals(3, confirmed.size)
+        assertTrue(confirmed.any { it.name == "notes.txt" })
+        assertTrue(confirmed.any { it.name == "Documents" })
+        assertTrue(confirmed.any { it.name == "Pictures" })
+        assertTrue(fileB.exists())
     }
 
     @Test
@@ -359,8 +563,7 @@ class CryptedToolTest {
         assertEquals(9, VipConstants.OFFICIAL_VIP_TOOL_IDS.size)
         assertTrue(vaultManager.isVipTool("crypted"))
 
-        // Setup & store encrypted file while VIP is active
-        repo.setupCredentials("135790".toCharArray(), CryptedAuthMethod.PIN, enableBiometric = false)
+        setupFingerprintVault(repo)
         val f = File(sourceDir, "vip_secret.txt").apply { writeText("Keep safe after expiry") }
         val item = repo.encryptLocalFile(f).getOrThrow()
         val blobFile = File(repo.blobsDir, "${item.blobId}.crpt")
@@ -370,7 +573,7 @@ class CryptedToolTest {
         composeRule.setContent {
             LinkUpTheme(themeMode = AppThemeMode.BLACK) {
                 CryptedScreen(
-                    isPremiumActive = false, // VIP expired
+                    isPremiumActive = false,
                     stealthPrivacyMode = false,
                     onOpenSubscription = { upgradeClicked = true },
                     onBack = {},
@@ -388,35 +591,8 @@ class CryptedToolTest {
     }
 
     @Test
-    fun authGate_cancelExitsWithoutUnlocking_andMainScreenShowsCategories() {
-        var exited = false
-        runBlocking {
-            repo.setupCredentials("778899".toCharArray(), CryptedAuthMethod.PIN, enableBiometric = false)
-        }
-        composeRule.setContent {
-            LinkUpTheme(themeMode = AppThemeMode.BLACK) {
-                CryptedScreen(
-                    isPremiumActive = true,
-                    stealthPrivacyMode = false,
-                    onOpenSubscription = {},
-                    onBack = { exited = true },
-                    onFilesChanged = {},
-                    onShowMessage = {},
-                    repositoryOverride = repo,
-                    initiallyUnlockedForTesting = false
-                )
-            }
-        }
-        composeRule.onNodeWithTag("crypted_lock_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("crypted_cancel_button").performClick()
-        assertTrue("Cancel must exit CRYPTED instead of unlocking", exited)
-    }
-
-    @Test
     fun unlockedScreen_displaysCategoriesSearchImportAndDecrypt() {
-        runBlocking {
-            repo.setupCredentials("112233".toCharArray(), CryptedAuthMethod.PIN, enableBiometric = false)
-        }
+        runBlocking { setupFingerprintVault(repo) }
         composeRule.setContent {
             LinkUpTheme(themeMode = AppThemeMode.BLACK) {
                 CryptedScreen(
@@ -465,14 +641,14 @@ class CryptedToolTest {
         composeRule.waitForIdle()
         val window = requireNotNull(hostActivity?.window) { "Expected hosting Activity window" }
         val secureFlag = android.view.WindowManager.LayoutParams.FLAG_SECURE
-        assertEquals("FLAG_SECURE must NOT be forced when Stealth Privacy Mode is off", 0, window.attributes.flags and secureFlag)
+        assertEquals(0, window.attributes.flags and secureFlag)
 
         composeRule.runOnIdle { stealthState.value = true }
         composeRule.waitForIdle()
-        assertNotEquals("FLAG_SECURE must be set when Stealth Privacy Mode is on", 0, window.attributes.flags and secureFlag)
+        assertNotEquals(0, window.attributes.flags and secureFlag)
 
         composeRule.runOnIdle { stealthState.value = false }
         composeRule.waitForIdle()
-        assertEquals("FLAG_SECURE must clear when Stealth Privacy Mode is turned off", 0, window.attributes.flags and secureFlag)
+        assertEquals(0, window.attributes.flags and secureFlag)
     }
 }

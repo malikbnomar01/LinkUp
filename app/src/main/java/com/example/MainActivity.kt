@@ -2558,7 +2558,16 @@ fun MainAppContent(
                             onToggle24HourTime = { enabled -> viewModel.set24HourTime(enabled) },
                             onDateFormatChange = { pattern -> viewModel.setDateFormatPattern(pattern) },
                             onDefaultOpenLocationChange = { path -> viewModel.setDefaultOpenLocation(path) },
-                            onViewModeChange = { mode -> viewModel.setViewMode(mode) },
+                            onViewModeChange = { mode ->
+                                viewModel.setViewMode(mode)
+                                com.example.ui.components.BrowseViewModeStore.getInstance(context).setSharedMode(
+                                    if (mode == com.example.ui.viewmodel.ViewMode.GRID) {
+                                        com.example.ui.components.BrowseViewMode.ICON
+                                    } else {
+                                        com.example.ui.components.BrowseViewMode.LIST
+                                    }
+                                )
+                            },
                             onSortChange = { sort, asc ->
                                 viewModel.setSort(sort, asc)
                             },

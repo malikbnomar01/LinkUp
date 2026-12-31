@@ -1,11 +1,7 @@
 package com.example.crypted.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,35 +18,26 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,16 +47,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.crypted.crypto.CryptedCryptoEngine
 import com.example.crypted.data.CryptedRepository
-import com.example.crypted.model.CryptedAuthMethod
 import com.example.crypted.model.CryptedSettings
 import com.example.ui.components.glassmorphicSurface
 import com.example.ui.screens.toolpages.ToolPageLayout
@@ -76,12 +63,20 @@ import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalIsGoldenTheme
 import com.example.util.BiometricAuthHelper
 import com.example.util.LocalAppPreferences
-import kotlinx.coroutines.delay
+import com.example.util.StrongFingerprintAuthResult
+import com.example.util.StrongFingerprintStatus
 import kotlinx.coroutines.launch
 
 /**
- * Non-bypassable authentication & first-time setup gate for CRYPTED.
- * Pressing Back or Cancel always exits CRYPTED completely (`onExit()`) and never unlocks it.
+ * Strictly fingerprint-only authentication and first-time setup gate for CRYPTED.
+ *
+ * Security invariants:
+ * - Uses Android BiometricPrompt with BIOMETRIC_STRONG ONLY.
+ * - Never offers PIN, password, pattern, recovery code, or device-credential fallback.
+ * - Unlocks/wraps the Android Keystore master key via BiometricPrompt.CryptoObject.
+ * - Back or Cancel always exits CRYPTED completely and never grants access.
+ * - If fingerprint enrollment changes and invalidates the Keystore key, encrypted blobs are
+ *   preserved intact and never silently wiped or downgraded.
  */
 @Composable
 fun CryptedAuthScreen(
@@ -91,112 +86,367 @@ fun CryptedAuthScreen(
     onExit: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
-    // Back ALWAYS exits CRYPTED; never bypasses authentication
+    // Back ALWAYS exits CRYPTED; never bypasses fingerprint verification
     BackHandler { onExit() }
 
-    if (!settings.isConfigured) {
-        CryptedSetupContent(
-            repository = repository,
-            onSetupComplete = onAuthenticated,
-            onExit = onExit,
-            onShowMessage = onShowMessage
-        )
-    } else {
-        CryptedUnlockContent(
-            repository = repository,
-            settings = settings,
-            onUnlocked = onAuthenticated,
-            onExit = onExit,
-            onShowMessage = onShowMessage
-        )
-    }
-}
-
-@Composable
-private fun CryptedSetupContent(
-    repository: CryptedRepository,
-    onSetupComplete: () -> Unit,
-    onExit: () -> Unit,
-    onShowMessage: (String) -> Unit
-) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val isDark = LocalIsDarkTheme.current
     val isGolden = LocalIsGoldenTheme.current
     val visualPrefs = LocalAppPreferences.current
-
-    var selectedMethod by remember { mutableStateOf(CryptedAuthMethod.PIN) }
-    var secret by remember { mutableStateOf("") }
-    var confirmSecret by remember { mutableStateOf("") }
-    var showSecret by remember { mutableStateOf(false) }
-    val biometricAvailable = remember { BiometricAuthHelper.getHardwareCapabilities(context).canUseAnyBiometric }
-    var enableBiometric by remember { mutableStateOf(biometricAvailable) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var isBusy by remember { mutableStateOf(false) }
-    var generatedRecoveryCode by remember { mutableStateOf<String?>(null) }
-    var recoverySavedConfirmed by remember { mutableStateOf(false) }
-
     val accent = MaterialTheme.colorScheme.primary
     val onAccent = MaterialTheme.colorScheme.onPrimary
 
+    val isExistingVault = settings.isConfigured || repository.hasWrappedMasterKey()
+
+    var fpStatus by remember { mutableStateOf(BiometricAuthHelper.getStrongFingerprintStatus(context)) }
+    var isAuthenticating by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var isErrorState by remember { mutableStateOf(false) }
+    var isLockedOut by remember { mutableStateOf(false) }
+    var isKeyInvalidated by remember { mutableStateOf(false) }
+    var showReinitConfirm by remember { mutableStateOf(false) }
+    var hasAutoPrompted by remember { mutableStateOf(false) }
+
+    // Re-check fingerprint enrollment whenever returning from Android Settings
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                fpStatus = BiometricAuthHelper.getStrongFingerprintStatus(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun launchFingerprintFlow() {
+        val currentStatus = BiometricAuthHelper.getStrongFingerprintStatus(context)
+        fpStatus = currentStatus
+        if (!currentStatus.isReady) {
+            isErrorState = true
+            statusMessage = when (currentStatus) {
+                StrongFingerprintStatus.NoHardware ->
+                    "This device does not have fingerprint hardware. Crypted requires strong fingerprint authentication."
+                StrongFingerprintStatus.NoneEnrolled ->
+                    "No fingerprint is enrolled on this device. Set up a fingerprint in Android Settings to open Crypted."
+                StrongFingerprintStatus.HardwareUnavailable ->
+                    "The fingerprint sensor is temporarily unavailable. Please try again."
+                StrongFingerprintStatus.SecurityUpdateRequired ->
+                    "A device security update is required before fingerprint authentication can be used."
+                is StrongFingerprintStatus.Unsupported -> currentStatus.reason
+                StrongFingerprintStatus.Ready -> null
+            }
+            return
+        }
+
+        statusMessage = null
+        isErrorState = false
+        isLockedOut = false
+        isKeyInvalidated = false
+        isAuthenticating = true
+
+        if (isExistingVault) {
+            when (val cipherRes = repository.crypto.createUnwrapCipher(repository.vaultDir)) {
+                CryptedCryptoEngine.KeyCipherResult.KeyMissing -> {
+                    isAuthenticating = false
+                    isErrorState = true
+                    statusMessage = "Vault encryption key record is missing. Existing encrypted files were kept untouched."
+                }
+                CryptedCryptoEngine.KeyCipherResult.KeyInvalidated -> {
+                    isAuthenticating = false
+                    isKeyInvalidated = true
+                    isErrorState = true
+                    statusMessage = "Your device fingerprints changed, so Android invalidated the previous Crypted security key. Existing encrypted files have NOT been deleted."
+                }
+                is CryptedCryptoEngine.KeyCipherResult.Error -> {
+                    isAuthenticating = false
+                    isErrorState = true
+                    statusMessage = cipherRes.message
+                }
+                is CryptedCryptoEngine.KeyCipherResult.Ready -> {
+                    BiometricAuthHelper.authenticateStrongFingerprint(
+                        context = context,
+                        title = "Unlock CRYPTED",
+                        subtitle = "Verify your fingerprint to open encrypted storage",
+                        negativeButtonText = "Cancel",
+                        cipher = cipherRes.cipher,
+                        onRetryMessage = { msg ->
+                            isErrorState = true
+                            statusMessage = msg
+                        },
+                        onResult = { result ->
+                            when (result) {
+                                is StrongFingerprintAuthResult.Succeeded -> {
+                                    val authedCipher = result.cipher
+                                    if (authedCipher == null) {
+                                        isAuthenticating = false
+                                        isErrorState = true
+                                        statusMessage = "Hardware fingerprint key could not be unlocked. Access denied."
+                                        return@authenticateStrongFingerprint
+                                    }
+                                    scope.launch {
+                                        val unlockRes = repository.unlockFingerprintVault(authedCipher)
+                                        isAuthenticating = false
+                                        unlockRes.onSuccess {
+                                            if (cipherRes.isLegacyMigration) {
+                                                // Re-wrap legacy key under strong biometric key if supported
+                                                val wrapRes = repository.crypto.createWrapCipher()
+                                                if (wrapRes is CryptedCryptoEngine.KeyCipherResult.Ready) {
+                                                    onShowMessage("Vault unlocked. Re-verify fingerprint on next lock to finish hardware key upgrade.")
+                                                }
+                                            }
+                                            onAuthenticated()
+                                        }.onFailure { err ->
+                                            isErrorState = true
+                                            statusMessage = err.message ?: "Unable to unlock Crypted."
+                                        }
+                                    }
+                                }
+                                StrongFingerprintAuthResult.Cancelled -> {
+                                    isAuthenticating = false
+                                    isErrorState = false
+                                    statusMessage = "Fingerprint authentication cancelled. Crypted remains locked."
+                                }
+                                is StrongFingerprintAuthResult.Failed -> {
+                                    isAuthenticating = false
+                                    isErrorState = true
+                                    isLockedOut = result.isLockout
+                                    statusMessage = result.message
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        } else {
+            when (val cipherRes = repository.crypto.createWrapCipher()) {
+                CryptedCryptoEngine.KeyCipherResult.KeyInvalidated -> {
+                    isAuthenticating = false
+                    isKeyInvalidated = true
+                    isErrorState = true
+                    statusMessage = "Fingerprint enrollment changed before setup completed. Please try again."
+                }
+                CryptedCryptoEngine.KeyCipherResult.KeyMissing -> {
+                    isAuthenticating = false
+                    isErrorState = true
+                    statusMessage = "Unable to prepare encryption key."
+                }
+                is CryptedCryptoEngine.KeyCipherResult.Error -> {
+                    isAuthenticating = false
+                    isErrorState = true
+                    statusMessage = cipherRes.message
+                }
+                is CryptedCryptoEngine.KeyCipherResult.Ready -> {
+                    BiometricAuthHelper.authenticateStrongFingerprint(
+                        context = context,
+                        title = "Set Up CRYPTED",
+                        subtitle = "Verify your fingerprint to create your encrypted vault key",
+                        negativeButtonText = "Cancel",
+                        cipher = cipherRes.cipher,
+                        onRetryMessage = { msg ->
+                            isErrorState = true
+                            statusMessage = msg
+                        },
+                        onResult = { result ->
+                            when (result) {
+                                is StrongFingerprintAuthResult.Succeeded -> {
+                                    val authedCipher = result.cipher
+                                    if (authedCipher == null) {
+                                        isAuthenticating = false
+                                        isErrorState = true
+                                        statusMessage = "Hardware fingerprint key could not be created. Setup cancelled."
+                                        return@authenticateStrongFingerprint
+                                    }
+                                    scope.launch {
+                                        val setupRes = repository.setupFingerprintVault(authedCipher)
+                                        isAuthenticating = false
+                                        setupRes.onSuccess {
+                                            onShowMessage("CRYPTED is now secured with your fingerprint.")
+                                            onAuthenticated()
+                                        }.onFailure { err ->
+                                            isErrorState = true
+                                            statusMessage = err.message ?: "Unable to initialize CRYPTED."
+                                        }
+                                    }
+                                }
+                                StrongFingerprintAuthResult.Cancelled -> {
+                                    isAuthenticating = false
+                                    isErrorState = false
+                                    statusMessage = "Setup cancelled. Crypted remains locked."
+                                }
+                                is StrongFingerprintAuthResult.Failed -> {
+                                    isAuthenticating = false
+                                    isErrorState = true
+                                    isLockedOut = result.isLockout
+                                    statusMessage = result.message
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun launchReinitializeAfterInvalidation() {
+        val currentStatus = BiometricAuthHelper.getStrongFingerprintStatus(context)
+        if (!currentStatus.isReady) {
+            fpStatus = currentStatus
+            return
+        }
+        isAuthenticating = true
+        when (val wrapRes = repository.crypto.createWrapCipher(forceRecreateKey = true)) {
+            is CryptedCryptoEngine.KeyCipherResult.Ready -> {
+                BiometricAuthHelper.authenticateStrongFingerprint(
+                    context = context,
+                    title = "Create New Vault Key",
+                    subtitle = "Confirm with your current fingerprint",
+                    negativeButtonText = "Cancel",
+                    cipher = wrapRes.cipher,
+                    onResult = { result ->
+                        when (result) {
+                            is StrongFingerprintAuthResult.Succeeded -> {
+                                val authedCipher = result.cipher
+                                if (authedCipher == null) {
+                                    isAuthenticating = false
+                                    statusMessage = "Could not authorize new security key."
+                                    return@authenticateStrongFingerprint
+                                }
+                                scope.launch {
+                                    val res = repository.reinitializeAfterKeyInvalidation(authedCipher)
+                                    isAuthenticating = false
+                                    res.onSuccess {
+                                        isKeyInvalidated = false
+                                        onShowMessage("New fingerprint key created. Previous encrypted files were archived safely.")
+                                        onAuthenticated()
+                                    }.onFailure { err ->
+                                        isErrorState = true
+                                        statusMessage = err.message ?: "Could not create new key."
+                                    }
+                                }
+                            }
+                            StrongFingerprintAuthResult.Cancelled -> {
+                                isAuthenticating = false
+                                statusMessage = "Cancelled. Previous vault records remain untouched."
+                            }
+                            is StrongFingerprintAuthResult.Failed -> {
+                                isAuthenticating = false
+                                isErrorState = true
+                                statusMessage = result.message
+                            }
+                        }
+                    }
+                )
+            }
+            is CryptedCryptoEngine.KeyCipherResult.Error -> {
+                isAuthenticating = false
+                isErrorState = true
+                statusMessage = wrapRes.message
+            }
+            else -> {
+                isAuthenticating = false
+                isErrorState = true
+                statusMessage = "Unable to recreate security key."
+            }
+        }
+    }
+
+    // Automatically trigger the system strong fingerprint prompt once when ready
+    LaunchedEffect(fpStatus, isExistingVault) {
+        if (!hasAutoPrompted && fpStatus.isReady && !isKeyInvalidated) {
+            hasAutoPrompted = true
+            launchFingerprintFlow()
+        }
+    }
+
     ToolPageLayout(
-        title = "Set Up CRYPTED",
-        subtitle = "AES-256-GCM • Offline Encrypted Vault",
-        icon = Icons.Default.EnhancedEncryption,
+        title = if (isExistingVault) "CRYPTED" else "Set Up CRYPTED",
+        subtitle = "Fingerprint Required • AES-256-GCM",
+        icon = if (isExistingVault) Icons.Default.Lock else Icons.Default.EnhancedEncryption,
         iconBg = accent,
         onBack = onExit,
-        pageTagKey = "crypted_setup"
+        pageTagKey = if (isExistingVault) "crypted_lock" else "crypted_setup"
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .testTag("crypted_setup_screen"),
+                .testTag(if (isExistingVault) "crypted_lock_screen" else "crypted_setup_screen"),
             contentAlignment = Alignment.TopCenter
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 520.dp)
+                    .widthIn(max = 460.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-
-            if (generatedRecoveryCode != null) {
-                val code = generatedRecoveryCode!!
                 Box(
                     modifier = Modifier
-                        .size(68.dp)
+                        .size(84.dp)
                         .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.16f)),
+                        .background(accent.copy(alpha = if (isDark) 0.22f else 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Shield,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(34.dp)
-                    )
+                    if (isAuthenticating) {
+                        CircularProgressIndicator(
+                            color = accent,
+                            modifier = Modifier.size(40.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (fpStatus.isReady && !isKeyInvalidated) Icons.Default.Fingerprint else Icons.Default.WarningAmber,
+                            contentDescription = "Fingerprint security",
+                            tint = if (fpStatus.isReady && !isKeyInvalidated) accent else MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(42.dp)
+                        )
+                    }
                 }
+
                 Text(
-                    text = "Save Your Recovery Code",
+                    text = when {
+                        isKeyInvalidated -> "Fingerprint Enrollment Changed"
+                        !fpStatus.isReady -> "Fingerprint Setup Required"
+                        isExistingVault -> "Verify Your Fingerprint"
+                        else -> "Secure CRYPTED With Fingerprint"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
+
                 Text(
-                    text = "Store this code somewhere safe offline. If you forget your PIN or password, it is the only way to regain access to your encrypted files.",
+                    text = when {
+                        isKeyInvalidated ->
+                            "Android permanently invalidated the previous security key because your enrolled fingerprints changed. Crypted will not weaken security or delete your encrypted blobs."
+                        fpStatus is StrongFingerprintStatus.NoHardware ->
+                            "Crypted requires compatible strong fingerprint hardware. PIN, password, and device lock screen fallback are disabled for your protection."
+                        fpStatus is StrongFingerprintStatus.NoneEnrolled ->
+                            "No fingerprint is enrolled on this device. Add a fingerprint in Android Settings to enable and open Crypted. PIN and password access are not permitted."
+                        fpStatus is StrongFingerprintStatus.HardwareUnavailable ->
+                            "The fingerprint sensor is currently unavailable. Wait a moment and try again."
+                        fpStatus is StrongFingerprintStatus.SecurityUpdateRequired ->
+                            "Android requires a security update before strong fingerprint authentication can be used."
+                        isExistingVault ->
+                            "Crypted is unlocked exclusively with your enrolled fingerprint. Your encryption key is protected by Android Keystore and never stored as a PIN, password, or plain file."
+                        else ->
+                            "Your private vault uses hardware-backed AES-256-GCM encryption bound directly to your fingerprint. No PIN or password is created or stored."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
+
+                // Security status summary card
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .glassmorphicSurface(
                             isDark = isDark,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             accentColor = accent,
                             frostedEnabled = visualPrefs.frostedGlassEnabled,
                             isGolden = isGolden
@@ -205,607 +455,165 @@ private fun CryptedSetupContent(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = code,
-                            fontFamily = FontFamily.Monospace,
+                            text = "Fingerprint-Only Protection",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            letterSpacing = 1.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.testTag("crypted_recovery_code_text")
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                        OutlinedButton(
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("CRYPTED Recovery Code", code))
-                                onShowMessage("Recovery code copied. Store it securely offline.")
-                            },
-                            modifier = Modifier.testTag("crypted_copy_recovery_button")
-                        ) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Copy Code")
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(
-                        checked = recoverySavedConfirmed,
-                        onCheckedChange = { recoverySavedConfirmed = it },
-                        modifier = Modifier.testTag("crypted_recovery_confirm_checkbox")
-                    )
-                    Text(
-                        text = "I saved my recovery code in a secure place",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Button(
-                    onClick = onSetupComplete,
-                    enabled = recoverySavedConfirmed,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("crypted_enter_vault_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)
-                ) {
-                    Text("Open CRYPTED", fontWeight = FontWeight.Bold)
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = if (isDark) 0.22f else 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(34.dp)
-                    )
-                }
-
-                Text(
-                    text = "Private AES-256-GCM Encrypted Storage",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "Files encrypted in CRYPTED are stored exclusively offline on this device. Your PIN or password is never stored in plain text.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    FilterChip(
-                        selected = selectedMethod == CryptedAuthMethod.PIN,
-                        onClick = {
-                            selectedMethod = CryptedAuthMethod.PIN
-                            secret = ""
-                            confirmSecret = ""
-                            errorMessage = null
-                        },
-                        label = { Text("PIN (4–12 digits)") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = accent.copy(alpha = 0.20f),
-                            selectedLabelColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("crypted_method_pin_chip")
-                    )
-                    FilterChip(
-                        selected = selectedMethod == CryptedAuthMethod.PASSWORD,
-                        onClick = {
-                            selectedMethod = CryptedAuthMethod.PASSWORD
-                            secret = ""
-                            confirmSecret = ""
-                            errorMessage = null
-                        },
-                        label = { Text("Password (6+)") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = accent.copy(alpha = 0.20f),
-                            selectedLabelColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("crypted_method_password_chip")
-                    )
-                }
-
-                val keyboardType = if (selectedMethod == CryptedAuthMethod.PIN) {
-                    KeyboardType.NumberPassword
-                } else {
-                    KeyboardType.Password
-                }
-
-                OutlinedTextField(
-                    value = secret,
-                    onValueChange = { input ->
-                        if (selectedMethod == CryptedAuthMethod.PIN) {
-                            secret = input.filter { it.isDigit() }.take(12)
-                        } else {
-                            secret = input
-                        }
-                        errorMessage = null
-                    },
-                    label = { Text(if (selectedMethod == CryptedAuthMethod.PIN) "Create PIN" else "Create Password") },
-                    singleLine = true,
-                    visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-                    trailingIcon = {
-                        IconButton(onClick = { showSecret = !showSecret }) {
-                            Icon(
-                                imageVector = if (showSecret) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = if (showSecret) "Hide secret" else "Show secret"
-                            )
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("crypted_setup_secret_input")
-                )
-
-                OutlinedTextField(
-                    value = confirmSecret,
-                    onValueChange = { input ->
-                        if (selectedMethod == CryptedAuthMethod.PIN) {
-                            confirmSecret = input.filter { it.isDigit() }.take(12)
-                        } else {
-                            confirmSecret = input
-                        }
-                        errorMessage = null
-                    },
-                    label = { Text(if (selectedMethod == CryptedAuthMethod.PIN) "Confirm PIN" else "Confirm Password") },
-                    singleLine = true,
-                    visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("crypted_setup_confirm_input")
-                )
-
-                if (biometricAvailable) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .glassmorphicSurface(
-                                isDark = isDark,
-                                shape = RoundedCornerShape(14.dp),
-                                accentColor = accent,
-                                frostedEnabled = visualPrefs.frostedGlassEnabled,
-                                isGolden = isGolden
-                            )
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Fingerprint, contentDescription = null, tint = accent)
-                            Column {
-                                Text("Fingerprint / Biometric Unlock", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
-                                Text("Use device biometrics alongside your credential", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        Switch(
-                            checked = enableBiometric,
-                            onCheckedChange = { enableBiometric = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = accent),
-                            modifier = Modifier.testTag("crypted_setup_biometric_switch")
-                        )
-                    }
-                }
-
-                if (errorMessage != null) {
-                    Text(
-                        text = errorMessage!!,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.testTag("crypted_setup_error")
-                    )
-                }
-
-                Button(
-                    onClick = {
-                        if (secret != confirmSecret) {
-                            errorMessage = "Entries do not match."
-                            return@Button
-                        }
-                        val err = repository.validateSecret(secret.toCharArray(), selectedMethod)
-                        if (err != null) {
-                            errorMessage = err
-                            return@Button
-                        }
-                        isBusy = true
-                        scope.launch {
-                            val result = repository.setupCredentials(secret.toCharArray(), selectedMethod, enableBiometric)
-                            isBusy = false
-                            secret = ""
-                            confirmSecret = ""
-                            result.onSuccess { code ->
-                                generatedRecoveryCode = code
-                            }.onFailure {
-                                errorMessage = it.message ?: "Setup failed."
-                            }
-                        }
-                    },
-                    enabled = !isBusy && secret.isNotEmpty() && confirmSecret.isNotEmpty(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("crypted_create_vault_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)
-                ) {
-                    Text(if (isBusy) "Creating Vault…" else "Create Encrypted Vault", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-    }
-}
-
-@Composable
-private fun CryptedUnlockContent(
-    repository: CryptedRepository,
-    settings: CryptedSettings,
-    onUnlocked: () -> Unit,
-    onExit: () -> Unit,
-    onShowMessage: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val isDark = LocalIsDarkTheme.current
-    val isGolden = LocalIsGoldenTheme.current
-    val visualPrefs = LocalAppPreferences.current
-    val accent = MaterialTheme.colorScheme.primary
-    val onAccent = MaterialTheme.colorScheme.onPrimary
-
-    var secret by remember { mutableStateOf("") }
-    var showSecret by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var isVerifying by remember { mutableStateOf(false) }
-    var lockoutRemainingMs by remember { mutableLongStateOf(repository.getLockoutRemainingMs()) }
-    var showRecoveryMode by remember { mutableStateOf(false) }
-    var recoveryInput by remember { mutableStateOf("") }
-    var newResetSecret by remember { mutableStateOf("") }
-    var newResetCode by remember { mutableStateOf<String?>(null) }
-
-    val biometricAvailable = remember {
-        settings.biometricEnabled && BiometricAuthHelper.getHardwareCapabilities(context).canUseAnyBiometric
-    }
-
-    LaunchedEffect(lockoutRemainingMs) {
-        if (lockoutRemainingMs > 0L) {
-            delay(1000L)
-            lockoutRemainingMs = repository.getLockoutRemainingMs()
-        }
-    }
-
-    fun launchBiometric() {
-        BiometricAuthHelper.authenticate(
-            context = context,
-            title = "Unlock CRYPTED",
-            subtitle = "Authenticate to access your encrypted items",
-            negativeButtonText = "Cancel",
-            onSuccess = {
-                scope.launch {
-                    repository.performStartupRecovery()
-                    repository.loadVaultData()
-                    onUnlocked()
-                }
-            },
-            onError = { msg ->
-                errorMessage = msg
-            },
-            onCancel = {
-                // Cancel NEVER bypasses auth; stays locked
-            }
-        )
-    }
-
-    ToolPageLayout(
-        title = "CRYPTED",
-        subtitle = "Authentication Required",
-        icon = Icons.Default.Lock,
-        iconBg = accent,
-        onBack = onExit,
-        pageTagKey = "crypted_lock"
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("crypted_lock_screen"),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp, vertical = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = "Locked",
-                        tint = accent,
-                        modifier = Modifier.size(36.dp)
-                    )
-                }
-
-                if (newResetCode != null) {
-                    Text("Credential Updated", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                    Text(
-                        "Save your new recovery code offline:",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                    Box(
-                        modifier = Modifier.glassmorphicSurface(
-                            isDark = isDark,
-                            shape = RoundedCornerShape(14.dp),
-                            accentColor = accent,
-                            frostedEnabled = visualPrefs.frostedGlassEnabled,
-                            isGolden = isGolden
-                        )
-                    ) {
                         Text(
-                            text = newResetCode!!,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(16.dp)
+                            text = "• Strong biometric authentication only\n• Android Keystore AES-256-GCM key binding\n• No PIN, password, or device credential bypass\n• Locks automatically when sent to background",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Button(
-                        onClick = onUnlocked,
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                    ) {
-                        Text("Continue to CRYPTED", fontWeight = FontWeight.Bold)
-                    }
-            } else if (showRecoveryMode) {
-                Text("Recover Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(
-                    "Enter the recovery code generated during setup and choose a new ${if (settings.authMethod == CryptedAuthMethod.PIN) "PIN" else "password"}.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-                OutlinedTextField(
-                    value = recoveryInput,
-                    onValueChange = {
-                        recoveryInput = it
-                        errorMessage = null
-                    },
-                    label = { Text("Recovery Code") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("crypted_recovery_input")
-                )
-                OutlinedTextField(
-                    value = newResetSecret,
-                    onValueChange = {
-                        newResetSecret = if (settings.authMethod == CryptedAuthMethod.PIN) {
-                            it.filter { ch -> ch.isDigit() }.take(12)
-                        } else it
-                        errorMessage = null
-                    },
-                    label = { Text(if (settings.authMethod == CryptedAuthMethod.PIN) "New PIN" else "New Password") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = if (settings.authMethod == CryptedAuthMethod.PIN) KeyboardType.NumberPassword else KeyboardType.Password
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("crypted_recovery_new_secret_input")
-                )
-                if (errorMessage != null) {
-                    Text(errorMessage!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
-                Button(
-                    onClick = {
-                        isVerifying = true
-                        scope.launch {
-                            val res = repository.resetCredentialsWithRecoveryCode(
-                                recoveryCode = recoveryInput,
-                                newSecret = newResetSecret.toCharArray(),
-                                newMethod = settings.authMethod
-                            )
-                            isVerifying = false
-                            res.onSuccess { code ->
-                                newResetCode = code
-                                recoveryInput = ""
-                                newResetSecret = ""
-                            }.onFailure {
-                                errorMessage = it.message ?: "Recovery failed."
-                            }
-                        }
-                    },
-                    enabled = !isVerifying && recoveryInput.isNotBlank() && newResetSecret.isNotBlank(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("crypted_recovery_submit_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)
-                ) {
-                    Text("Verify & Reset")
-                }
-                TextButton(onClick = {
-                    showRecoveryMode = false
-                    errorMessage = null
-                }) {
-                    Text("Back to Unlock")
-                }
-            } else {
-                Text(
-                    text = "Authentication Required",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Enter your ${if (settings.authMethod == CryptedAuthMethod.PIN) "PIN" else "password"} to decrypt and view your private items.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
 
-                if (lockoutRemainingMs > 0L) {
-                    val secs = ((lockoutRemainingMs + 999L) / 1000L).toInt()
+                if (!statusMessage.isNullOrBlank()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.errorContainer)
+                            .background(
+                                if (isErrorState) MaterialTheme.colorScheme.errorContainer
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            )
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                        Icon(
+                            imageVector = if (isErrorState) Icons.Default.WarningAmber else Icons.Default.Fingerprint,
+                            contentDescription = null,
+                            tint = if (isErrorState) MaterialTheme.colorScheme.error else accent
+                        )
                         Text(
-                            text = "Too many failed attempts. Try again in ${secs}s.",
-                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            text = statusMessage!!,
+                            color = if (isErrorState) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.testTag("crypted_lockout_banner")
+                            modifier = Modifier.testTag("crypted_auth_status_message")
                         )
                     }
                 }
 
-                OutlinedTextField(
-                    value = secret,
-                    onValueChange = { input ->
-                        secret = if (settings.authMethod == CryptedAuthMethod.PIN) {
-                            input.filter { it.isDigit() }.take(12)
-                        } else input
-                        errorMessage = null
-                    },
-                    label = { Text(if (settings.authMethod == CryptedAuthMethod.PIN) "PIN" else "Password") },
-                    singleLine = true,
-                    enabled = lockoutRemainingMs <= 0L && !isVerifying,
-                    visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = if (settings.authMethod == CryptedAuthMethod.PIN) KeyboardType.NumberPassword else KeyboardType.Password
-                    ),
-                    trailingIcon = {
-                        IconButton(onClick = { showSecret = !showSecret }) {
-                            Icon(
-                                imageVector = if (showSecret) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = if (showSecret) "Hide" else "Show"
+                when {
+                    isKeyInvalidated -> {
+                        OutlinedButton(
+                            onClick = { showReinitConfirm = true },
+                            enabled = !isAuthenticating && fpStatus.isReady,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("crypted_reinit_key_button")
+                        ) {
+                            Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Create New Key (Archive Old Metadata)")
+                        }
+                    }
+                    fpStatus is StrongFingerprintStatus.NoneEnrolled ||
+                        fpStatus is StrongFingerprintStatus.SecurityUpdateRequired -> {
+                        Button(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(BiometricAuthHelper.createStrongFingerprintEnrollIntent())
+                                }.onFailure {
+                                    onShowMessage("Open Android Settings → Security → Fingerprint to enroll.")
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .testTag("crypted_open_fingerprint_settings_button")
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Open Fingerprint Settings", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                fpStatus = BiometricAuthHelper.getStrongFingerprintStatus(context)
+                                if (fpStatus.isReady) launchFingerprintFlow()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("crypted_recheck_fingerprint_button")
+                        ) {
+                            Text("Check Again")
+                        }
+                    }
+                    fpStatus.isReady -> {
+                        Button(
+                            onClick = { launchFingerprintFlow() },
+                            enabled = !isAuthenticating,
+                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .testTag("crypted_biometric_button")
+                        ) {
+                            Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = when {
+                                    isAuthenticating -> "Waiting for Fingerprint…"
+                                    isLockedOut -> "Retry Fingerprint"
+                                    isExistingVault -> "Unlock With Fingerprint"
+                                    else -> "Verify Fingerprint & Create Vault"
+                                },
+                                fontWeight = FontWeight.Bold
                             )
                         }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("crypted_unlock_input")
-                )
-
-                if (errorMessage != null) {
-                    Text(
-                        text = errorMessage!!,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.testTag("crypted_unlock_error")
-                    )
-                }
-
-                Button(
-                    onClick = {
-                        isVerifying = true
-                        scope.launch {
-                            val res = repository.verifyCredentials(secret.toCharArray())
-                            isVerifying = false
-                            secret = ""
-                            when (res) {
-                                is CryptedRepository.AuthResult.Success -> onUnlocked()
-                                is CryptedRepository.AuthResult.Invalid -> {
-                                    errorMessage = "Incorrect ${if (settings.authMethod == CryptedAuthMethod.PIN) "PIN" else "password"}. ${res.attemptsRemainingBeforeLockout} attempt(s) left before lockout."
-                                }
-                                is CryptedRepository.AuthResult.LockedOut -> {
-                                    lockoutRemainingMs = res.remainingMs
-                                    errorMessage = "Too many failed attempts. Please wait."
-                                }
-                                is CryptedRepository.AuthResult.NotConfigured -> onExit()
-                            }
-                        }
-                    },
-                    enabled = secret.isNotEmpty() && lockoutRemainingMs <= 0L && !isVerifying,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("crypted_unlock_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)
-                ) {
-                    Text(if (isVerifying) "Verifying…" else "Unlock", fontWeight = FontWeight.Bold)
-                }
-
-                if (biometricAvailable) {
-                    OutlinedButton(
-                        onClick = { launchBiometric() },
-                        enabled = lockoutRemainingMs <= 0L,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("crypted_biometric_button")
-                    ) {
-                        Icon(Icons.Default.Fingerprint, contentDescription = null, tint = accent)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Use Fingerprint")
-                    }
-                }
-
-                if (settings.hasRecoveryCode) {
-                    TextButton(
-                        onClick = {
-                            showRecoveryMode = true
-                            errorMessage = null
-                        },
-                        modifier = Modifier.testTag("crypted_forgot_button")
-                    ) {
-                        Text("Forgot PIN/Password? Use Recovery Code")
                     }
                 }
 
                 TextButton(
                     onClick = onExit,
-                    modifier = Modifier.testTag("crypted_cancel_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("crypted_cancel_button")
                 ) {
                     Text("Cancel & Exit")
                 }
             }
         }
     }
+
+    if (showReinitConfirm) {
+        AlertDialog(
+            onDismissRequest = { showReinitConfirm = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            icon = { Icon(Icons.Default.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Create New Security Key?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Android invalidated your previous key because enrolled fingerprints changed. " +
+                        "Previously encrypted files cannot be decrypted without the invalidated key, " +
+                        "so Crypted will archive their metadata safely without deleting any encrypted blobs " +
+                        "and initialize a fresh fingerprint-protected key."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showReinitConfirm = false
+                        launchReinitializeAfterInvalidation()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)
+                ) {
+                    Text("Continue")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReinitConfirm = false }) { Text("Cancel") }
+            }
+        )
     }
 }

@@ -10,7 +10,6 @@ import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.example.crypted.crypto.CryptedCryptoEngine
 import com.example.crypted.data.CryptedRepository
-import com.example.crypted.model.CryptedAuthMethod
 import com.example.crypted.ui.CryptedScreen
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
@@ -58,52 +57,69 @@ class BrowseViewModeTest {
     }
 
     @Test
-    fun defaultModes_imagesDefaultsToIcon_othersDefaultToList() {
-        assertEquals(BrowseViewMode.ICON, BrowseViewModePage.defaultModeFor(BrowseViewModePage.IMAGES))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.LOCAL_STORAGE))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.SD_CARD))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.GOOGLE_DRIVE))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.CLOUD_STORAGE))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.VIDEOS))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.MUSIC))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.DOCUMENTS))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.DOWNLOADS))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.FAVORITES))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.RECENT_FILES))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.HIDDEN_ITEMS))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.CRYPTED))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.LINKUP_SHARE))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.REMOTE_SHARE))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.APPLICATIONS))
-        assertEquals(BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(BrowseViewModePage.TRASH))
+    fun defaultModes_allPagesDefaultToList() {
+        val allPages = listOf(
+            BrowseViewModePage.IMAGES,
+            BrowseViewModePage.LOCAL_STORAGE,
+            BrowseViewModePage.SD_CARD,
+            BrowseViewModePage.GOOGLE_DRIVE,
+            BrowseViewModePage.CLOUD_STORAGE,
+            BrowseViewModePage.VIDEOS,
+            BrowseViewModePage.MUSIC,
+            BrowseViewModePage.DOCUMENTS,
+            BrowseViewModePage.DOWNLOADS,
+            BrowseViewModePage.FAVORITES,
+            BrowseViewModePage.RECENT_FILES,
+            BrowseViewModePage.HIDDEN_ITEMS,
+            BrowseViewModePage.CRYPTED,
+            BrowseViewModePage.LINKUP_SHARE,
+            BrowseViewModePage.REMOTE_SHARE,
+            BrowseViewModePage.APPLICATIONS,
+            BrowseViewModePage.TRASH
+        )
+        allPages.forEach { page ->
+            assertEquals("Expected LIST default for $page", BrowseViewMode.LIST, BrowseViewModePage.defaultModeFor(page))
+            assertEquals("Expected LIST initial shared mode for $page", BrowseViewMode.LIST, store.getMode(page))
+        }
     }
 
     @Test
-    fun perPagePersistence_isIsolatedAndSavedToSharedPreferences() {
+    fun sharedPersistence_syncsAcrossAllPagesAndSurvivesRestart() {
         store.setMode(BrowseViewModePage.DOCUMENTS, BrowseViewMode.ICON)
-        store.setMode(BrowseViewModePage.IMAGES, BrowseViewMode.LIST)
-        store.setMode(BrowseViewModePage.LINKUP_SHARE, BrowseViewMode.ICON)
 
+        // Every browsing page reflects the single shared selection immediately
         assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.DOCUMENTS))
-        assertEquals(BrowseViewMode.LIST, store.getMode(BrowseViewModePage.IMAGES))
+        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.DOWNLOADS))
+        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.IMAGES))
+        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.VIDEOS))
+        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.MUSIC))
+        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.FAVORITES))
+        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.RECENT_FILES))
+        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.HIDDEN_ITEMS))
+        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.LOCAL_STORAGE))
+        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.SD_CARD))
+        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.CLOUD_STORAGE))
+        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.CRYPTED))
         assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.LINKUP_SHARE))
+        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.REMOTE_SHARE))
 
-        // Unmodified pages remain on their defaults
-        assertEquals(BrowseViewMode.LIST, store.getMode(BrowseViewModePage.DOWNLOADS))
-        assertEquals(BrowseViewMode.LIST, store.getMode(BrowseViewModePage.REMOTE_SHARE))
-        assertEquals(BrowseViewMode.LIST, store.getMode(BrowseViewModePage.LOCAL_STORAGE))
-        assertEquals(BrowseViewMode.LIST, store.getMode(BrowseViewModePage.SD_CARD))
-        assertEquals(BrowseViewMode.LIST, store.getMode(BrowseViewModePage.CRYPTED))
+        val prefs = context.getSharedPreferences(BrowseViewModeStore.PREFS_NAME, Context.MODE_PRIVATE)
+        assertEquals("ICON", prefs.getString(BrowseViewModeStore.KEY_SHARED_VIEW_MODE, null))
 
-        // Verify persisted directly in SharedPreferences (survives app restart)
-        val prefs = context.getSharedPreferences("linkup_view_modes", Context.MODE_PRIVATE)
-        assertEquals("ICON", prefs.getString("view_mode_${BrowseViewModePage.DOCUMENTS}", null))
-        assertEquals("LIST", prefs.getString("view_mode_${BrowseViewModePage.IMAGES}", null))
-        assertEquals("ICON", prefs.getString("view_mode_${BrowseViewModePage.LINKUP_SHARE}", null))
+        // Simulate app restart (drop in-memory singleton without clearing SharedPreferences)
+        BrowseViewModeStore.resetInstanceOnlyForTesting()
+        val reloaded = BrowseViewModeStore.getInstance(context)
+        assertEquals(BrowseViewMode.ICON, reloaded.getSharedMode())
+        assertEquals(BrowseViewMode.ICON, reloaded.getMode(BrowseViewModePage.LOCAL_STORAGE))
+
+        // Toggling from another page switches all pages back to LIST and persists
+        assertEquals(BrowseViewMode.LIST, reloaded.toggleSharedMode())
+        assertEquals(BrowseViewMode.LIST, reloaded.getMode(BrowseViewModePage.DOCUMENTS))
+        assertEquals("LIST", prefs.getString(BrowseViewModeStore.KEY_SHARED_VIEW_MODE, null))
     }
 
     @Test
-    fun viewModeSwitchButton_showsTwoOptionsAndSwitchesImmediately() {
+    fun viewModeSwitchButton_togglesDirectlyOnSingleClickWithoutMenu() {
         composeRule.setContent {
             LinkUpTheme(themeMode = AppThemeMode.BLACK) {
                 val (mode, setMode) = rememberBrowseViewMode(BrowseViewModePage.DOCUMENTS)
@@ -115,17 +131,24 @@ class BrowseViewModeTest {
             }
         }
 
+        // First click toggles LIST -> ICON immediately with no menu/dialog/options
         composeRule.onNodeWithTag("test_view_mode_btn").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("List View").assertIsDisplayed()
-        composeRule.onNodeWithText("Icon View").assertIsDisplayed()
-        composeRule.onNodeWithTag("view_mode_option_icon").performClick()
+        composeRule.onNodeWithTag("test_view_mode_btn_menu").assertDoesNotExist()
+        composeRule.onNodeWithTag("view_mode_option_list").assertDoesNotExist()
+        composeRule.onNodeWithTag("view_mode_option_icon").assertDoesNotExist()
+        composeRule.onNodeWithText("List View").assertDoesNotExist()
+        composeRule.onNodeWithText("Icon View").assertDoesNotExist()
+        assertEquals(BrowseViewMode.ICON, store.getSharedMode())
+        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.DOWNLOADS))
 
-        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.DOCUMENTS))
+        // Second click toggles ICON -> LIST immediately
+        composeRule.onNodeWithTag("test_view_mode_btn").performClick()
+        assertEquals(BrowseViewMode.LIST, store.getSharedMode())
         assertEquals(BrowseViewMode.LIST, store.getMode(BrowseViewModePage.DOWNLOADS))
     }
 
     @Test
-    fun documentsScreen_switchesListAndIconViewWithoutAffectingDownloads() {
+    fun documentsScreen_singleClickTogglesAndUpdatesSharedMode() {
         val sampleDocs = listOf(
             FileItem(
                 id = "doc_1",
@@ -175,17 +198,20 @@ class BrowseViewModeTest {
         // Starts in List View
         composeRule.onNodeWithTag("documents_list").assertIsDisplayed()
 
-        // Switch Documents to Icon View
+        // Single click switches Documents straight to Icon View and updates shared state
         composeRule.onNodeWithTag("documents_view_mode_button").performClick()
-        composeRule.onNodeWithTag("view_mode_option_icon").performClick()
-
         composeRule.onNodeWithTag("documents_grid").assertIsDisplayed()
         assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.DOCUMENTS))
-        assertEquals(BrowseViewMode.LIST, store.getMode(BrowseViewModePage.DOWNLOADS))
+        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.DOWNLOADS))
+
+        // Second single click switches straight back to List View
+        composeRule.onNodeWithTag("documents_view_mode_button").performClick()
+        composeRule.onNodeWithTag("documents_list").assertIsDisplayed()
+        assertEquals(BrowseViewMode.LIST, store.getSharedMode())
     }
 
     @Test
-    fun downloadsScreen_switchesIndependentlyOfDocuments() {
+    fun downloadsScreen_inheritsSharedModeAndTogglesOnSingleClick() {
         store.setMode(BrowseViewModePage.DOCUMENTS, BrowseViewMode.ICON)
 
         val sampleDownloads = listOf(
@@ -229,33 +255,33 @@ class BrowseViewModeTest {
             }
         }
 
-        // Downloads still starts in List View even though Documents is ICON
-        composeRule.onNodeWithTag("downloads_items_list").assertIsDisplayed()
-
-        // Switch Downloads to Icon View
-        composeRule.onNodeWithTag("downloads_view_mode_button").performClick()
-        composeRule.onNodeWithTag("view_mode_option_icon").performClick()
-
+        // Downloads opens in Icon View because Documents switched the shared mode to ICON
         composeRule.onNodeWithTag("downloads_items_grid").assertIsDisplayed()
-        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.DOWNLOADS))
-        assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.DOCUMENTS))
+
+        // Single click switches Downloads and all other pages back to List View
+        composeRule.onNodeWithTag("downloads_view_mode_button").performClick()
+        composeRule.onNodeWithTag("downloads_items_list").assertIsDisplayed()
+        assertEquals(BrowseViewMode.LIST, store.getMode(BrowseViewModePage.DOWNLOADS))
+        assertEquals(BrowseViewMode.LIST, store.getMode(BrowseViewModePage.DOCUMENTS))
     }
 
     @Test
-    fun cryptedScreen_switchesViewModeIndependently() {
+    fun cryptedScreen_singleClickTogglesSharedViewMode() {
         val workDir = File(context.cacheDir, "crypted_view_test_${System.nanoTime()}").apply { mkdirs() }
         val vaultDir = File(workDir, "vault").apply { mkdirs() }
         val tempDir = File(workDir, "tmp").apply { mkdirs() }
         val sourceFile = File(workDir, "Passport.pdf").apply { writeText("secret-pdf-content") }
+        val testKey = ByteArray(32) { (it + 7).toByte() }
         val repo = CryptedRepository(
             context = context,
-            crypto = CryptedCryptoEngine(context),
+            crypto = CryptedCryptoEngine(context, testKeyOverride = testKey),
             vaultRootOverride = vaultDir,
             tempRootOverride = tempDir
         )
         try {
             runBlocking {
-                repo.setupCredentials("112233".toCharArray(), CryptedAuthMethod.PIN, enableBiometric = false)
+                val cipher = (repo.crypto.createWrapCipher() as CryptedCryptoEngine.KeyCipherResult.Ready).cipher
+                repo.setupFingerprintVault(cipher)
                 repo.encryptLocalFile(sourceFile)
             }
 
@@ -275,10 +301,12 @@ class BrowseViewModeTest {
             }
 
             composeRule.onNodeWithTag("crypted_view_mode_button").assertIsDisplayed().performClick()
-            composeRule.onNodeWithTag("view_mode_option_icon").performClick()
-
             composeRule.onNodeWithTag("crypted_items_grid").assertIsDisplayed()
             assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.CRYPTED))
+            assertEquals(BrowseViewMode.ICON, store.getMode(BrowseViewModePage.LOCAL_STORAGE))
+
+            composeRule.onNodeWithTag("crypted_view_mode_button").performClick()
+            assertEquals(BrowseViewMode.LIST, store.getMode(BrowseViewModePage.CRYPTED))
             assertEquals(BrowseViewMode.LIST, store.getMode(BrowseViewModePage.LOCAL_STORAGE))
         } finally {
             repo.wipeAllTempFiles()

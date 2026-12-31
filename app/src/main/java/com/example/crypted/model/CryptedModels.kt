@@ -38,14 +38,9 @@ enum class CryptedCategory(val label: String) {
 
 enum class CryptedStatus(val displayLabel: String) {
     ENCRYPTED_HIDDEN("Encrypted • Hidden"),
-    ENCRYPTED_ORIGINAL_EXISTS("Encrypted • Original still exists"),
+    ENCRYPTED_ORIGINAL_EXISTS("Encrypted • Original kept"),
     INTERRUPTED("Interrupted"),
     FAILED("Failed")
-}
-
-enum class CryptedAuthMethod {
-    PIN,
-    PASSWORD
 }
 
 enum class CryptedSort(val label: String) {
@@ -99,13 +94,15 @@ data class CryptedItem(
 @Immutable
 data class CryptedSettings(
     val isConfigured: Boolean = false,
-    val authMethod: CryptedAuthMethod = CryptedAuthMethod.PIN,
-    val biometricEnabled: Boolean = false,
-    val lockOnBackground: Boolean = true,
     val autoLockTimeout: CryptedLockTimeout = CryptedLockTimeout.MINUTES_1,
-    val hasRecoveryCode: Boolean = false,
     val lastBackupAtMs: Long = 0L
-)
+) {
+    /** Always enforced: Crypted is strictly fingerprint-only. */
+    val biometricRequired: Boolean get() = true
+
+    /** Always enforced: Crypted locks automatically whenever sent to background. */
+    val lockOnBackground: Boolean get() = true
+}
 
 @Immutable
 data class CryptedPendingImport(
