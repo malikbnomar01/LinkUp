@@ -284,17 +284,12 @@ class VideoCastController(
         val currentSessionDeviceId = runCatching {
             castContext?.sessionManager?.currentCastSession?.castDevice?.deviceId
         }.getOrNull()
+        val selectedRouteId = runCatching { router.selectedRoute.id }.getOrNull()
 
         if (castPlayer?.isCastSessionAvailable == true &&
-            (currentSessionDeviceId == route.id || _castState.value.isCasting)
+            (currentSessionDeviceId == route.id || selectedRouteId == route.id)
         ) {
             loadMediaOnCastPlayer(video, pendingStartPosMs)
-            _castState.value = _castState.value.copy(
-                isConnecting = false,
-                isCasting = true,
-                connectedDevice = device.copy(isConnected = true, isConnecting = false),
-                statusMessage = "Casting to ${device.name}"
-            )
         } else {
             runCatching {
                 router.selectRoute(route)
@@ -328,6 +323,13 @@ class VideoCastController(
     }
 
     private fun loadMediaOnCastPlayer(video: VideoItem, startPosMs: Long) {
+        if (!isVipAllowed()) {
+            disconnect()
+            _castState.value = _castState.value.copy(
+                statusMessage = "Video casting is exclusive to LinkUp VIP Members."
+            )
+            return
+        }
         val player = castPlayer ?: return
         val streamUrl = httpStreamer.startForVideo(video)
         if (streamUrl == null) {
@@ -372,7 +374,7 @@ class VideoCastController(
             _castState.value = _castState.value.copy(
                 isCasting = true,
                 isConnecting = false,
-                castIsPlaying = true,
+                castIsPlaying = player.isPlaying,
                 castDurationMs = video.durationMs,
                 castPositionMs = startPosMs,
                 statusMessage = "Casting \"${video.title}\""
@@ -382,61 +384,97 @@ class VideoCastController(
             _castState.value = _castState.value.copy(
                 isCasting = false,
                 isConnecting = false,
+                castIsPlaying = false,
                 statusMessage = "Cast playback failed: ${err.message ?: "Unsupported receiver format"}"
             )
         }
     }
 
+    private fun enforceVipForControl(): Boolean {
+        if (isVipAllowed()) return true
+        disconnect()
+        _castState.value = _castState.value.copy(
+            statusMessage = "Video casting is exclusive to LinkUp VIP Members."
+        )
+        return false
+    }
+
     fun toggleCastPlayPause() {
+        if (!enforceVipForControl()) return
         val player = castPlayer ?: return
         if (!player.isCastSessionAvailable) return
-        if (player.isPlaying) {
-            player.pause()
-        } else {
-            player.play()
+        runCatching {
+            if (player.isPlaying) {
+                player.pause()
+            } else {
+                if (player.playbackState == Player.STATE_ENDED) {
+                    player.seekTo(0L)
+                }
+                player.play()
+            }
+            _castState.value = _castState.value.copy(castIsPlaying = player.playWhenReady)
+        }.onFailure { err ->
+            _castState.value = _castState.value.copy(
+                statusMessage = "Playback control failed: ${err.message ?: "Receiver unavailable"}"
+            )
         }
-        _castState.value = _castState.value.copy(castIsPlaying = player.playWhenReady)
     }
 
     fun pauseCast() {
+        if (!enforceVipForControl()) return
         val player = castPlayer ?: return
         if (!player.isCastSessionAvailable) return
-        runCatching { player.pause() }
-        _castState.value = _castState.value.copy(castIsPlaying = false)
+        runCatching {
+            player.pause()
+            _castState.value = _castState.value.copy(castIsPlaying = false)
+        }
     }
 
     fun seekCastTo(positionMs: Long) {
+        if (!enforceVipForControl()) return
         val player = castPlayer ?: return
         if (!player.isCastSessionAvailable) return
         val clamped = positionMs.coerceAtLeast(0L)
-        player.seekTo(clamped)
-        _castState.value = _castState.value.copy(castPositionMs = clamped)
+        runCatching {
+            player.seekTo(clamped)
+            _castState.value = _castState.value.copy(castPositionMs = clamped)
+        }
     }
 
     fun setCastVolume(volume: Float) {
+        if (!enforceVipForControl()) return
         val clamped = volume.coerceIn(0f, 1f)
+        val session = runCatching { castContext?.sessionManager?.currentCastSession }.getOrNull() ?: return
         runCatching {
-            val session = castContext?.sessionManager?.currentCastSession
-            if (session != null) {
-                session.volume = clamped.toDouble()
-                session.isMute = clamped == 0f
-            }
+            session.volume = clamped.toDouble()
+            session.isMute = clamped == 0f
+            _castState.value = _castState.value.copy(
+                castVolume = clamped,
+                isCastMuted = clamped == 0f
+            )
+        }.onFailure { err ->
+            _castState.value = _castState.value.copy(
+                statusMessage = "Volume update failed: ${err.message ?: "Receiver unavailable"}"
+            )
         }
-        _castState.value = _castState.value.copy(
-            castVolume = clamped,
-            isCastMuted = clamped == 0f
-        )
     }
 
     fun toggleCastMute() {
+        if (!enforceVipForControl()) return
+        val session = runCatching { castContext?.sessionManager?.currentCastSession }.getOrNull() ?: return
         val nextMuted = !_castState.value.isCastMuted
         runCatching {
-            castContext?.sessionManager?.currentCastSession?.isMute = nextMuted
+            session.isMute = nextMuted
+            _castState.value = _castState.value.copy(isCastMuted = nextMuted)
+        }.onFailure { err ->
+            _castState.value = _castState.value.copy(
+                statusMessage = "Mute toggle failed: ${err.message ?: "Receiver unavailable"}"
+            )
         }
-        _castState.value = _castState.value.copy(isCastMuted = nextMuted)
     }
 
     fun setCastSubtitlesEnabled(enabled: Boolean) {
+        if (!enforceVipForControl()) return
         val player = castPlayer
         if (player != null && player.isCastSessionAvailable) {
             runCatching {
@@ -444,9 +482,9 @@ class VideoCastController(
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
                     .build()
                 player.trackSelectionParameters = params
+                _castState.value = _castState.value.copy(castSubtitlesEnabled = enabled)
             }
         }
-        _castState.value = _castState.value.copy(castSubtitlesEnabled = enabled)
     }
 
     fun disconnect(): Long {

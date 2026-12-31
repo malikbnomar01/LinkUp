@@ -38,7 +38,12 @@ data class CastDevice(
     val hostAddress: String? = null,
     val port: Int? = null,
     val supportsRemoteControls: Boolean = true,
-    val isMediaRouterRoute: Boolean = false
+    val isMediaRouterRoute: Boolean = false,
+    val avTransportControlUrl: String? = null,
+    val renderingControlUrl: String? = null,
+    val avTransportServiceType: String = "urn:schemas-upnp-org:service:AVTransport:1",
+    val renderingServiceType: String = "urn:schemas-upnp-org:service:RenderingControl:1",
+    val descriptionUrl: String? = null
 )
 
 data class CastMediaItem(
