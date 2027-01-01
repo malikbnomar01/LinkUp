@@ -33,6 +33,8 @@
 -keep class com.example.tasks.TaskQuickAddActivity { *; }
 -keep class com.example.share.service.LinkUpShareTransferService { *; }
 -keep class com.example.share.service.RemoteShareTransferService { *; }
+-keep class com.example.update.AppUpdateReceiver { *; }
+-keep class com.example.data.local.RecentItemsPackageReceiver { *; }
 
 # Kotlin Coroutines & FastStartup
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
